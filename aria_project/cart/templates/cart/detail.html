@@ -29,7 +29,7 @@
                     <div class="sf-cart-line__text">
                         <p><a class="sf-cart-line__name" href="{% url 'products:detail' pid %}">{{ line.product.name }}</a></p>
                         {% if line.product.category %}<p class="sf-muted">{{ line.product.category.name }}</p>{% endif %}
-                        <p>Qty {{ line.quantity }} · ${{ line.product.unit_price }} {{ line.product.currency }} each · <strong>${{ line.line_total }}</strong></p>
+                        <p>Qty {{ line.quantity }} · ${{ line.unit_price }} {{ line.product.currency }} each · <strong>${{ line.line_total }}</strong></p>
                     </div>
                     {% if line.quantity > line.product.stock_quantity %}
                     <span class="status-badge status-badge--warning align-self-start"><img src="{% static 'img/icons/info-warning.svg' %}" width="19" height="19" alt="">Only {{ line.product.stock_quantity }} left</span>

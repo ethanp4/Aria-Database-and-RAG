@@ -6,7 +6,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from orders.models import Order, OrderItem
-from orders.pricing import SHIPPING_METHODS, UnsupportedTaxRegion, quote
+from orders.pricing import SHIPPING_METHODS, UnsupportedTaxRegion, current_prices, quote
 from payments.gateway import GatewayTimeout, get_gateway
 from payments.models import Payment
 from products.models import InventoryMovement, Product
@@ -81,7 +81,8 @@ def _address_fields(prefix, a):
 
 
 # step 0: everything that can be checked before a row is written or a card is touched.
-# prices come from the db, not the cart lines; a product deleted since it was carted is rejected here.
+# prices come from the db (list price, or the active promotion), not the cart lines;
+# a product deleted since it was carted is rejected here.
 def _validate(account, cart_lines, contact, shipping, billing, shipping_method):
     quantities = {}
     for cl in cart_lines:
@@ -103,10 +104,12 @@ def _validate(account, cart_lines, contact, shipping, billing, shipping_method):
     if len(products) != len(quantities):
         raise InvalidCheckout('Some items in your cart are no longer available. Please review your cart.')
 
+    # promotional price when a promotion is active now (same rule the cart displays)
+    prices = current_prices(products.values())
     items = []
     subtotal = Decimal('0.00')
     for pid in sorted(quantities):
-        price = products[pid].unit_price
+        price = prices[pid]
         line_total = (price * quantities[pid]).quantize(CENT, ROUND_HALF_UP)
         items.append((pid, quantities[pid], price, line_total))
         subtotal += line_total

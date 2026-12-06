@@ -1,4 +1,9 @@
+from decimal import Decimal
+
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+
+NONNEG_MONEY = [MinValueValidator(Decimal('0.00'))]
 
 class Category(models.Model):
     category_id = models.BigAutoField(primary_key=True)
@@ -17,9 +22,18 @@ class Product(models.Model):
     name = models.CharField(max_length=255)
     description = models.TextField(blank=True, null=True)
     category = models.ForeignKey('Category', on_delete=models.SET_NULL, null=True, blank=True)
-    unit_price = models.DecimalField(max_digits=10, decimal_places=2)
+    unit_price = models.DecimalField(max_digits=10, decimal_places=2, validators=NONNEG_MONEY)
+    # unit cost to Aria, for margin reporting; staff/admin only
+    cost = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'),
+                               validators=NONNEG_MONEY)
     currency = models.CharField(max_length=3, default='CAD')
-    stock_quantity = models.IntegerField(default=0)
+    stock_quantity = models.IntegerField(default=0, validators=[MinValueValidator(0)])
+    # static path, e.g. 'img/photos/fins.png' (rendered with {% static %})
+    image = models.CharField(max_length=255, blank=True, default='')
+    # rows for the size guide / Ask Aria, e.g. [{"size": "M", "eu": "40-41", "us": "7-8"}]
+    size_chart = models.JSONField(null=True, blank=True)
+    # catalogue facts, e.g. {"thickness_mm": 5, "fitting": "open heel", "colour": "black"}
+    attributes = models.JSONField(default=dict, blank=True)
     reorder_level = models.IntegerField(default=10)
     is_active = models.BooleanField(default=True)
     #when inserting with raw sql u need to use now() for the next 2 columns
@@ -39,6 +53,8 @@ class Product(models.Model):
                 condition=models.Q(stock_quantity__gte=0),
                 name='product_stock_nonnegative',
             ),
+            models.CheckConstraint(condition=models.Q(unit_price__gte=0), name='product_price_nonneg'),
+            models.CheckConstraint(condition=models.Q(cost__gte=0), name='product_cost_nonneg'),
         ]
 
     def __str__(self):
@@ -80,3 +96,45 @@ class InventoryMovement(models.Model):
 
     def __str__(self):
         return f'{self.product}: {self.change_qty:+} ({self.get_reason_display()})'
+
+
+# admin "Pricing & promotions": a percentage off for a time window, applied to the listed
+# products and/or every product in one category. When several promotions match a product,
+# the largest discount wins (they never stack). See orders.pricing.current_price.
+class Promotion(models.Model):
+    promotion_id = models.BigAutoField(primary_key=True)
+    name = models.CharField(max_length=120)
+    percent_off = models.PositiveSmallIntegerField(
+        validators=[MinValueValidator(1), MaxValueValidator(90)],
+    )
+    starts_at = models.DateTimeField()
+    ends_at = models.DateTimeField()
+    products = models.ManyToManyField(Product, blank=True, related_name='promotions')
+    category = models.ForeignKey(
+        Category, on_delete=models.PROTECT, null=True, blank=True, related_name='promotions',
+    )
+    created_by = models.ForeignKey(
+        'accounts.Account', on_delete=models.PROTECT, related_name='promotions_created',
+    )
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = 'promotions'
+        indexes = [
+            models.Index(fields=['is_active', 'starts_at', 'ends_at'], name='idx_promotions_window'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(percent_off__gte=1) & models.Q(percent_off__lte=90),
+                name='promotion_percent_off_range',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(ends_at__gt=models.F('starts_at')),
+                name='promotion_ends_after_start',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.name} ({self.percent_off}% off)'

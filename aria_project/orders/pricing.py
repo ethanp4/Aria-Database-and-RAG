@@ -3,6 +3,9 @@
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from django.db.models import Q
+from django.utils import timezone
+
 CENTS = Decimal('0.01')
 
 
@@ -104,3 +107,51 @@ def quote(subtotal, shipping_method, country, region):
     taxable = subtotal + shipping if rate.taxes_shipping else subtotal
     tax = _money(taxable * rate.rate)
     return Quote(subtotal, shipping, tax, rate.label, subtotal + shipping + tax)
+
+
+# --- promotions ------------------------------------------------------------------------------
+
+def _active_promotions(at):
+    # imported here: orders.models imports this module while the model registry loads
+    from products.models import Promotion
+    return Promotion.objects.filter(is_active=True, starts_at__lte=at, ends_at__gt=at)
+
+
+def _discounted(unit_price, percent_off):
+    if not percent_off:
+        return unit_price
+    return _money(unit_price * (100 - percent_off) / 100)
+
+
+# best promotional price for each product, one query for any number of products.
+# a promotion matches a product it lists or the product's category; the largest discount
+# wins (promotions never stack). returns {product_pk: Decimal}.
+def current_prices(products, at=None):
+    products = list(products)
+    if not products:
+        return {}
+    at = at or timezone.now()
+    ids = {p.pk for p in products}
+    cats = {p.category_id for p in products if p.category_id is not None}
+    rows = (
+        _active_promotions(at)
+        .filter(Q(products__in=ids) | Q(category_id__in=cats))
+        .values_list('percent_off', 'products', 'category_id')
+    )
+    best_by_product, best_by_category = {}, {}
+    for pct, pid, cat in rows:
+        if pid in ids:
+            best_by_product[pid] = max(pct, best_by_product.get(pid, 0))
+        if cat in cats:
+            best_by_category[cat] = max(pct, best_by_category.get(cat, 0))
+    return {
+        p.pk: _discounted(p.unit_price, max(best_by_product.get(p.pk, 0),
+                                            best_by_category.get(p.category_id, 0)))
+        for p in products
+    }
+
+
+# the price a customer pays for one unit right now (or at `at`); list price when no
+# active promotion matches
+def current_price(product, at=None):
+    return current_prices([product], at)[product.pk]

@@ -1,6 +1,7 @@
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
+from orders.pricing import current_prices
 from products.models import Product
 
 MAX_QUANTITY = 99
@@ -13,6 +14,12 @@ class CartLine:
     product: Product
     quantity: int
     line_total: Decimal
+    # price per unit actually charged (promotional when a promotion is active)
+    unit_price: Decimal | None = None
+
+    def __post_init__(self):
+        if self.unit_price is None:
+            self.unit_price = self.product.unit_price
 
 
 # session cart: {str(product_id): quantity}
@@ -60,7 +67,7 @@ class Cart:
         data.pop(str(product_id), None)
         self._save(data)
 
-    # one query; unknown or inactive products are pruned from the session
+    # two queries (products, promotions); unknown or inactive products are pruned from the session
     def lines(self):
         if self._lines is not None:
             return self._lines
@@ -70,6 +77,7 @@ class Cart:
             p.pk: p
             for p in Product.objects.filter(pk__in=ids)
         }
+        prices = current_prices(p for p in found.values() if p.is_active)
         lines = []
         kept = {}
         for key, qty in data.items():
@@ -80,8 +88,9 @@ class Cart:
                 self.dropped.append(product.name)
                 continue
             kept[key] = qty
-            total = (product.unit_price * qty).quantize(CENT, ROUND_HALF_UP)
-            lines.append(CartLine(product, qty, total))
+            price = prices[product.pk]
+            total = (price * qty).quantize(CENT, ROUND_HALF_UP)
+            lines.append(CartLine(product, qty, total, price))
         if kept != data:
             self._save(kept)
         lines.sort(key=lambda line: line.product.name)
