@@ -1,0 +1,31 @@
+---
+title: Aria Phase 4 - Cloud architecture and data flow
+---
+flowchart TB
+    repo["GitHub repository<br/>Phase 2 source SQL + seed (synthetic)<br/>ETL scripts, check query"]
+
+    subgraph laptop["Team laptop (Windows)"]
+        psql["psql 18<br/>runs load_source + run_etl"]
+        plotly["Python + Plotly<br/>builds the dashboard"]
+        dashfiles["Dashboard HTML + PNG<br/>committed to the repo"]
+        pgadmin["pgAdmin 4<br/>backup + restore"]
+        backup[("aria_dw.backup<br/>custom-format dump<br/>local disk, not in git")]
+    end
+
+    subgraph neon["Neon, AWS us-west-2 (Oregon), project sweet-boat, branch production"]
+        subgraph db["Postgres 18 database neondb"]
+            src[("schema src<br/>OLTP copy")]
+            dw[("schema dw<br/>star schema + etl_run log")]
+        end
+        pitr[("Neon history<br/>point-in-time restore window")]
+    end
+
+    repo --> psql
+    psql -- "1. load source (TLS)" --> src
+    src -- "2. etl.sql runs inside Neon" --> dw
+    dw -- "3. read-only queries (TLS)" --> plotly
+    plotly --> dashfiles
+    dw -- "4. pg_dump" --> pgadmin
+    pgadmin --> backup
+    backup -. "restore drill: pg_restore" .-> dw
+    db -. "automatic" .-> pitr
