@@ -151,6 +151,14 @@ class ThemeTokenTests(SimpleTestCase):
             text = (CSS_DIR / name).read_text(encoding='utf-8')
             self.assertEqual(colour.findall(text), [], name)
 
+    def test_every_icon_file_is_recoloured_by_a_mask(self):
+        """Icons are <img> files recoloured with a CSS mask; a file without its mask line keeps
+        the Figma stroke colour and breaks the light theme."""
+        css = ARIA_CSS.read_text(encoding='utf-8')
+        missing = [icon.name for icon in sorted((BASE / 'static' / 'img' / 'icons').glob('*.svg'))
+                   if f'mask-image: url("../img/icons/{icon.name}")' not in css]
+        self.assertEqual(missing, [])
+
     def test_templates_have_no_hardcoded_colours(self):
         attr = re.compile(r'(?:stroke|fill|color|background)\s*[=:]\s*"?\s*#[0-9a-fA-F]{3,6}\b')
         offenders = []

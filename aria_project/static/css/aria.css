@@ -607,6 +607,11 @@ a { color: var(--color-brand-primary); }
     -webkit-mask-size: contain; mask-size: contain;
     -webkit-mask-repeat: no-repeat; mask-repeat: no-repeat;
   }
+  img[src*="/icons/arrow-up-right."] { -webkit-mask-image: url("../img/icons/arrow-up-right.svg"); mask-image: url("../img/icons/arrow-up-right.svg"); }
+  img[src*="/icons/badge-check."] { -webkit-mask-image: url("../img/icons/badge-check.svg"); mask-image: url("../img/icons/badge-check.svg"); }
+  img[src*="/icons/rotate-ccw."] { -webkit-mask-image: url("../img/icons/rotate-ccw.svg"); mask-image: url("../img/icons/rotate-ccw.svg"); }
+  img[src*="/icons/send."] { -webkit-mask-image: url("../img/icons/send.svg"); mask-image: url("../img/icons/send.svg"); }
+  img[src*="/icons/truck."] { -webkit-mask-image: url("../img/icons/truck.svg"); mask-image: url("../img/icons/truck.svg"); }
   img[src*="/icons/alert-error."] { -webkit-mask-image: url("../img/icons/alert-error.svg"); mask-image: url("../img/icons/alert-error.svg"); }
   img[src*="/icons/alert-info."] { -webkit-mask-image: url("../img/icons/alert-info.svg"); mask-image: url("../img/icons/alert-info.svg"); }
   img[src*="/icons/alert-success."] { -webkit-mask-image: url("../img/icons/alert-success.svg"); mask-image: url("../img/icons/alert-success.svg"); }
