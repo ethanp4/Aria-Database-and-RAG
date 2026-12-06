@@ -34,14 +34,11 @@ real versus preview-only, and what is still open. ALL DATA IS SYNTHETIC.
 | Page CSS | `static/css/storefront.css`, `checkout.css`, `backoffice.css` (loaded per page via `{% block extra_css %}`) |
 | Icons / photos (downloaded from Figma) | `aria_project/static/img/icons/`, `aria_project/static/img/photos/` |
 
-**Tokens** (CSS custom properties on `:root`, mirroring the Figma variables):
-- Brand `--color-brand-primary #0e6e66`
-- Text: primary `#0a1f24`, secondary `#4a5f5e`
-- Background: page `#f4efe6`, surface `#fff`, subtle `#e9e2d6`, inverse `#04161a`
-- Border: default `#d9d0c1`, strong `#7a8b88`
-- Status colours: success, warning, error and info, each with a `-bg` variant
-- Accent button `#ff5a36` (`.btn-accent`) uses a dark label, because a white label fails AA contrast.
-- Type: Bricolage Grotesque (headings) and Instrument Sans (body), from Google Fonts.
+**Tokens:** the light sand palette has been replaced by two themes, dark (the Figma "deep ocean"
+variables) and a designed light theme. Both use the same token names and are switched by
+`data-theme` on `<html>`, with an Auto / Light / Dark menu in the top nav. Body text is 2px larger
+than in Figma. See **`docs/design/theme.md`** for the full token list, contrast ratios, colour-blind
+check and rules. Type: Bricolage Grotesque (headings) and Instrument Sans (body), from Google Fonts.
 
 **Components** (classes in `aria.css`):
 - Layout: `.aria-page`, `.page-heading`, `.aria-columns`
