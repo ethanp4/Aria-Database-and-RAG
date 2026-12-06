@@ -62,6 +62,9 @@ class Cart:
         data[str(product_id)] = min(qty, MAX_QUANTITY)
         self._save(data)
 
+    def quantity_of(self, product_id):
+        return self._data.get(str(product_id), 0)
+
     def remove(self, product_id):
         data = dict(self._data)
         data.pop(str(product_id), None)

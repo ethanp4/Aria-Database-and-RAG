@@ -9,11 +9,16 @@
 {% with current_category=filter_form.category.value|default_if_none:''|stringformat:'s' %}
 <div class="aria-page">
     <header class="page-heading">
+        {% if search %}
+        <h1>Search</h1>
+        <p>Results for &ldquo;{{ search }}&rdquo;</p>
+        {% else %}
         <h1>Browse</h1>
         <p>Purpose-built gear for wherever the water takes you.</p>
+        {% endif %}
     </header>
 
-    {% include "products/_hero.html" %}
+    {% if not search %}{% include "products/_hero.html" %}{% endif %}
 
     <form class="sf-stack" method="get" action="{% url 'products:browse' %}" role="search" aria-label="Search and filter products">
         <div class="aria-searchfield sf-search">
@@ -106,38 +111,34 @@
 
     <section class="sf-stack" aria-labelledby="results-heading">
         <div class="sf-results-head">
-            <h2 id="results-heading">Shop dive essentials</h2>
+            <h2 id="results-heading">{% if search %}Search results{% else %}Shop dive essentials{% endif %}</h2>
             <p class="sf-muted" aria-live="polite">{{ result_count }} product{{ result_count|pluralize }} · Prices in CAD</p>
         </div>
 
         {% if products %}
         <ul class="product-grid sf-product-grid list-unstyled m-0">
-            {% for product in products %}
-            <li class="product-card">
-                <div class="product-card__photo product-card__photo--placeholder" aria-hidden="true">
-                    <span class="sf-photo-label">{{ product.category.name|default:'Aria gear' }}</span>
-                </div>
-                {% if product.stock_quantity <= 0 %}
-                <span class="status-badge status-badge--neutral"><img src="{% static 'img/icons/info.svg' %}" width="19" height="19" alt="">Out of stock</span>
-                {% elif product.stock_quantity <= product.reorder_level %}
-                <span class="status-badge status-badge--warning"><img src="{% static 'img/icons/info-warning.svg' %}" width="19" height="19" alt="">Only {{ product.stock_quantity }} left</span>
-                {% else %}
-                <span class="status-badge status-badge--success"><img src="{% static 'img/icons/circle-check.svg' %}" width="22" height="24" alt="">In stock</span>
-                {% endif %}
-                <div class="product-card__text">
-                    <h3 class="product-card__name"><a href="{% url 'products:detail' product.product_id %}">{{ product.name }}</a></h3>
-                    {% if product.category %}<p class="product-card__meta">{{ product.category.name }}</p>{% endif %}
-                    <p class="product-card__price">${{ product.unit_price }} {{ product.currency }}</p>
-                </div>
-                {% if product.stock_quantity > 0 %}
-                <a class="btn btn-secondary" href="{% url 'products:detail' product.product_id %}" aria-label="View product: {{ product.name }}">View product</a>
-                {% else %}
-                <button class="btn btn-primary" type="button" disabled>Out of stock</button>
-                <a class="text-action" href="{% url 'products:detail' product.product_id %}" aria-label="View product details: {{ product.name }}">View product details</a>
-                {% endif %}
-            </li>
-            {% endfor %}
+            {% for product in products %}{% include "products/_product_card.html" %}{% endfor %}
         </ul>
+        {% elif search %}
+        {# D-12 Search no results: say what was searched, offer categories, staff and popular gear #}
+        <div class="sf-stack-sm sf-empty" role="status">
+            <h3 class="h2 m-0">No results for &ldquo;{{ search }}&rdquo;</h3>
+            <p class="sf-muted">Check the spelling, try a broader word, or pick a category.</p>
+        </div>
+        {% with categories=filter_form.fields.category.queryset %}{% if categories %}
+        <nav aria-label="Categories to try">
+            <ul class="chip-row list-unstyled m-0">
+                {% for category in categories %}<li><a class="chip" href="{% url 'products:browse' %}?category={{ category.pk }}">{{ category.name }}</a></li>{% endfor %}
+            </ul>
+        </nav>
+        {% endif %}{% endwith %}
+        <a class="text-action" href="{% url 'core:contact' %}">Can't find it? Talk to our dive staff</a>
+        {% if popular %}
+        <h3 class="h3 m-0">Popular with divers this week</h3>
+        <ul class="product-grid sf-product-grid list-unstyled m-0">
+            {% for product in popular %}{% include "products/_product_card.html" %}{% endfor %}
+        </ul>
+        {% endif %}
         {% else %}
         <div class="aria-card sf-empty">
             <h3>No products found</h3>

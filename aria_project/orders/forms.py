@@ -1,11 +1,20 @@
 from django import forms
 
+from core.forms import parse_order_reference
+
 from orders.models import Carrier, Order
 
 
 class OrderLookupForm(forms.Form):
-    order_number = forms.IntegerField(min_value=1, max_value=2**62)
+    # "AR-000123" as printed on the confirmation, or just the number
+    order_number = forms.CharField(max_length=20)
     email = forms.EmailField()
+
+    def clean_order_number(self):
+        order_id = parse_order_reference(self.cleaned_data['order_number'])
+        if order_id is None or order_id > 2**62:
+            raise forms.ValidationError('Enter the order number from your confirmation, e.g. AR-000123.')
+        return order_id
 
 
 class MarkShippedForm(forms.Form):

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Refund {{ refund.reference }}{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/checkout.css' %}">{% endblock %}
+
+{% block content %}
+{# Figma refund "Requested" step and the customer's refund status afterwards. customer_refund_view fields only: no risk data. #}
+{% url 'chat:ask' as ask_url %}
+<div class="aria-page">
+    <div class="page-heading">
+        <h1>{% if refund.status == 'requested' %}Refund requested{% else %}Refund {{ refund.reference }}{% endif %}</h1>
+        <p>{{ order.reference }}{% if items %} · {{ items.0.order_item.product.name }}{% if items|length > 1 %} and {{ items|length|add:"-1" }} more{% endif %}{% endif %} · ${{ refund.amount }} CAD</p>
+    </div>
+
+    <div class="aria-columns aria-columns--main-aside">
+        <section class="aria-card refund-card" aria-labelledby="refund-card-heading">
+            <div class="checkout-card__head">
+                <h2 class="mb-0" id="refund-card-heading">Request summary</h2>
+                {% include "refunds/_refund_badge.html" with status=refund.status label=badge_label %}
+            </div>
+            <ul class="checkout-lines">
+                {% for item in items %}
+                <li class="checkout-line">
+                    {% if item.order_item.product.image %}<img class="checkout-line__thumb" src="{% static item.order_item.product.image %}" alt="" width="80" height="80">{% else %}<div class="checkout-line__thumb" aria-hidden="true">No photo</div>{% endif %}
+                    <div class="checkout-line__text">
+                        <p class="checkout-line__name fw-semibold">{{ item.order_item.product.name }}</p>
+                        <p class="checkout-line__meta">Qty {{ item.quantity }}</p>
+                        <p class="fw-semibold">${{ item.amount }} CAD</p>
+                    </div>
+                </li>
+                {% endfor %}
+            </ul>
+            <dl class="refund-summary">
+                <div><dt>Reference</dt><dd>{{ refund.reference }}</dd></div>
+                <div><dt>Reason</dt><dd>{{ refund.reason_label }}</dd></div>
+                {% if refund.customer_note %}<div><dt>Your note</dt><dd>{{ refund.customer_note }}</dd></div>{% endif %}
+                <div><dt>Requested amount</dt><dd>${{ refund.amount }} CAD (items and their tax; shipping isn't refunded)</dd></div>
+                <div><dt>Original payment</dt><dd>{{ payment_display }}</dd></div>
+                <div><dt>Requested</dt><dd>{{ refund.created_at|date:"j M Y" }}</dd></div>
+                {% if refund.refunded_at %}<div><dt>Refunded</dt><dd>{{ refund.refunded_at|date:"j M Y" }}</dd></div>{% endif %}
+                {% if refund.status == 'declined' and refund.decline_reason %}<div><dt>Why it was declined</dt><dd>{{ refund.decline_reason }}</dd></div>{% endif %}
+            </dl>
+            <div class="refund-actions">
+                <a class="btn btn-primary" href="{% url 'orders:history' %}">Back to order history</a>
+                {% if can_cancel %}
+                <form method="post" action="{% url 'refunds:cancel' refund_id %}" data-once-form>
+                    {% csrf_token %}
+                    <button class="btn btn-secondary w-100" type="submit" data-once-submit>Cancel this request</button>
+                </form>
+                {% endif %}
+            </div>
+        </section>
+
+        <div class="checkout-stack">
+            <div class="refund-human">
+                <img src="{% static 'img/icons/info.svg' %}" width="19.25" height="19" alt="">
+                <p><strong>Human review</strong>A staff member reviews every refund. Usually within 2 business days.</p>
+            </div>
+            <section class="aria-card refund-next" aria-labelledby="next-heading">
+                <h2 class="mb-0" id="next-heading">What happens next</h2>
+                <p>A team member checks your request against our returns policy. Any approved refund goes to the original payment method.</p>
+                {% if ask_url %}<a class="text-action" href="{{ ask_url }}">Ask Aria about returns</a>{% endif %}
+            </section>
+        </div>
+    </div>
+
+    <a class="text-action" href="{% url 'orders:detail' order.order_id %}">Back to order {{ order.reference }}</a>
+</div>
+{% endblock %}
+
+{% block extra_js %}{% if can_cancel %}<script src="{% static 'js/once-submit.js' %}" defer></script>{% endif %}{% endblock %}

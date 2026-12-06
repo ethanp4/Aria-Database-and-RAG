@@ -33,6 +33,9 @@ API_LOGIN = 'api_login'    # JSON API for any logged-in account: anonymous -> 40
 
 POLICY = {
     'core:home': PUBLIC,
+    # contact our dive staff: guests and customers (staff/admin use the console)
+    'core:contact': STOREFRONT,
+    'core:contact_sent': STOREFRONT,
     'accounts:login': PUBLIC,
     'accounts:register': PUBLIC,
     'accounts:logout': ANY_POST,
@@ -60,9 +63,11 @@ POLICY = {
     'orders:staff_list': STAFF,
     'orders:staff_detail': STAFF,
     'orders:staff_mark_shipped': STAFF,
-    # UI prototype stubs (GET only, no writes). Customer refund request is customer-only:
-    # staff/admin get 403, another customer's order 404.
+    # customer refund request/detail/cancel: customer-only (staff/admin 403, another
+    # customer's order or refund 404). Staff queue/review are still GET-only UI stubs.
     'refunds:request': LOGIN,
+    'refunds:detail': LOGIN,
+    'refunds:cancel': LOGIN,
     'refunds:staff_queue': STAFF,
     'refunds:staff_review': STAFF,
     'analytics:dashboard': ADMIN,
@@ -75,7 +80,7 @@ POLICY = {
 
 # views the spec says are POST only; they are probed with POST
 POST_ONLY = {'accounts:logout', 'accounts:address_delete', 'cart:add', 'cart:update',
-             'orders:staff_mark_shipped', 'chatbot:stream'}
+             'orders:staff_mark_shipped', 'chatbot:stream', 'refunds:cancel'}
 
 LOGIN_URL = reverse('accounts:login')
 
@@ -149,6 +154,9 @@ class UrlGuardTests(TestCase):
             'orders:staff_detail': [self.confirmed.pk],
             'orders:staff_mark_shipped': [self.confirmed.pk],
             'refunds:request': [self.customer_order.pk],
+            # no refund with this id: a customer gets 404, never 403/500
+            'refunds:detail': [999999],
+            'refunds:cancel': [999999],
         }.get(name, [])
         return reverse(name, args=args)
 

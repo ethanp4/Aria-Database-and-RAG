@@ -6,24 +6,85 @@
 {% block extra_css %}<link rel="stylesheet" href="{% static 'css/storefront.css' %}">{% endblock %}
 
 {% block content %}
-<div class="aria-page">
-    <header class="page-heading">
-        <h1>Welcome to Aria</h1>
-        <p>Purpose-built gear for wherever the water takes you.</p>
-    </header>
+{% url 'chat:ask' as ask_url %}
+{# Figma D-00 / M-00 Landing #}
+<section class="sf-landing-hero" aria-labelledby="landing-heading">
+    <img class="sf-landing-hero__photo" src="{% static 'img/photos/reef-hero.jpg' %}" alt="" width="1536" height="864">
+    <div class="sf-landing-hero__copy">
+        <h1 id="landing-heading" class="sf-landing-hero__title">Gear for the deep end</h1>
+        <p class="sf-landing-hero__lede">Masks, fins, wetsuits and dive computers, tested by divers in Canadian water</p>
+        <div class="sf-hero__actions">
+            <a class="btn btn-primary sf-landing-hero__cta" href="{% url 'products:browse' %}">Shop dive gear</a>
+            {% if ask_url %}<a class="btn btn-secondary sf-landing-hero__cta" href="{{ ask_url }}">Find my fit</a>{% endif %}
+        </div>
+    </div>
+</section>
 
-    {% include "products/_hero.html" with hero_cta=True %}
-
-    {% if nav_categories %}
-    <nav class="sf-stack-sm" aria-labelledby="home-categories-heading">
-        <h2 id="home-categories-heading" class="section-heading">Shop by category</h2>
-        <ul class="chip-row list-unstyled m-0">
-            {% for category in nav_categories %}
-            <li><a class="chip" href="{% url 'products:browse' %}?category={{ category.pk }}">{{ category.name }}</a></li>
+<div class="sf-landing">
+    {% if categories %}
+    <section class="sf-stack" aria-labelledby="home-categories-heading">
+        <div class="sf-section-head">
+            <h2 id="home-categories-heading" class="m-0">Shop by category</h2>
+            <p class="sf-muted">{{ categories|length }} categor{{ categories|length|pluralize:"y,ies" }}</p>
+        </div>
+        <ul class="sf-category-grid list-unstyled m-0">
+            {% for category in categories %}
+            <li>
+                <a class="sf-category" href="{% url 'products:browse' %}?category={{ category.pk }}">
+                    {% if category.photo %}
+                    <img class="sf-category__photo" src="{% static category.photo %}" alt="" loading="lazy" width="640" height="512">
+                    {% else %}
+                    <span class="sf-category__photo product-card__photo--placeholder" aria-hidden="true"><span class="sf-photo-label">{{ category.name }}</span></span>
+                    {% endif %}
+                    <span class="sf-category__label">{{ category.name }}<img src="{% static 'img/icons/arrow-up-right.svg' %}" width="18" height="18" alt=""></span>
+                </a>
+            </li>
             {% endfor %}
-            <li><a class="chip" href="{% url 'products:browse' %}">All gear</a></li>
         </ul>
-    </nav>
+    </section>
+    {% endif %}
+
+    {% if popular %}
+    <section class="sf-stack" aria-labelledby="home-popular-heading">
+        <div class="sf-section-head">
+            <h2 id="home-popular-heading" class="m-0">Popular this week</h2>
+            <p class="sf-muted">Diver favourites · All prices CAD</p>
+        </div>
+        <ul class="product-grid sf-popular-grid list-unstyled m-0">
+            {% for product in popular %}{% include "products/_product_card.html" %}{% endfor %}
+        </ul>
+    </section>
     {% endif %}
 </div>
+{% endblock %}
+
+{% block site_footer %}
+<footer class="aria-footer sf-landing-footer">
+    <ul class="sf-trust list-unstyled">
+        <li><img src="{% static 'img/icons/truck.svg' %}" width="24" height="24" alt="">Free shipping over $150</li>
+        <li><img src="{% static 'img/icons/rotate-ccw.svg' %}" width="24" height="24" alt="">30-day fit returns</li>
+        <li><img src="{% static 'img/icons/badge-check.svg' %}" width="24" height="24" alt="">Dive staff answer your questions</li>
+    </ul>
+    <div class="sf-footer-content">
+        <div class="sf-footer-brand">
+            <p class="sf-footer-wordmark">aria</p>
+            <p class="sf-footer-muted">For the Pacific and beyond</p>
+        </div>
+        <nav class="sf-footer-links" aria-labelledby="footer-gear-heading">
+            <h2 id="footer-gear-heading" class="sf-footer-heading">Dive gear</h2>
+            <ul class="list-unstyled m-0">
+                {% for category in categories %}<li><a href="{% url 'products:browse' %}?category={{ category.pk }}">{{ category.name }}</a></li>{% endfor %}
+            </ul>
+        </nav>
+        <nav class="sf-footer-links" aria-labelledby="footer-help-heading">
+            <h2 id="footer-help-heading" class="sf-footer-heading">Here to help</h2>
+            <ul class="list-unstyled m-0">
+                {% if ask_url %}<li><a href="{{ ask_url }}">Fit, shipping &amp; returns</a></li>{% endif %}
+                <li><a href="{% url 'orders:lookup' %}">Find my order</a></li>
+                <li><a href="{% url 'core:contact' %}">Contact a dive tech</a></li>
+            </ul>
+        </nav>
+    </div>
+    <p class="sf-footer-muted">&copy; 2026 Aria · Canada &amp; US · All prices CAD · Synthetic demo data · Payments run on a test gateway</p>
+</footer>
 {% endblock %}

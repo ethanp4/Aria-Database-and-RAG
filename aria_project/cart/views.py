@@ -1,3 +1,4 @@
+import logging
 import uuid
 
 from django.contrib import messages
@@ -20,17 +21,32 @@ from products.models import Product
 from .cart import Cart
 from .forms import AddToCartForm, CheckoutForm, UpdateCartForm
 
+logger = logging.getLogger(__name__)
+
+
+REMOVED_KEY = 'cart_removed'
+UNAVAILABLE_KEY = 'checkout_unavailable'
+
+
+def _warn_dropped(request, cart):
+    for name in cart.dropped:
+        messages.warning(request, f'{name} is no longer available and was removed from your cart.')
+
 
 @customer_or_guest
 def cart_detail_view(request):
     cart = Cart(request)
     lines = cart.lines()
-    for name in cart.dropped:
-        messages.warning(request, f'{name} is no longer available and was removed from your cart.')
+    _warn_dropped(request, cart)
+    # one-shot banners: "X removed from your cart" (with Undo) and D-10 "Item unavailable"
+    removed = request.session.pop(REMOVED_KEY, None)
+    unavailable = request.session.pop(UNAVAILABLE_KEY, None)
     return render(request, 'cart/detail.html', {
         'lines': lines,
         'subtotal': cart.subtotal(),
         'has_stock_problem': any(line.quantity > line.product.stock_quantity for line in lines),
+        'removed': removed if isinstance(removed, dict) else None,
+        'unavailable_ids': set(unavailable) if isinstance(unavailable, list) else set(),
     })
 
 
@@ -53,11 +69,22 @@ def cart_update_view(request, product_id):
     form = UpdateCartForm(request.POST)
     if form.is_valid():
         qty = form.cleaned_data['quantity']
+        cart = Cart(request)
         # same gate as cart:add; removing (qty 0) stays allowed so dropped items can be cleared
         if qty > 0:
-            get_object_or_404(Product, pk=product_id, is_active=True)
-        Cart(request).set(product_id, qty)
-        messages.success(request, 'Your cart was updated.')
+            product = get_object_or_404(Product, pk=product_id, is_active=True)
+            cart.set(product_id, qty)
+            if request.POST.get('undo'):
+                messages.success(request, f'{product.name} is back in your cart.')
+            else:
+                messages.success(request, 'Your cart was updated.')
+        else:
+            previous = cart.quantity_of(product_id)
+            cart.set(product_id, 0)
+            product = Product.objects.filter(pk=product_id).only('name').first()
+            if previous and product is not None:
+                # D-04 item removed: the cart page shows "X removed" with an Undo button
+                request.session[REMOVED_KEY] = {'id': product_id, 'name': product.name, 'qty': previous}
     else:
         messages.error(request, 'Please enter a quantity between 0 and 99.')
     return redirect('cart:detail')
@@ -70,6 +97,7 @@ MSG_PAYMENT_FAILED = ("We couldn't confirm your payment. If you see a charge, it
 MSG_PROCESSING = 'Your order is being processed. Refresh this page in a moment.'
 MSG_TOTALS_CHANGED = 'Prices or totals changed. Please review and submit again.'
 MSG_REVIEW_TOTAL = 'Please review your total and submit again.'
+MSG_ITEM_DROPPED = 'Your cart changed because an item is no longer available. Please review your order.'
 
 # posted keys "Update totals" carries back into the re-rendered form
 _GUEST_KEYS = ('contact_name', 'contact_email') + tuple(
@@ -128,8 +156,12 @@ def _initial_from_values(account, values):
     return initial
 
 
-def _render_checkout(request, cart, form, q, *, error=None, bad_region=False):
+def _render_checkout(request, cart, form, q, *, error=None, bad_region=False, outcome=None,
+                     status_url=None):
     return render(request, 'cart/checkout.html', {
+        # 'declined' (D-09) or 'timeout' (D-11, payment status unknown); None otherwise
+        'outcome': outcome,
+        'status_url': status_url,
         'form': form,
         'lines': cart.lines(),
         'subtotal': cart.subtotal(),
@@ -144,7 +176,7 @@ def _render_checkout(request, cart, form, q, *, error=None, bad_region=False):
 
 # re-render a POST with a fresh quote; the hidden total is replaced so the next submit
 # confirms the total the customer is now looking at
-def _rerender(request, account, cart, *, error=None, fresh_token=False):
+def _rerender(request, account, cart, *, error=None, fresh_token=False, outcome=None, status_url=None):
     data = request.POST.copy()
     if fresh_token or _parse_uuid(data.get('checkout_token')) is None:
         data['checkout_token'] = str(uuid.uuid4())
@@ -152,7 +184,8 @@ def _rerender(request, account, cart, *, error=None, fresh_token=False):
     q, bad_region = _quote_for(cart, form, data)
     data['expected_total'] = str(q.total) if q else ''
     form.is_valid()
-    return _render_checkout(request, cart, form, q, error=error, bad_region=bad_region)
+    return _render_checkout(request, cart, form, q, error=error, bad_region=bad_region,
+                            outcome=outcome, status_url=status_url)
 
 
 def _order_url(account, order):
@@ -169,7 +202,7 @@ def _finish(request, account, cart, order):
         if getattr(order, 'was_created', False):
             cart.clear()
             send_order_confirmation(order, request.build_absolute_uri(url))
-        messages.success(request, f'Order #{order.pk} confirmed.')
+        messages.success(request, f'Order {order.reference} confirmed.')
     elif order.status == Order.Status.PENDING_PAYMENT:
         messages.info(request, MSG_PROCESSING)
     return redirect(url)
@@ -184,10 +217,10 @@ def checkout_view(request):
     if request.method == 'POST':
         return _checkout_post(request, account)
     cart = Cart(request)
-    if not cart.lines():
+    lines = cart.lines()
+    _warn_dropped(request, cart)
+    if not lines:
         return redirect('cart:detail')
-    for name in cart.dropped:
-        messages.warning(request, f'{name} is no longer available and was removed from your cart.')
     # query parameters are ignored: guest details and tokens never travel in a URL
     form = CheckoutForm(account)
     q, bad_region = _quote_for(cart, form, {})
@@ -223,9 +256,13 @@ def _checkout_post(request, account):
         return _finish(request, account, cart, existing)
 
     lines = cart.lines()
+    # an item deactivated since the page was shown: say which one, not just "empty"
+    _warn_dropped(request, cart)
     if not lines:
         messages.info(request, 'Your cart is empty.')
         return redirect('cart:detail')
+    if cart.dropped:
+        return _rerender(request, account, cart, error=MSG_ITEM_DROPPED)
     form = CheckoutForm(account, data=request.POST)
     if not form.is_valid():
         return _rerender(request, account, cart)
@@ -244,6 +281,7 @@ def _checkout_post(request, account):
         return _rerender(request, account, cart, error=MSG_TOTALS_CHANGED)
 
     card = form.selected_card()
+    token = form.cleaned_data['checkout_token']
     try:
         order = place_order(
             account, lines, contact=form.contact(), shipping=shipping, billing=form.billing_data(),
@@ -252,17 +290,32 @@ def _checkout_post(request, account):
             checkout_token=form.cleaned_data['checkout_token'],
         )
     except PaymentDeclined:
-        return _rerender(request, account, cart, error=MSG_DECLINED, fresh_token=True)
+        return _rerender(request, account, cart, error=MSG_DECLINED, fresh_token=True, outcome='declined')
     except PaymentFailed:
-        return _rerender(request, account, cart, error=MSG_PAYMENT_FAILED, fresh_token=True)
+        # the order row (PAYMENT_FAILED, never confirmed) is where the customer checks the status
+        failed = Order.objects.filter(checkout_token=token).first()
+        return _rerender(request, account, cart, error=MSG_PAYMENT_FAILED, fresh_token=True,
+                         outcome='timeout', status_url=_order_url(account, failed) if failed else None)
     except OutOfStock as e:
         names = ', '.join(Product.objects.filter(pk__in=e.product_ids)
                           .order_by('name').values_list('name', flat=True))
         messages.error(request, f'Sorry, {names} sold out before your order completed. '
                                 'You have not been charged.')
+        request.session[UNAVAILABLE_KEY] = [int(pid) for pid in e.product_ids]
         return redirect('cart:detail')
     except InvalidCheckout as e:
         return _rerender(request, account, cart, error=str(e))
     except Order.DoesNotExist:
         raise Http404
+    except Exception as exc:
+        # gateway or database failure: place_order already left the order unconfirmed
+        # (PAYMENT_FAILED + authorization voided). Friendly page instead of a raw 500.
+        logger.error('checkout failed unexpectedly: token=%s error=%s', token, type(exc).__name__)
+        try:
+            failed = Order.objects.filter(checkout_token=token).first()
+        except Exception:
+            failed = None
+        return render(request, 'cart/checkout_error.html', {
+            'status_url': _order_url(account, failed) if failed else None,
+        }, status=503)
     return _finish(request, account, cart, order)

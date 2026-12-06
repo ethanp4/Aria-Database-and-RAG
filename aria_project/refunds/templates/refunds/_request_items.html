@@ -1,13 +1,19 @@
-{# the order's real lines; products have no photo field, so a neutral placeholder tile #}
+{% load static %}{# order lines on the refund screens: product photo (or a neutral tile), name, qty. show_chosen: the quantity being returned #}
 <ul class="checkout-lines">
-    {% for item in items %}
+    {% for line in lines %}
+    {% with item=line.item %}
     <li class="checkout-line">
-        <div class="checkout-line__thumb" aria-hidden="true">No photo</div>
+        {% if item.product.image %}<img class="checkout-line__thumb" src="{% static item.product.image %}" alt="" width="80" height="80">{% else %}<div class="checkout-line__thumb" aria-hidden="true">No photo</div>{% endif %}
         <div class="checkout-line__text">
             <p class="checkout-line__name fw-semibold">{{ item.product.name }}</p>
+            {% if show_chosen %}
+            <p class="checkout-line__meta">Returning {{ line.chosen }} of {{ item.quantity }} · ${{ item.unit_price }} each</p>
+            {% else %}
             <p class="checkout-line__meta">Qty {{ item.quantity }} · ${{ item.unit_price }} each</p>
             <p class="fw-semibold">${{ item.line_total }} CAD</p>
+            {% endif %}
         </div>
     </li>
+    {% endwith %}
     {% endfor %}
 </ul>

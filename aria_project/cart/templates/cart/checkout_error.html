@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Checkout problem{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/checkout.css' %}">{% endblock %}
+
+{% block content %}
+{# shown instead of a raw 500 when the gateway or database fails mid-checkout. the order stays unconfirmed (invariant 1) #}
+<div class="aria-page checkout-error">
+    <div class="page-heading">
+        <h1>Something went wrong</h1>
+        <p>Your order was not confirmed.</p>
+    </div>
+    <div class="alert alert-danger" role="alert">
+        <img class="alert-icon" src="{% static 'img/icons/alert-error.svg' %}" width="24" height="24" alt="">
+        <span><span class="alert-title">We couldn't finish your checkout.</span>
+        If a payment was started it has been cancelled; if you see a charge, it will be reversed. Your cart is still saved.</span>
+    </div>
+    <div class="refund-actions">
+        {% if status_url %}<a class="btn btn-primary" href="{{ status_url }}">Check order status</a>{% endif %}
+        <a class="btn {% if status_url %}btn-secondary{% else %}btn-primary{% endif %}" href="{% url 'cart:detail' %}">Back to cart</a>
+        <a class="text-action" href="{% url 'core:contact' %}">Contact our dive staff</a>
+    </div>
+</div>
+{% endblock %}

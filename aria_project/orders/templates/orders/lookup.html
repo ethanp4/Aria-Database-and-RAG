@@ -21,7 +21,7 @@
             <div class="aria-field{% if form.order_number.errors %} is-invalid{% endif %}">
                 <div class="aria-field__body">
                     <label for="{{ form.order_number.id_for_label }}">Order number</label>
-                    <input type="number" name="order_number" id="{{ form.order_number.id_for_label }}" value="{{ form.order_number.value|default_if_none:'' }}" required{% if form.order_number.errors %} aria-invalid="true" aria-describedby="order-number-error"{% endif %}>
+                    <input type="text" inputmode="text" autocomplete="off" placeholder="AR-000123" name="order_number" id="{{ form.order_number.id_for_label }}" value="{{ form.order_number.value|default_if_none:'' }}" required{% if form.order_number.errors %} aria-invalid="true" aria-describedby="order-number-error"{% endif %}>
                 </div>
             </div>
             {% if form.order_number.errors %}<div class="field-error mt-0" id="order-number-error">{% for e in form.order_number.errors %}{{ e }} {% endfor %}</div>{% endif %}

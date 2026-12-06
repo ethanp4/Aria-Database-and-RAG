@@ -98,15 +98,14 @@
 .order-processing { display: flex; align-items: center; gap: 16px; }
 .order-processing .aria-spinner { flex: 0 0 auto; width: 32px; height: 32px; }
 
-/* ---------- customer refund request (UI preview) ---------- */
+/* ---------- customer refund request ---------- */
 .refund-steps { display: flex; flex-wrap: wrap; gap: 8px; list-style: none; margin: 0; padding: 0; }
-.refund-steps a {
+.refund-steps span {
   display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 12px;
   border-radius: var(--radius-pill); background: var(--color-bg-subtle); color: var(--color-text-secondary);
   font-size: var(--text-body); text-decoration: none;
 }
-.refund-steps a:hover { color: var(--color-brand-primary); }
-.refund-steps a[aria-current="step"] { background: var(--color-brand-primary); color: var(--color-text-on-brand); }
+.refund-steps span[aria-current="step"] { background: var(--color-brand-subtle); color: var(--color-brand-primary); box-shadow: inset 0 0 0 1px var(--color-brand-primary); font-weight: 600; }
 .refund-card { padding: 24px; gap: 16px; }
 .refund-card h2 { font-size: 20px; line-height: 28px; }
 .refund-card p { margin: 0; }
@@ -126,3 +125,50 @@
 .refund-item-check .form-check-input { float: none; margin: 0; flex: 0 0 auto; }
 .refund-actions { display: flex; flex-direction: column; gap: 12px; align-items: stretch; max-width: 340px; }
 @media (max-width: 575.98px) { .refund-actions { max-width: none; } }
+
+/* ---------- order confirmed: what happens next (Figma D-08) ---------- */
+.order-next { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
+.order-next li { display: flex; gap: 12px; align-items: flex-start; }
+.order-next p { margin: 0; }
+.order-next__marker {
+  flex: 0 0 28px; width: 28px; height: 28px; border-radius: var(--radius-pill);
+  display: inline-flex; align-items: center; justify-content: center; font-size: var(--text-body-sm);
+  border: 1px solid var(--color-border-control); color: var(--color-text-secondary);
+}
+.order-next li.is-done .order-next__marker { border-color: var(--color-success-border); color: var(--color-success); background: var(--color-success-bg); }
+.order-next__marker img { width: 16px; height: 16px; }
+.order-refunds { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.order-refunds li + li { border-top: 1px solid var(--color-border-default); padding-top: 12px; }
+.order-refunds__head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.order-refunds a { font-weight: 600; }
+
+.checkout-line img.checkout-line__thumb { object-fit: cover; }
+.sf-form-stack { display: flex; flex-direction: column; gap: 16px; }
+.refund-item-list { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.refund-item { display: flex; flex-direction: column; gap: 8px; }
+.refund-item-check.is-unavailable { border-color: var(--color-border-default); background: var(--color-bg-subtle); cursor: not-allowed; }
+.refund-item-qty { min-height: 64px; max-width: 200px; }
+.refund-summary { margin: 0; display: flex; flex-direction: column; gap: 4px; }
+.refund-summary div { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.refund-summary dt { font-weight: 600; }
+.refund-summary dt::after { content: ":"; }
+.refund-summary dd { margin: 0; }
+.refund-actions form { margin: 0; }
+.refund-item-check { border-color: var(--color-border-control); background: var(--color-bg-surface); }
+.refund-item-check:has(input:checked) { border-color: var(--color-brand-primary); background: var(--color-brand-subtle); }
+.refund-item-check:focus-within { outline: 3px solid var(--bs-focus-ring-color); outline-offset: 1px; }
+
+/* ---------- dialog (Figma D-05 Leave checkout) ---------- */
+.aria-dialog {
+  width: min(480px, calc(100% - 32px)); padding: 24px; border: 1px solid var(--color-border-default);
+  border-radius: var(--radius-md); background: var(--color-bg-surface); color: var(--color-text-primary);
+  box-shadow: var(--shadow-raised);
+}
+.aria-dialog::backdrop { background: color-mix(in srgb, var(--color-bg-inverse) 80%, transparent); }
+.aria-dialog h2 { margin: 0 0 12px; }
+.aria-dialog p { margin: 0 0 16px; }
+.aria-dialog__actions { display: flex; flex-direction: column; gap: 12px; max-width: 340px; }
+.checkout-status-link { align-self: flex-start; }
+
+/* friendly checkout error page */
+.checkout-error { max-width: 640px; }

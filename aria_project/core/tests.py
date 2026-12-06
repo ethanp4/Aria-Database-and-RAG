@@ -1,3 +1,185 @@
-from django.test import TestCase
+"""Landing page, contact-staff form (SupportMessage) and the cache rate limiter."""
+import uuid
+from decimal import Decimal
 
-# Create your tests here.
+from django.core.cache import cache
+from django.test import RequestFactory, TestCase, override_settings
+from django.urls import reverse
+
+from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account, Profile
+from orders.tests.test_models import make_order
+from products.models import Category, Product
+
+from . import ratelimit
+from .forms import parse_order_reference
+from .models import SupportMessage
+from .views import MSG_RATE_LIMITED
+
+CONTACT = reverse('core:contact')
+SENT = reverse('core:contact_sent')
+
+
+def make_account(username, role=ROLE_CUSTOMER):
+    return Account.objects.create(username=username, password_hash='x', account_type=role)
+
+
+def login(client, account):
+    session = client.session
+    session['account_id'] = account.account_id
+    session.save()
+
+
+def contact_data(**over):
+    data = {'name': 'Gina Guest', 'email': 'gina@example.com', 'order_reference': '',
+            'subject': 'sizing', 'body': 'Which fin size for a 9 boot?',
+            'submission_key': str(uuid.uuid4())}
+    data.update(over)
+    return data
+
+
+class HomeTests(TestCase):
+    def test_landing_shows_hero_categories_with_photos_and_popular(self):
+        fins = Category.objects.create(name='Fins')
+        Category.objects.create(name='Lights')
+        Product.objects.create(sku='FIN-1', name='Open heel fins', category=fins, unit_price=Decimal('99.00'),
+                               stock_quantity=3, image='img/photos/fins.png', cost=Decimal('41.00'))
+        r = self.client.get(reverse('core:home'))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'Gear for the deep end')
+        self.assertContains(r, 'img/photos/reef-hero.jpg')
+        self.assertContains(r, 'Fins')
+        self.assertContains(r, 'Lights')
+        self.assertContains(r, '/static/img/photos/fins.png')
+        self.assertContains(r, 'Open heel fins')
+        # cost is admin-only
+        self.assertNotContains(r, '41.00')
+
+
+class ContactTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.alice = make_account('alice')
+        Profile.objects.create(account=self.alice, first_name='Alice', last_name='Diver',
+                               email='alice@example.com')
+
+    def test_guest_sends_a_message_and_sees_the_sent_state(self):
+        page = self.client.get(CONTACT)
+        self.assertContains(page, 'Talk to our dive staff')
+        self.assertContains(page, 'name="submission_key"')
+        r = self.client.post(CONTACT, contact_data())
+        self.assertRedirects(r, SENT)
+        message = SupportMessage.objects.get()
+        self.assertIsNone(message.account)
+        self.assertEqual(message.status, SupportMessage.Status.NEW)
+        sent = self.client.get(SENT)
+        self.assertContains(sent, 'Message sent')
+        self.assertContains(sent, message.reference)
+
+    def test_customer_form_is_prefilled_and_linked_to_the_account(self):
+        login(self.client, self.alice)
+        page = self.client.get(CONTACT)
+        self.assertContains(page, 'value="Alice Diver"')
+        self.assertContains(page, 'value="alice@example.com"')
+        self.client.post(CONTACT, contact_data(name='Alice Diver', email='alice@example.com'))
+        self.assertEqual(SupportMessage.objects.get().account, self.alice)
+
+    def test_same_submission_key_creates_one_message(self):
+        data = contact_data()
+        first = self.client.post(CONTACT, data)
+        second = self.client.post(CONTACT, data)
+        self.assertEqual(SupportMessage.objects.count(), 1)
+        self.assertRedirects(first, SENT)
+        self.assertRedirects(second, SENT)
+
+    def test_another_senders_key_is_404(self):
+        data = contact_data()
+        self.client.post(CONTACT, data)
+        login(self.client, self.alice)
+        self.assertEqual(self.client.post(CONTACT, data).status_code, 404)
+        self.assertEqual(SupportMessage.objects.count(), 1)
+
+    def test_order_is_linked_only_when_it_belongs_to_the_sender(self):
+        own = make_order(account=self.alice)
+        bobs = make_order(account=make_account('bob'))
+        guest = make_order(contact_email='gina@example.com')
+        login(self.client, self.alice)
+        self.client.post(CONTACT, contact_data(order_reference=own.reference))
+        self.client.post(CONTACT, contact_data(order_reference=f'AR-{bobs.pk}'))
+        self.client.logout()
+        self.client.post(CONTACT, contact_data(order_reference=str(guest.pk)))
+        self.client.post(CONTACT, contact_data(order_reference=str(guest.pk), email='other@example.com'))
+        linked = list(SupportMessage.objects.order_by('message_id').values_list('order_id', flat=True))
+        self.assertEqual(linked, [own.pk, None, guest.pk, None])
+        # the typed text is still kept for staff
+        self.assertEqual(SupportMessage.objects.order_by('message_id')[1].order_reference, f'AR-{bobs.pk}')
+
+    def test_invalid_input_is_rejected(self):
+        cases = {
+            'empty body': {'body': '   '},
+            'bad email': {'email': 'not-an-email'},
+            'bad order number': {'order_reference': 'ZZ-12'},
+            'missing key': {'submission_key': ''},
+            'bad topic': {'subject': 'refund-now'},
+        }
+        for label, over in cases.items():
+            with self.subTest(label):
+                r = self.client.post(CONTACT, contact_data(**over))
+                self.assertEqual(r.status_code, 200)
+        self.assertFalse(SupportMessage.objects.exists())
+
+    @override_settings(ARIA_RATE_LIMITS={'contact_guest': (2, 3600)})
+    def test_guests_are_rate_limited_customers_are_not(self):
+        for _ in range(2):
+            self.assertEqual(self.client.post(CONTACT, contact_data()).status_code, 302)
+        r = self.client.post(CONTACT, contact_data())
+        self.assertEqual(r.status_code, 429)
+        self.assertContains(r, MSG_RATE_LIMITED.replace("'", '&#x27;'), status_code=429)
+        self.assertEqual(SupportMessage.objects.count(), 2)
+        login(self.client, self.alice)
+        self.assertEqual(self.client.post(CONTACT, contact_data()).status_code, 302)
+
+    def test_staff_and_admin_get_403(self):
+        for role in (ROLE_STAFF, ROLE_ADMIN):
+            with self.subTest(role=role):
+                login(self.client, make_account(f'u_{role}', role))
+                self.assertEqual(self.client.get(CONTACT).status_code, 403)
+                self.assertEqual(self.client.post(CONTACT, contact_data()).status_code, 403)
+                self.assertEqual(self.client.get(SENT).status_code, 403)
+
+    def test_sent_page_without_a_message_redirects_and_never_shows_someone_elses(self):
+        self.assertRedirects(self.client.get(SENT), CONTACT)
+        self.client.post(CONTACT, contact_data())
+        message = SupportMessage.objects.get()
+        login(self.client, self.alice)
+        session = self.client.session
+        session['support_sent'] = message.pk
+        session.save()
+        self.assertRedirects(self.client.get(SENT), CONTACT)
+
+
+class OrderReferenceParsingTests(TestCase):
+    def test_accepts_reference_forms(self):
+        for value, expected in {'AR-000123': 123, 'ar 123': 123, '123': 123, ' AR123 ': 123,
+                                'AR-0': None, 'XX-1': None, '': None, '1 OR 1=1': None,
+                                '-5': None}.items():
+            with self.subTest(value=value):
+                self.assertEqual(parse_order_reference(value), expected)
+
+
+class RateLimitTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.factory = RequestFactory()
+
+    def request(self, ip='10.0.0.1'):
+        request = self.factory.post('/', REMOTE_ADDR=ip)
+        request.session = self.client.session
+        return request
+
+    @override_settings(ARIA_RATE_LIMITS={'orders_lookup': (3, 900)})
+    def test_counts_per_client_and_blocks_over_the_limit(self):
+        results = [ratelimit.hit(self.request(), 'orders_lookup') for _ in range(4)]
+        self.assertEqual(results, [True, True, True, False])
+        self.assertTrue(ratelimit.is_limited(self.request(), 'orders_lookup'))
+        # scopes are independent
+        self.assertFalse(ratelimit.is_limited(self.request(), 'contact_guest'))

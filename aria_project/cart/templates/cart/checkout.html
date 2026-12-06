@@ -8,7 +8,7 @@
 {% block content %}
 <div class="aria-page">
     <div class="checkout-subhead">
-        <a class="text-action" href="{% url 'cart:detail' %}">Back to cart</a>
+        <a class="text-action" href="{% url 'cart:detail' %}" data-leave-checkout>Back to cart</a>
         <p>Secure checkout</p>
     </div>
 
@@ -20,7 +20,7 @@
     </ol>
 
     <div class="page-heading">
-        <h1>Shipping &amp; payment</h1>
+        <h1>{% if outcome == 'timeout' %}Payment status unknown{% else %}Shipping &amp; payment{% endif %}</h1>
     </div>
 
     <div class="prototype-notice" role="note">
@@ -28,7 +28,20 @@
         <span>Test payments: no real card is charged.</span>
     </div>
 
-    {% if error %}
+    {% if outcome == 'timeout' %}
+    {# Figma D-11 payment timeout: never says "confirmed"; the order page shows the real status #}
+    <div class="alert alert-warning" role="alert">
+        <img class="alert-icon" src="{% static 'img/icons/info-warning.svg' %}" width="19.25" height="19" alt="">
+        <span><span class="alert-title">The payment response timed out.</span> {{ error }} Check its status before trying again.</span>
+    </div>
+    {% if status_url %}<a class="btn btn-primary align-self-start checkout-status-link" href="{{ status_url }}">Check payment status</a>{% endif %}
+    {% elif outcome == 'declined' %}
+    {# Figma D-09 payment failed #}
+    <div class="alert alert-danger" role="alert">
+        <img class="alert-icon" src="{% static 'img/icons/alert-error.svg' %}" width="24" height="24" alt="">
+        <span><span class="alert-title">Payment declined.</span> {{ error }} No order was placed. Your details are saved.</span>
+    </div>
+    {% elif error %}
     <div class="alert alert-danger" role="alert">
         <img class="alert-icon" src="{% static 'img/icons/triangle-alert.svg' %}" width="19" height="20" alt="">
         <span>{{ error }}</span>
@@ -131,6 +144,8 @@
                         {% endfor %}
                     </div>
                     {% for e in form.test_card.errors %}<p class="field-error">{{ e }}</p>{% endfor %}
+                    {% if outcome == 'declined' %}<p class="checkout-error-text">Card declined. Choose another payment method.</p>
+                    {% elif outcome == 'timeout' %}<p class="checkout-error-text">Payment status is not yet confirmed.</p>{% endif %}
                 </section>
             </div>
 
@@ -139,7 +154,7 @@
                 <ul class="checkout-lines">
                     {% for line in lines %}
                     <li class="checkout-line">
-                        <div class="checkout-line__thumb" aria-hidden="true">No photo</div>
+                        {% if line.product.image %}<img class="checkout-line__thumb" src="{% static line.product.image %}" alt="" width="80" height="80">{% else %}<div class="checkout-line__thumb" aria-hidden="true">No photo</div>{% endif %}
                         <div class="checkout-line__text">
                             <p class="checkout-line__name">{{ line.product.name }}</p>
                             <p class="checkout-line__meta">Qty {{ line.quantity }} · ${{ line.line_total }}</p>
@@ -166,6 +181,16 @@
             </aside>
         </div>
     </form>
+
+    {# Figma D-05 leave checkout dialog: only when the form was changed; without JS the link just works #}
+    <dialog class="aria-dialog" id="leave-checkout" aria-labelledby="leave-checkout-title">
+        <h2 class="h3" id="leave-checkout-title">Leave checkout?</h2>
+        <p>Your changes to shipping and payment won't be saved.</p>
+        <div class="aria-dialog__actions">
+            <button class="btn btn-primary" type="button" data-dialog-close autofocus>Keep editing</button>
+            <a class="btn btn-secondary" href="{% url 'cart:detail' %}">Leave</a>
+        </div>
+    </dialog>
 </div>
 {% endblock %}
 
@@ -192,6 +217,27 @@
             label.textContent = idle;
             status.textContent = '';
         });
+
+        // leave-checkout dialog: ask before dropping edited shipping/payment details
+        var dialog = document.getElementById('leave-checkout');
+        var dirty = false;
+        form.addEventListener('input', function () { dirty = true; });
+        form.addEventListener('change', function () { dirty = true; });
+        document.querySelectorAll('[data-leave-checkout]').forEach(function (link) {
+            link.addEventListener('click', function (event) {
+                if (!dirty || !dialog || typeof dialog.showModal !== 'function') { return; }
+                event.preventDefault();
+                dialog.showModal();
+            });
+        });
+        if (dialog) {
+            dialog.querySelector('[data-dialog-close]').addEventListener('click', function () { dialog.close(); });
+            // Esc closes (native); focus goes back to the link that opened it
+            dialog.addEventListener('close', function () {
+                var opener = document.querySelector('[data-leave-checkout]');
+                if (opener) { opener.focus(); }
+            });
+        }
     })();
 </script>
 {% endblock %}

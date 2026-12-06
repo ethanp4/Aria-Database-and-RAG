@@ -1,6 +1,6 @@
 {# shared by the customer, guest and staff order pages; uses aria.css classes only. never renders risk_score. #}
 <div class="d-flex flex-wrap align-items-center gap-3">
-    <h1 class="mb-0">Order #{{ order.order_id }}</h1>
+    <h1 class="mb-0">Order {{ order.reference }}</h1>
     {% include "orders/_status_badge.html" %}
 </div>
 <p class="text-body-secondary mb-0">Placed {{ order.created_at|date:"F j, Y" }}</p>

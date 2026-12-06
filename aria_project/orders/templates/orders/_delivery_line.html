@@ -1,0 +1,14 @@
+{# delivery facts from the order row only (no estimate: there is no delivery-date data) #}{% if order.status == 'DELIVERED' or order.delivered_at %}
+<p>Delivered{% if order.delivered_at %} {{ order.delivered_at|date:"j M Y" }}{% endif %}{% if order.carrier %} · {{ order.carrier.name }}{% endif %}</p>
+{% elif order.status == 'SHIPPED' or order.shipped_at %}
+<p>Shipped{% if order.shipped_at %} {{ order.shipped_at|date:"j M Y" }}{% endif %}{% if order.carrier %} with {{ order.carrier.name }}{% endif %}</p>
+{% if order.tracking_number %}<p class="text-body-secondary">Tracking number {{ order.tracking_number }}</p>{% endif %}
+{% elif order.status == 'CONFIRMED' %}
+<p>Delivery · Not shipped yet</p>
+{% elif order.status == 'PENDING_PAYMENT' %}
+<p>Delivery · Awaiting payment before dispatch</p>
+{% elif order.status == 'PAYMENT_FAILED' or order.status == 'OUT_OF_STOCK' %}
+<p>Delivery · Not placed, nothing will ship</p>
+{% else %}
+<p>Delivery · Status unavailable</p>
+{% endif %}

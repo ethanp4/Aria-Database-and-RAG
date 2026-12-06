@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}Order #{{ order.order_id }}{% endblock %}
+{% block title %}Order {{ order.reference }}{% endblock %}
 
 {% block extra_css %}<link rel="stylesheet" href="{% static 'css/checkout.css' %}">{% endblock %}
 
@@ -47,13 +47,46 @@
             </section>
             {% endif %}
 
-            {% if not is_guest %}{% if order.status == 'CONFIRMED' or order.status == 'SHIPPED' or order.status == 'DELIVERED' %}
+            {% if order.status == 'CONFIRMED' %}
+            {# Figma D-08 Order confirmed: what happens next #}
+            <section class="aria-card checkout-card" aria-labelledby="next-heading">
+                <h2 class="h3 mb-0" id="next-heading">What happens next</h2>
+                <ol class="order-next">
+                    <li class="is-done"><span class="order-next__marker"><img src="{% static 'img/icons/circle-check.svg' %}" width="22" height="24" alt=""></span><div><p class="fw-semibold">Payment received</p><p class="checkout-muted">We've charged your card and reserved your gear.</p></div></li>
+                    <li><span class="order-next__marker" aria-hidden="true">2</span><div><p class="fw-semibold">Packed and shipped</p><p class="checkout-muted">Tracking details appear here once it ships, usually within 1 business day.</p></div></li>
+                    <li><span class="order-next__marker" aria-hidden="true">3</span><div><p class="fw-semibold">Delivered</p><p class="checkout-muted">Items can be returned within 30 days of delivery.</p></div></li>
+                </ol>
+                <a class="text-action" href="{% url 'products:browse' %}">Continue shopping</a>
+            </section>
+            {% endif %}
+
+            {% if not is_guest %}
+            {% if refunds %}
+            <section class="aria-card checkout-card" aria-labelledby="refunds-heading">
+                <h2 class="h3 mb-0" id="refunds-heading">Refund requests</h2>
+                <ul class="order-refunds">
+                    {% for refund in refunds %}
+                    <li>
+                        <div class="order-refunds__head">
+                            <a href="{% url 'refunds:detail' refund.pk %}">{{ refund.reference }}</a>
+                            {% include "refunds/_refund_badge.html" with status=refund.status label=refund.badge_label %}
+                        </div>
+                        <p class="checkout-muted">{{ refund.reason_label }} · ${{ refund.amount }} CAD · {{ refund.created_at|date:"j M Y" }}</p>
+                    </li>
+                    {% endfor %}
+                </ul>
+            </section>
+            {% endif %}
+            {% if can_refund %}
             <section class="aria-card checkout-card" aria-labelledby="refund-heading">
                 <h2 class="h3 mb-0" id="refund-heading">Need to return something?</h2>
-                <p class="checkout-muted">Refund requests are reviewed by a staff member.</p>
+                <p class="checkout-muted">Refund requests are reviewed by a staff member, usually within 2 business days.</p>
                 <a class="btn btn-secondary w-100" href="{% url 'refunds:request' order.order_id %}">Request a refund</a>
             </section>
-            {% endif %}{% endif %}
+            {% elif order.status == 'SHIPPED' or order.status == 'DELIVERED' %}
+            <p class="checkout-muted mb-0">{{ refund_note }} <a href="{% url 'core:contact' %}">Contact our dive staff</a> if you need help.</p>
+            {% endif %}
+            {% endif %}
         </div>
     </div>
 </div>

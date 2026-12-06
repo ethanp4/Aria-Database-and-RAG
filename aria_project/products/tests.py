@@ -230,7 +230,8 @@ class BrowseViewTests(TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['result_count'], 0)
-        self.assertContains(response, 'No products found')
+        # D-12 search no results
+        self.assertContains(response, 'No results for &ldquo;Travel mug&rdquo;')
 
     def test_browse_rejects_minimum_price_above_maximum(self):
         response = self.client.get(reverse('products:browse'), {
@@ -679,3 +680,74 @@ class CategoryManagementTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(Category.objects.count(), 1)
         self.assertContains(response, 'already exists')
+
+
+class StorefrontProductTests(TestCase):
+    """Product detail photo/sizes/stock badge, sale price, no cost; D-12 search no results."""
+    def setUp(self):
+        from accounts.models import ROLE_ADMIN
+        self.fins = Category.objects.create(name='Fins')
+        self.product = Product.objects.create(
+            sku='FIN-9', name='Reef fins', category=self.fins, unit_price='100.00', cost='37.13',
+            stock_quantity=3, image='img/photos/fins.png',
+            size_chart=[{'size': 'S', 'eu': '38-39'}, {'size': 'M', 'eu': '40-41'}],
+            attributes={'blade': 'Polymer'})
+        self.admin = Account.objects.create(username='ada', password_hash='x', account_type=ROLE_ADMIN)
+
+    def detail(self):
+        return self.client.get(reverse('products:detail', args=[self.product.pk]))
+
+    def test_detail_shows_photo_sizes_stock_and_never_cost(self):
+        r = self.detail()
+        self.assertContains(r, '/static/img/photos/fins.png')
+        self.assertContains(r, 'Only 3 left')
+        self.assertContains(r, '38-39')
+        self.assertContains(r, 'Polymer')
+        self.assertNotContains(r, '37.13')
+
+    def test_stock_badge_states(self):
+        for qty, label in ((50, 'In stock'), (0, 'Out of stock')):
+            with self.subTest(qty=qty):
+                Product.objects.filter(pk=self.product.pk).update(stock_quantity=qty)
+                self.assertContains(self.detail(), label)
+
+    def test_product_without_photo_gets_a_placeholder(self):
+        Product.objects.filter(pk=self.product.pk).update(image='')
+        r = self.detail()
+        self.assertNotContains(r, '/static/img/photos/fins.png')
+        self.assertEqual(r.status_code, 200)
+
+    def test_sale_price_with_original_struck_through(self):
+        from django.utils import timezone
+        from datetime import timedelta
+        from products.models import Promotion
+        promo = Promotion.objects.create(name='Fin week', percent_off=20, created_by=self.admin,
+                                         starts_at=timezone.now() - timedelta(days=1),
+                                         ends_at=timezone.now() + timedelta(days=1))
+        promo.products.add(self.product)
+        for url in (reverse('products:detail', args=[self.product.pk]), reverse('products:browse')):
+            with self.subTest(url=url):
+                r = self.client.get(url)
+                self.assertContains(r, '80.00')
+                self.assertContains(r, 'class="sf-was"')
+                self.assertContains(r, '100.00')
+
+    def test_search_without_results_offers_categories_contact_and_popular(self):
+        r = self.client.get(reverse('products:browse'), {'q': 'snorkel vest'})
+        self.assertContains(r, 'No results for &ldquo;snorkel vest&rdquo;')
+        self.assertContains(r, reverse('core:contact'))
+        self.assertContains(r, 'Popular with divers this week')
+        self.assertContains(r, 'Reef fins')
+
+
+class SampleDataImageTests(TestCase):
+    def test_sample_products_get_photos_that_exist(self):
+        from pathlib import Path
+        from django.conf import settings
+        call_command('create_sample_data', verbosity=0)
+        images = set(Product.objects.exclude(image='').values_list('image', flat=True))
+        self.assertTrue(images)
+        static_root = Path(settings.BASE_DIR) / 'static'
+        for image in images:
+            with self.subTest(image=image):
+                self.assertTrue((static_root / image).is_file())

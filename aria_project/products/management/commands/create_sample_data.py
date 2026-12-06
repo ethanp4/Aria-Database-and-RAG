@@ -87,6 +87,49 @@ PRODUCT_VARIANTS = (
 
 CARRIERS = ('Canada Post', 'Purolator', 'UPS', 'FedEx')
 
+# product photos (static paths, downloaded from the Figma file) by SKU prefix
+PHOTOS = (
+    (('MASK-', 'SNORK-', 'GEN-MASK-', 'GEN-SNORK-'), 'img/photos/mask-snorkel.png'),
+    (('FIN-', 'GEN-FIN-'), 'img/photos/fins.png'),
+    (('COMP-001', 'COMP-002', 'COMP-003', 'GEN-COMP-', 'GEN-AICOMP-'), 'img/photos/dive-computer.png'),
+    (('SUIT-', 'GEN-WET-'), 'img/photos/wetsuit.jpg'),
+    (('LIGHT-', 'GEN-LIGHT-'), 'img/photos/dive-light.jpg'),
+)
+
+FIN_SIZES = [
+    {'size': 'S', 'eu': '36-38', 'us': '4-6'},
+    {'size': 'M', 'eu': '39-41', 'us': '6.5-8.5'},
+    {'size': 'L', 'eu': '42-44', 'us': '9-11'},
+    {'size': 'XL', 'eu': '45-47', 'us': '11.5-13'},
+]
+SUIT_SIZES = [
+    {'size': 'S', 'height_cm': '160-168', 'chest_cm': '88-94'},
+    {'size': 'M', 'height_cm': '168-176', 'chest_cm': '94-100'},
+    {'size': 'L', 'height_cm': '176-184', 'chest_cm': '100-106'},
+    {'size': 'XL', 'height_cm': '184-192', 'chest_cm': '106-112'},
+]
+
+
+def photo_for(sku):
+    for prefixes, image in PHOTOS:
+        if sku.startswith(prefixes):
+            return image
+    return ''
+
+
+# catalogue extras for the storefront: photo, size chart, a few attributes
+def catalogue_extras(sku):
+    extras = {'image': photo_for(sku)}
+    if sku.startswith(('FIN-', 'GEN-FIN-')):
+        extras['size_chart'] = FIN_SIZES
+        extras['attributes'] = {'fitting': 'open heel', 'blade': 'paddle'}
+    elif sku.startswith(('SUIT-', 'GEN-WET-')):
+        extras['size_chart'] = SUIT_SIZES
+        extras['attributes'] = {'material': 'stretch neoprene', 'zip': 'back zip'}
+    elif sku.startswith(('COMP-001', 'COMP-002', 'COMP-003', 'GEN-COMP-', 'GEN-AICOMP-')):
+        extras['attributes'] = {'modes': 'air and nitrox', 'depth_rating': '100 m'}
+    return extras
+
 SAMPLE_ACCOUNTS = (
     ('reef_ranger', 'Avery', 'Morgan', 'avery.morgan@example.test', '555-0101'),
     ('coral_current', 'Jordan', 'Lee', 'jordan.lee@example.test', '555-0102'),
@@ -176,7 +219,8 @@ class Command(BaseCommand):
 
         created_products = 0
         for sku, name, category_name, description, price, stock in product_data:
-            _, was_created = Product.objects.get_or_create(
+            extras = catalogue_extras(sku)
+            product, was_created = Product.objects.get_or_create(
                 sku=sku,
                 defaults={
                     'name': name,
@@ -186,9 +230,13 @@ class Command(BaseCommand):
                     'currency': 'CAD',
                     'stock_quantity': stock,
                     'reorder_level': 5,
+                    **extras,
                 },
             )
             created_products += was_created
+            # older seeds have no photos yet; never overwrite a photo an admin chose
+            if not was_created and not product.image and extras['image']:
+                Product.objects.filter(pk=product.pk).update(**extras)
 
         self.stdout.write(self.style.SUCCESS(
             'Sample data ready: '

@@ -120,7 +120,8 @@
                     <ul class="dropdown-menu dropdown-menu-end">
                         {% if username %}
                             <li><span class="dropdown-item-text small text-body-secondary">Signed in as {{ username }}</span></li>
-                            {% if can_shop %}<li><a class="dropdown-item" href="{% url 'orders:history' %}">My orders</a></li>{% endif %}
+                            {% if can_shop %}<li><a class="dropdown-item" href="{% url 'orders:history' %}">My orders</a></li>
+                            <li><a class="dropdown-item" href="{% url 'core:contact' %}">Contact us</a></li>{% endif %}
                             <li><a class="dropdown-item" href="{% url 'accounts:address_list' %}">Addresses</a></li>
                             <li><hr class="dropdown-divider"></li>
                             <li>
@@ -133,6 +134,7 @@
                             <li><a class="dropdown-item" href="{% url 'accounts:login' %}">Sign in</a></li>
                             <li><a class="dropdown-item" href="{% url 'accounts:register' %}">Create account</a></li>
                             <li><a class="dropdown-item" href="{% url 'orders:lookup' %}">Find my order</a></li>
+                            <li><a class="dropdown-item" href="{% url 'core:contact' %}">Contact us</a></li>
                         {% endif %}
                     </ul>
                 </div>
@@ -191,7 +193,7 @@
 
     {% block site_footer %}
     <footer class="aria-footer">
-        <p>Canada &amp; US · All prices CAD</p>
+        <p>Canada &amp; US · All prices CAD{% if can_shop %} · <a href="{% url 'core:contact' %}">Contact our dive staff</a>{% endif %}</p>
         <p>Synthetic demo data · Payments run on a test gateway</p>
     </footer>
     {% endblock %}

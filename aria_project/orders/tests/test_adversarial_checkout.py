@@ -11,13 +11,14 @@ from unittest.mock import patch
 
 from django.contrib.messages import get_messages
 from django.core import mail
+from django.core.cache import cache
 from django.db import DatabaseError, IntegrityError, transaction
-from django.test import Client, TestCase
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import ROLE_STAFF, Account, Address, Profile
 from cart.cart import SESSION_KEY, CartLine
-from cart.views import MSG_DECLINED, MSG_PAYMENT_FAILED, MSG_TOTALS_CHANGED
+from cart.views import MSG_DECLINED, MSG_ITEM_DROPPED, MSG_PAYMENT_FAILED, MSG_TOTALS_CHANGED
 from orders.links import guest_order_key, guest_order_url
 from orders.models import Order, OrderItem
 from orders.pricing import quote
@@ -122,6 +123,7 @@ class CheckoutBase(TestCase):
     gateway_class = FakeGateway
 
     def setUp(self):
+        cache.clear()  # rate-limit counters (orders:lookup) live in the cache
         self.gw = self.gateway_class()
         patcher = patch('orders.services.get_gateway', return_value=self.gw)
         patcher.start()
@@ -233,9 +235,11 @@ class NeverConfirmedWithoutPaymentTests(CheckoutBase):
         with patch('orders.services.get_gateway', return_value=self.gw):
             self.add(self.mask, client=client)
             token, total = self.checkout_token(client)
-            with self.assertLogs('django.request', 'ERROR'):
+            with self.assertLogs('cart.views', 'ERROR'):
                 r = client.post(CHECKOUT, guest_data(token, total))
-        self.assertEqual(r.status_code, 500)
+        # friendly error page instead of a raw 500; the order stays unconfirmed
+        self.assertEqual(r.status_code, 503)
+        self.assertContains(r, 'Your order was not confirmed.', status_code=503)
         self.assert_not_confirmed(r)
         self.assertEqual(Order.objects.get().status, Order.Status.PAYMENT_FAILED)
         self.assertEqual(self.stock(self.mask), 5)
@@ -248,9 +252,10 @@ class NeverConfirmedWithoutPaymentTests(CheckoutBase):
         client = self.client
         client.raise_request_exception = False
         with patch.object(InventoryMovement.objects, 'bulk_create', side_effect=DatabaseError('disk full')):
-            with self.assertLogs('django.request', 'ERROR'):
+            with self.assertLogs('cart.views', 'ERROR'):
                 r = client.post(CHECKOUT, customer_data(token, self.alice_ship, total))
-        self.assertEqual(r.status_code, 500)
+        self.assertEqual(r.status_code, 503)
+        self.assertContains(r, 'Your order was not confirmed.', status_code=503)
         self.assert_not_confirmed(r)
         self.assertEqual(Order.objects.get().status, Order.Status.PAYMENT_FAILED)
         self.assertEqual(Payment.objects.get().status, Payment.Status.FAILED)
@@ -556,7 +561,9 @@ class TamperingTests(CheckoutBase):
         token, total = self.checkout_token()
         Product.objects.filter(pk=self.fins.pk).update(is_active=False)
         r = self.client.post(CHECKOUT, guest_data(token, total))
-        self.assertEqual(r.context['error'], MSG_TOTALS_CHANGED)
+        # the customer is told which item went and why the total changed
+        self.assertEqual(r.context['error'], MSG_ITEM_DROPPED)
+        self.assertContains(r, 'is no longer available and was removed from your cart.')
         self.assertFalse(Order.objects.exists())
         self.assertEqual(self.client.session[SESSION_KEY], {str(self.mask.pk): 1})
         # submitting the new total buys only the active item
@@ -655,6 +662,8 @@ class IsolationTests(CheckoutBase):
         self.assertEqual(self.client.get(url).status_code, 404)
         self.assertEqual(self.client.get(f'/orders/guest/99999999999999999999999/{good}/').status_code, 404)
 
+    # more attempts than the lookup rate limit allows; the limit has its own tests
+    @override_settings(ARIA_RATE_LIMITS={'orders_lookup': (100, 900)})
     def test_lookup_variations_only_match_the_guest_order_with_its_email(self):
         guest = self.place(None, 'Gina@Example.com')
         acct = self.place(self.alice, 'alice@example.com')

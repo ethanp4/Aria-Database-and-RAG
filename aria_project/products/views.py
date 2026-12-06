@@ -9,6 +9,7 @@ from django.db import transaction
 from accounts.models import Account, Profile
 from accounts.permissions import ROLE_ADMIN, customer_or_guest, role_required
 from cart.forms import AddToCartForm
+from .display import popular_products, with_prices
 from .forms import BrowseFiltersForm, CategoryForm, ProductForm
 from .models import Category, InventoryMovement, Product
 
@@ -161,9 +162,13 @@ def browse_view(request):
     page_obj = paginator.get_page(request.GET.get('page'))
     query_params = request.GET.copy()
     query_params.pop('page', None)
+    search = form.cleaned_data['q'].strip() if form.is_valid() else ''
 
     return render(request, 'products/browse.html', {
-        'products': page_obj.object_list,
+        'products': with_prices(page_obj.object_list),
+        'search': search,
+        # D-12 search no results: suggestions instead of an empty grid
+        'popular': popular_products(3) if search and not result_count else [],
         'filter_form': form,
         'result_count': result_count,
         'page_obj': page_obj,
@@ -172,13 +177,37 @@ def browse_view(request):
     })
 
 
+# size chart rows from Product.size_chart (list of dicts sharing the same keys); anything else
+# is ignored so a malformed chart never breaks the page
+def _sizes(chart):
+    if not isinstance(chart, list) or not chart or not all(isinstance(r, dict) for r in chart):
+        return None
+    columns = list(chart[0].keys())
+    return {
+        'names': [str(r.get('size', '')) for r in chart if r.get('size')],
+        'columns': [c.replace('_', ' ').capitalize() for c in columns],
+        'rows': [[r.get(c, '') for c in columns] for r in chart],
+    }
+
+
+# Product.attributes {"depth_rating": "100 m"} -> [("Depth rating", "100 m")]
+def _attributes(attributes):
+    if not isinstance(attributes, dict):
+        return []
+    return [(str(k).replace('_', ' ').capitalize(), v) for k, v in attributes.items()
+            if isinstance(v, (str, int, float))]
+
+
 # public product page (guests and customers only); inactive products 404
 @customer_or_guest
 def product_detail_view(request, product_id):
     product = get_object_or_404(
         Product.objects.select_related('category'), pk=product_id, is_active=True)
+    with_prices([product])
     return render(request, 'products/product_details.html', {
         'product': product,
+        'sizes': _sizes(product.size_chart),
+        'attributes': _attributes(product.attributes),
         'add_form': AddToCartForm(),
     })
 

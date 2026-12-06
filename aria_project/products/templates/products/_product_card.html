@@ -1,0 +1,16 @@
+{# Figma Productcard (D-02 Browse): photo, stock badge, name, category, price, action #}
+<li class="product-card">
+    {% include "products/_photo.html" %}
+    {% include "products/_stock_badge.html" %}
+    <div class="product-card__text">
+        <h3 class="product-card__name"><a href="{% url 'products:detail' product.product_id %}">{{ product.name }}</a></h3>
+        {% if product.category %}<p class="product-card__meta">{{ product.category.name }}</p>{% endif %}
+        <p class="product-card__price">{% include "products/_price.html" %}</p>
+    </div>
+    {% if product.stock_quantity > 0 %}
+    <a class="btn btn-secondary" href="{% url 'products:detail' product.product_id %}" aria-label="View product: {{ product.name }}">View product</a>
+    {% else %}
+    <button class="btn btn-primary" type="button" disabled>Out of stock</button>
+    <a class="text-action" href="{% url 'products:detail' product.product_id %}" aria-label="View product details: {{ product.name }}">View product details</a>
+    {% endif %}
+</li>

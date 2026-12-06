@@ -160,7 +160,7 @@ class CheckoutTests(TestCase):
         self.assertIn('•••• 4242', body)
         self.assertNotRegex(body.replace('•••• 4242', ''), r'4242')
         page = self.client.get(r.url)
-        self.assertContains(page, f'Order #{order.pk} confirmed.')
+        self.assertContains(page, f'Order {order.reference} confirmed.')
 
     def test_customer_checkout_success_redirects_to_order_detail(self):
         login(self.client, self.alice)
@@ -174,7 +174,7 @@ class CheckoutTests(TestCase):
         self.assertRedirects(r, reverse('orders:detail', args=[order.pk]), fetch_redirect_response=False)
         self.assertFalse(self.client.session.get('cart'))
         self.assertEqual([m.to for m in mail.outbox], [['alice@example.com']])
-        self.assertContains(self.client.get(r.url), f'Order #{order.pk} confirmed.')
+        self.assertContains(self.client.get(r.url), f'Order {order.reference} confirmed.')
 
     def test_customer_without_profile_checks_out_with_username(self):
         bob = make_account('bob')
@@ -372,7 +372,7 @@ class CheckoutTests(TestCase):
                 r = self.client.post(CHECKOUT, data, follow=True)
                 self.assertEqual(r.status_code, 200)
                 self.assertContains(r, PROCESSING)
-                self.assertNotContains(r, f'Order #{order.pk} confirmed.')
+                self.assertNotContains(r, f'Order {order.reference} confirmed.')
                 self.assertEqual(self.client.session['cart'], {str(self.mask.pk): 1})
 
     def test_other_owners_token_is_404(self):
@@ -394,3 +394,84 @@ class CheckoutTests(TestCase):
                 r = self.client.post(CHECKOUT, guest_data(str(uuid.uuid4())))
                 self.assertEqual(r.status_code, 403)
         self.assertFalse(Order.objects.exists())
+
+
+class CheckoutStateTests(TestCase):
+    """Figma storefront states: D-04 item removed, D-05 leave checkout, D-09 declined,
+    D-10 out of stock at commit, D-11 payment timeout."""
+    setUp = CheckoutTests.setUp
+    add_to_cart = CheckoutTests.add_to_cart
+    token_from = CheckoutTests.token_from
+
+    def test_removing_an_item_shows_undo_that_restores_the_quantity(self):
+        self.add_to_cart(3)
+        r = self.client.post(reverse('cart:update', args=[self.mask.pk]), {'quantity': 0}, follow=True)
+        self.assertNotIn(str(self.mask.pk), self.client.session['cart'])
+        self.assertContains(r, 'Mask removed from your cart')
+        self.assertContains(r, 'name="quantity" value="3"')
+        self.assertNotContains(r, 'Your cart was updated.')
+        # the banner is one-shot
+        self.assertNotContains(self.client.get(reverse('cart:detail')), 'removed from your cart')
+        r = self.client.post(reverse('cart:update', args=[self.mask.pk]), {'quantity': 3, 'undo': '1'}, follow=True)
+        self.assertEqual(self.client.session['cart'], {str(self.mask.pk): 3})
+        self.assertContains(r, 'Mask is back in your cart.')
+
+    def test_declined_shows_payment_failed_state(self):
+        self.add_to_cart()
+        r = self.client.post(CHECKOUT, guest_data(str(uuid.uuid4()), test_card='visa_decline'))
+        self.assertEqual(r.context['outcome'], 'declined')
+        self.assertContains(r, 'Payment declined.')
+        self.assertContains(r, 'Card declined. Choose another payment method.')
+        self.assertNotContains(r, 'Confirmed')
+
+    def test_timeout_shows_status_unknown_with_link_to_the_unconfirmed_order(self):
+        self.add_to_cart()
+        token = str(uuid.uuid4())
+        r = self.client.post(CHECKOUT, guest_data(token, test_card='visa_timeout'))
+        order = Order.objects.get(checkout_token=token)
+        self.assertNotEqual(order.status, Order.Status.CONFIRMED)
+        self.assertEqual(r.context['outcome'], 'timeout')
+        self.assertContains(r, 'Payment status unknown')
+        self.assertContains(r, 'Check payment status')
+        self.assertContains(r, guest_order_url(order))
+
+    def test_timeout_status_link_for_a_customer_is_their_order_page(self):
+        login(self.client, self.alice)
+        self.add_to_cart()
+        page = self.client.get(CHECKOUT)
+        r = self.client.post(CHECKOUT, customer_data(self.token_from(page), self.alice_ship,
+                                                     test_card='visa_timeout'))
+        order = Order.objects.get()
+        self.assertEqual(order.account, self.alice)
+        self.assertContains(r, reverse('orders:detail', args=[order.pk]))
+
+    def test_out_of_stock_at_commit_marks_the_line_unavailable(self):
+        self.add_to_cart()
+        Product.objects.filter(pk=self.mask.pk).update(stock_quantity=0)
+        r = self.client.post(CHECKOUT, guest_data(str(uuid.uuid4())), follow=True)
+        self.assertContains(r, '<h1>Item unavailable</h1>', html=True)
+        self.assertContains(r, 'Order not placed.')
+        self.assertContains(r, 'Unavailable. Remove or replace this item in your cart.')
+        # one-shot
+        self.assertNotContains(self.client.get(reverse('cart:detail')), 'Item unavailable')
+
+    def test_checkout_has_the_leave_dialog(self):
+        self.add_to_cart()
+        r = self.client.get(CHECKOUT)
+        self.assertContains(r, 'id="leave-checkout"')
+        self.assertContains(r, 'Leave checkout?')
+        self.assertContains(r, 'data-leave-checkout')
+
+    def test_deactivated_item_is_named_when_the_checkout_page_opens(self):
+        self.add_to_cart()
+        Product.objects.filter(pk=self.mask.pk).update(is_active=False)
+        r = self.client.get(CHECKOUT, follow=True)
+        self.assertRedirects(r, reverse('cart:detail'))
+        self.assertContains(r, 'Mask is no longer available and was removed from your cart.')
+
+    def test_lines_show_product_photo_when_set(self):
+        Product.objects.filter(pk=self.mask.pk).update(image='img/photos/mask-snorkel.png')
+        self.add_to_cart()
+        for url in (reverse('cart:detail'), CHECKOUT):
+            with self.subTest(url=url):
+                self.assertContains(self.client.get(url), '/static/img/photos/mask-snorkel.png')

@@ -4,6 +4,7 @@ from smtplib import SMTPRecipientsRefused
 from unittest.mock import patch
 
 from django.core import mail
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
@@ -102,6 +103,9 @@ class CustomerOrderViewTests(TestCase):
 
 
 class GuestOrderViewTests(TestCase):
+    def setUp(self):
+        cache.clear()  # rate-limit counters (orders:lookup) live in the cache
+
     def test_guest_link_shows_order(self):
         order = make_order()
         add_item(order)
@@ -195,3 +199,74 @@ class ConfirmationEmailTests(TestCase):
         order = make_order(account=make_account('frank'), contact_email=None)
         send_order_confirmation(order, 'http://testserver/x')
         self.assertEqual(len(mail.outbox), 0)
+
+
+class StorefrontOrderPagesTests(TestCase):
+    """Order history cards (item, masked card, delivery), AR- references, lookup rate limit."""
+    def setUp(self):
+        cache.clear()
+        self.alice = make_account('alice')
+        self.bob = make_account('bob')
+
+    def shipped(self, account, sku):
+        order = confirm(make_order(account=account))
+        add_item(order, sku)
+        carrier = Carrier.objects.get_or_create(name='Canada Post')[0]
+        Order.objects.filter(pk=order.pk).update(status='SHIPPED', carrier=carrier, tracking_number=f'TRK{sku}')
+        return order
+
+    def test_history_card_shows_reference_item_masked_card_and_delivery(self):
+        order = self.shipped(self.alice, 'A1')
+        self.shipped(self.bob, 'B1')
+        login(self.client, self.alice)
+        r = self.client.get(reverse('orders:history'))
+        self.assertContains(r, order.reference)
+        self.assertContains(r, 'Mask A1')
+        self.assertContains(r, '•••• 4242')
+        self.assertNotContains(r, 'tok_test')
+        self.assertContains(r, 'Canada Post')
+        self.assertContains(r, 'TRKA1')
+        # never another customer's order
+        self.assertNotContains(r, 'Mask B1')
+        self.assertNotContains(r, 'TRKB1')
+
+    def test_history_query_count_does_not_grow_with_orders(self):
+        login(self.client, self.alice)
+        self.shipped(self.alice, 'A1')
+        with self.assertNumQueries(self._history_queries()) as ctx:
+            self.client.get(reverse('orders:history'))
+        for n in range(2, 7):
+            self.shipped(self.alice, f'A{n}')
+        with self.assertNumQueries(len(ctx.captured_queries)):
+            self.client.get(reverse('orders:history'))
+
+    def _history_queries(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as ctx:
+            self.client.get(reverse('orders:history'))
+        return len(ctx.captured_queries)
+
+    def test_order_number_shows_as_ar_reference(self):
+        order = self.shipped(self.alice, 'A1')
+        login(self.client, self.alice)
+        r = self.client.get(reverse('orders:detail', args=[order.pk]))
+        self.assertContains(r, f'Order {order.reference}')
+        self.assertRegex(order.reference, r'^AR-\d{6}$')
+
+    def test_lookup_accepts_the_ar_reference(self):
+        order = confirm(make_order())
+        r = self.client.post(reverse('orders:lookup'),
+                             {'order_number': order.reference, 'email': 'guest@example.com'})
+        self.assertRedirects(r, guest_order_url(order), fetch_redirect_response=False)
+
+    def test_lookup_is_rate_limited(self):
+        order = confirm(make_order())
+        for _ in range(10):
+            r = self.client.post(reverse('orders:lookup'), {'order_number': '999999', 'email': 'x@example.com'})
+            self.assertEqual(r.status_code, 200)
+        # even the right answer is refused while limited
+        r = self.client.post(reverse('orders:lookup'),
+                             {'order_number': order.reference, 'email': 'guest@example.com'})
+        self.assertEqual(r.status_code, 429)
+        self.assertContains(r, 'Too many attempts.', status_code=429)

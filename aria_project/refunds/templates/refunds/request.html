@@ -1,115 +1,146 @@
 {% extends "base.html" %}
 {% load static %}
 
-{% block title %}{% if step == 'items' %}Refund items{% elif step == 'confirm' %}Confirm refund request{% elif step == 'requested' %}Refund request preview{% else %}Refund reason{% endif %}{% endblock %}
+{% block title %}{% if step == 'items' %}Refund items{% elif step == 'confirm' %}Confirm refund request{% elif step == 'blocked' %}Refund not available{% else %}Refund reason{% endif %}{% endblock %}
 
 {% block extra_css %}<link rel="stylesheet" href="{% static 'css/checkout.css' %}">{% endblock %}
 
 {% block content %}
-{# UI PREVIEW ONLY: there is no Refund model yet. Nothing on this page submits or writes; steps are GET links. #}
+{# Figma 06 Prototype refund request: reason -> items -> confirm (-> refunds:detail "Refund requested"). Never shows risk data. #}
 {% url 'chat:ask' as ask_url %}
 {% url 'refunds:request' order.order_id as step_url %}
 <div class="aria-page">
     <div class="page-heading">
-        <h1>{% if step == 'items' %}Refund items{% elif step == 'confirm' %}Confirm refund request{% elif step == 'requested' %}Refund request preview{% else %}Refund reason{% endif %}</h1>
-        <p>Order #{{ order.order_id }}{% if items %} · {{ items.0.product.name }}{% if items|length > 1 %} and {{ items|length|add:"-1" }} more{% endif %}{% endif %} · ${{ order.total_amount }} CAD</p>
+        <h1>{% if step == 'items' %}Refund items{% elif step == 'confirm' %}Confirm refund request{% elif step == 'blocked' %}Refund not available{% else %}Refund reason{% endif %}</h1>
+        <p>{{ order.reference }}{% if lines %} · {{ lines.0.item.product.name }}{% if lines|length > 1 %} and {{ lines|length|add:"-1" }} more{% endif %}{% endif %} · ${{ order.total_amount }} CAD</p>
     </div>
 
-    <div class="prototype-notice" role="note">
-        <img src="{% static 'img/icons/info.svg' %}" width="19.25" height="19" alt="">
-        <span>Preview only: refunds aren't live yet. Nothing on these screens is saved or sent. Contact us to request a refund.</span>
-    </div>
-
-    {% if step != 'requested' %}
+    {% if step != 'blocked' %}
     <nav aria-label="Refund request steps">
         <ol class="refund-steps">
-            <li><a href="{{ step_url }}?step=reason"{% if step == 'reason' %} aria-current="step"{% endif %}>1 Reason</a></li>
-            <li><a href="{{ step_url }}?step=items"{% if step == 'items' %} aria-current="step"{% endif %}>2 Items</a></li>
-            <li><a href="{{ step_url }}?step=confirm"{% if step == 'confirm' %} aria-current="step"{% endif %}>3 Confirm</a></li>
+            {% for name in steps %}
+            <li><span{% if step == name %} aria-current="step"{% endif %}>{{ forloop.counter }} {{ name|capfirst }}</span></li>
+            {% endfor %}
         </ol>
     </nav>
-    {% else %}
-    <div class="alert alert-warning" role="status">
-        <img class="alert-icon" src="{% static 'img/icons/info-warning.svg' %}" width="19.25" height="19" alt="">
-        <span><span class="alert-title">No refund request was created.</span>
-        Preview only: refunds aren't live yet. Contact us to request a refund.</span>
+    {% endif %}
+
+    {% if error %}
+    <div class="alert alert-danger" role="alert">
+        <img class="alert-icon" src="{% static 'img/icons/triangle-alert.svg' %}" width="19" height="20" alt="">
+        <span>{{ error }}</span>
     </div>
     {% endif %}
 
     <div class="aria-columns aria-columns--main-aside">
         <section class="aria-card refund-card" aria-labelledby="refund-card-heading">
-            {% if step == 'reason' %}
+            {% if step == 'blocked' %}
+                <h2 class="mb-0" id="refund-card-heading">We can't start a refund for this order</h2>
+                <p>{{ blocked }}</p>
+                <p class="checkout-muted">If something is wrong with your order, our dive staff can help.</p>
+                <div class="refund-actions">
+                    <a class="btn btn-primary" href="{% url 'core:contact' %}">Contact our dive staff</a>
+                    <a class="btn btn-secondary" href="{% url 'orders:detail' order.order_id %}">Back to order {{ order.reference }}</a>
+                </div>
+
+            {% elif step == 'reason' %}
                 <h2 class="mb-0" id="refund-card-heading">Why are you returning this item?</h2>
-                {% include "refunds/_request_items.html" %}
-                {# not inside a form and no name attributes: these fields are never submitted #}
-                <div class="aria-field-group">
-                    <div class="aria-field">
-                        <div class="aria-field__body">
-                            <label for="refund-reason">Reason</label>
-                            <select id="refund-reason" class="form-select">
-                                <option>Size not suitable</option>
-                                <option>Damaged or faulty</option>
-                                <option>Not as described</option>
-                                <option>Changed my mind</option>
-                                <option>Other</option>
-                            </select>
+                {% include "refunds/_request_items.html" with lines=lines %}
+                <form method="post" action="{{ step_url }}?step=reason" class="sf-form-stack" novalidate>
+                    {% csrf_token %}
+                    <div class="aria-field-group">
+                        <div class="aria-field{% if errors.reason %} is-invalid{% endif %}">
+                            <div class="aria-field__body">
+                                <label for="refund-reason">Reason</label>
+                                <select id="refund-reason" name="reason" class="form-select" required{% if errors.reason %} aria-invalid="true" aria-describedby="refund-reason-error"{% endif %}>
+                                    <option value="">Choose a reason</option>
+                                    {% for value, label in reasons %}<option value="{{ value }}"{% if value == reason %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                                </select>
+                            </div>
                         </div>
+                        {% if errors.reason %}<p class="field-error mt-0 mb-0" id="refund-reason-error">{{ errors.reason }}</p>{% endif %}
                     </div>
-                </div>
-                <div class="aria-field-group">
-                    <div class="aria-field">
-                        <div class="aria-field__body">
-                            <label for="refund-details">Tell us more</label>
-                            <textarea id="refund-details" rows="3" aria-describedby="refund-details-help"></textarea>
+                    <div class="aria-field-group">
+                        <div class="aria-field{% if errors.note %} is-invalid{% endif %}">
+                            <div class="aria-field__body">
+                                <label for="refund-details">Tell us more (optional)</label>
+                                <textarea id="refund-details" name="note" rows="3" maxlength="{{ max_note }}" aria-describedby="refund-details-help{% if errors.note %} refund-note-error{% endif %}">{{ note }}</textarea>
+                            </div>
                         </div>
+                        <p class="form-text mb-0" id="refund-details-help">Don't include card details or other sensitive information.</p>
+                        {% if errors.note %}<p class="field-error mt-0 mb-0" id="refund-note-error">{{ errors.note }}</p>{% endif %}
                     </div>
-                    <p class="form-text mb-0" id="refund-details-help">Please do not include card details or other sensitive information. In this preview nothing you type is saved.</p>
-                </div>
-                <a class="btn btn-primary w-100" href="{{ step_url }}?step=items">Continue to items</a>
+                    <button class="btn btn-primary w-100" type="submit">Continue to items</button>
+                </form>
+
             {% elif step == 'items' %}
                 <h2 class="mb-0" id="refund-card-heading">Choose items to return</h2>
-                {% include "refunds/_request_items.html" %}
-                {% for item in items %}
-                <label class="refund-item-check" for="refund-item-{{ forloop.counter }}">
-                    <input class="form-check-input" type="checkbox" id="refund-item-{{ forloop.counter }}" checked>
-                    <span>{{ item.product.name }} · Qty {{ item.quantity }} · ${{ item.line_total }}</span>
-                </label>
-                {% endfor %}
-                <p class="checkout-muted">Original paid amount: ${{ order.total_amount }} CAD.</p>
-                <a class="btn btn-primary w-100" href="{{ step_url }}?step=confirm">Continue to confirmation</a>
+                <form method="post" action="{{ step_url }}?step=items" class="sf-form-stack" novalidate>
+                    {% csrf_token %}
+                    <fieldset class="refund-item-list">
+                        <legend class="visually-hidden">Items on order {{ order.reference }}</legend>
+                        {% for line in lines %}
+                        {% with item=line.item %}
+                        <div class="refund-item">
+                            <label class="refund-item-check{% if not line.left %} is-unavailable{% endif %}" for="refund-item-{{ item.pk }}">
+                                <input class="form-check-input" type="checkbox" name="item_{{ item.pk }}" id="refund-item-{{ item.pk }}"{% if line.chosen %} checked{% endif %}{% if not line.left %} disabled{% endif %}>
+                                <span>{{ item.product.name }} · ${{ item.unit_price }} each
+                                    {% if not line.left %}<span class="d-block checkout-muted">Already in a refund request</span>
+                                    {% elif line.left < item.quantity %}<span class="d-block checkout-muted">{{ line.left }} of {{ item.quantity }} can still be returned</span>{% endif %}</span>
+                            </label>
+                            {% if line.left > 1 %}
+                            <div class="aria-field refund-item-qty">
+                                <div class="aria-field__body">
+                                    <label for="refund-qty-{{ item.pk }}">Quantity<span class="visually-hidden"> of {{ item.product.name }}</span></label>
+                                    <select id="refund-qty-{{ item.pk }}" name="qty_{{ item.pk }}" class="form-select">
+                                        {% for n in line.qty_choices %}<option value="{{ n }}"{% if n == line.chosen or not line.chosen and forloop.last %} selected{% endif %}>{{ n }}</option>{% endfor %}
+                                    </select>
+                                </div>
+                            </div>
+                            {% elif line.left == 1 %}<input type="hidden" name="qty_{{ item.pk }}" value="1">{% endif %}
+                            {% for item_id, message in item_errors.items %}{% if item_id == item.pk %}<p class="field-error mt-0 mb-0">{{ message }}</p>{% endif %}{% endfor %}
+                        </div>
+                        {% endwith %}
+                        {% endfor %}
+                    </fieldset>
+                    {% if errors.items %}<p class="field-error mt-0 mb-0" role="alert">{{ errors.items }}</p>{% endif %}
+                    <p class="checkout-muted">Shipping isn't refunded. Tax on the returned items is included.</p>
+                    <button class="btn btn-primary w-100" type="submit">Continue to confirmation</button>
+                </form>
+
             {% elif step == 'confirm' %}
                 <h2 class="mb-0" id="refund-card-heading">Confirm your refund request</h2>
-                <div>
-                    {% for item in items %}<p>Order #{{ order.order_id }} · {{ item.product.name }} · Qty {{ item.quantity }}</p>{% endfor %}
-                    <p>Order total · ${{ order.total_amount }} CAD</p>
-                    {% if payment_display %}<p>Original payment · {{ payment_display }}</p>{% endif %}
-                </div>
-                <p class="checkout-muted">When refunds go live, a staff member will review every request, usually within 2 business days.</p>
-                <div class="refund-actions">
-                    <a class="btn btn-primary" href="{{ step_url }}?step=requested">Preview the next screen</a>
-                    <a class="btn btn-secondary" href="{{ step_url }}?step=items">Back · keep my answers</a>
-                </div>
-                <p class="checkout-muted">This preview does not send a request.</p>
-            {% else %}
-                <h2 class="mb-0" id="refund-card-heading">Request summary (preview)</h2>
-                {% include "refunds/_request_items.html" %}
-                <div>
-                    <p>Order total · ${{ order.total_amount }} CAD</p>
-                    {% if payment_display %}<p>Original payment · {{ payment_display }}</p>{% endif %}
-                </div>
-                <span class="status-badge status-badge--neutral align-self-start">Not submitted</span>
-                <a class="btn btn-primary w-100" href="{% url 'orders:history' %}">Back to order history</a>
+                {% include "refunds/_request_items.html" with lines=chosen show_chosen=True %}
+                <dl class="refund-summary">
+                    <div><dt>Reason</dt><dd>{{ reason_label }}</dd></div>
+                    {% if note %}<div><dt>Your note</dt><dd>{{ note }}</dd></div>{% endif %}
+                    <div><dt>Items value</dt><dd>${{ items_value|floatformat:2 }} CAD plus the tax paid on them</dd></div>
+                    {% if payment_display %}<div><dt>Refund to</dt><dd>{{ payment_display }}</dd></div>{% endif %}
+                </dl>
+                <p class="checkout-muted">A staff member reviews every request, usually within 2 business days. Submitting is not a refund approval.</p>
+                <form method="post" action="{{ step_url }}?step=confirm" data-once-form>
+                    {% csrf_token %}
+                    <input type="hidden" name="idempotency_key" value="{{ idempotency_key }}">
+                    <input type="hidden" name="reason" value="{{ reason }}">
+                    <input type="hidden" name="note" value="{{ note }}">
+                    {% for line in chosen %}<input type="hidden" name="items" value="{{ line.item.pk }}:{{ line.chosen }}">
+                    {% endfor %}
+                    <div class="refund-actions">
+                        <button class="btn btn-primary" type="submit" data-once-submit>Submit refund request</button>
+                        <a class="btn btn-secondary" href="{{ step_url }}?step=items">Back · keep my answers</a>
+                    </div>
+                </form>
             {% endif %}
         </section>
 
         <div class="checkout-stack">
             <div class="refund-human">
                 <img src="{% static 'img/icons/info.svg' %}" width="19.25" height="19" alt="">
-                <p><strong>Human review</strong>When refunds go live, a staff member reviews every request, usually within 2 business days.</p>
+                <p><strong>Human review</strong>A staff member reviews every refund. Usually within 2 business days.</p>
             </div>
             <section class="aria-card refund-next" aria-labelledby="next-heading">
                 <h2 class="mb-0" id="next-heading">What happens next</h2>
-                <p>A team member checks each request against our returns policy. Any approved refund goes to the original payment method.</p>
+                <p>A team member checks your request against our returns policy. Any approved refund goes to the original payment method.</p>
                 {% if ask_url %}<a class="text-action" href="{{ ask_url }}">Ask Aria about returns</a>{% endif %}
             </section>
         </div>
@@ -120,7 +151,9 @@
     {% elif step == 'confirm' %}
     <a class="text-action" href="{{ step_url }}?step=reason">Change items or reason</a>
     {% else %}
-    <a class="text-action" href="{% url 'orders:detail' order.order_id %}">Back to order #{{ order.order_id }}</a>
+    <a class="text-action" href="{% url 'orders:history' %}">Back to order history</a>
     {% endif %}
 </div>
 {% endblock %}
+
+{% block extra_js %}{% if step == 'confirm' %}<script src="{% static 'js/once-submit.js' %}" defer></script>{% endif %}{% endblock %}

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}{% if sent %}Message sent{% else %}Talk to our dive staff{% endif %}{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/storefront.css' %}">{% endblock %}
+
+{% block content %}
+{# Figma D-13 Contact staff / D-13 Message sent #}
+{% url 'chat:ask' as ask_url %}
+<div class="aria-page">
+    <header class="page-heading">
+        <h1>Talk to our dive staff</h1>
+        <p>Real divers, not a call centre. We answer sizing, servicing and order questions Mon–Sat, 9 am – 6 pm PT.</p>
+    </header>
+
+    <div class="sf-contact">
+        <section class="sf-contact__ways" aria-labelledby="ways-heading">
+            <h2 id="ways-heading" class="h3 m-0">Ways to reach us</h2>
+            {% if ask_url %}
+            <div class="sf-contact__way">
+                <h3 class="sf-contact__way-title">Ask Aria · instant</h3>
+                <p class="sf-muted">Order status, returns and sizing answers, 24/7. Hands off to staff when it can't help.</p>
+                <a class="text-action" href="{{ ask_url }}">Ask Aria now</a>
+            </div>
+            {% endif %}
+            <div class="sf-contact__way">
+                <h3 class="sf-contact__way-title">Phone</h3>
+                <p class="sf-muted">1-800-555-0199 · Mon–Sat, 9 am – 6 pm PT</p>
+            </div>
+            <div class="sf-contact__way">
+                <h3 class="sf-contact__way-title">Email</h3>
+                <p class="sf-muted">help@aria.example · reply within 1 business day</p>
+            </div>
+        </section>
+
+        {% if sent %}
+        <section class="aria-card sf-contact__panel" aria-labelledby="sent-heading" role="status">
+            <h2 id="sent-heading" class="sf-contact__sent-title">
+                <span class="sf-contact__check"><img src="{% static 'img/icons/circle-check.svg' %}" width="22" height="24" alt=""></span>
+                Message sent
+            </h2>
+            <p class="sf-muted">Thanks, {{ sent.name }}. A dive specialist will reply to {{ sent.email }} within 1 business day.</p>
+            <p class="sf-muted">Your reference is {{ sent.reference }}. You don't need to send the message again.</p>
+            <a class="btn btn-secondary align-self-start" href="{% url 'products:browse' %}">Continue shopping</a>
+        </section>
+        {% else %}
+        <section class="aria-card sf-contact__panel" aria-labelledby="form-heading">
+            <h2 id="form-heading" class="h3 m-0">Send us a message</h2>
+            {% if form.non_field_errors or form.submission_key.errors %}
+            <div class="alert alert-danger mb-0" role="alert">
+                <img class="alert-icon" src="{% static 'img/icons/triangle-alert.svg' %}" width="19" height="20" alt="">
+                <span>{% for e in form.non_field_errors %}{{ e }} {% endfor %}{% if form.submission_key.errors %}This form has expired. Please reload the page and try again.{% endif %}</span>
+            </div>
+            {% endif %}
+            <form method="post" class="sf-stack-sm" novalidate data-once-form>
+                {% csrf_token %}
+                {{ form.submission_key }}
+                {% for field in form.visible_fields %}
+                <div class="aria-field-group">
+                    <div class="aria-field{% if field.errors %} is-invalid{% endif %}">
+                        <div class="aria-field__body">
+                            <label for="{{ field.id_for_label }}">{{ field.label }}</label>
+                            {{ field }}
+                        </div>
+                    </div>
+                    {% for e in field.errors %}<p class="field-error mt-0 mb-0">{{ e }}</p>{% endfor %}
+                </div>
+                {% endfor %}
+                <p class="sf-muted sf-contact__note" id="contact-note">We reply within 1 business day. Adding your order number helps us find it faster. Please don't include card details.</p>
+                <button class="btn btn-primary sf-contact__send" type="submit" data-once-submit>
+                    <img src="{% static 'img/icons/send.svg' %}" width="22" height="22" alt="">
+                    Send message
+                </button>
+            </form>
+        </section>
+        {% endif %}
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}{% if not sent %}<script src="{% static 'js/once-submit.js' %}" defer></script>{% endif %}{% endblock %}

@@ -17,24 +17,31 @@
     </nav>
 
     <div class="sf-detail">
-        <div class="product-card__photo product-card__photo--placeholder sf-detail__photo" aria-hidden="true">
-            <span class="sf-photo-label">{{ product.category.name|default:'Aria gear' }}</span>
-        </div>
+        {% include "products/_photo.html" with photo_class="sf-detail__photo" photo_alt=product.name %}
 
         <div class="sf-stack">
             <article class="aria-card" aria-labelledby="product-title">
-                {% if product.stock_quantity <= 0 %}
-                <span class="status-badge status-badge--neutral align-self-start"><img src="{% static 'img/icons/info.svg' %}" width="19" height="19" alt="">Out of stock</span>
-                {% elif product.stock_quantity <= product.reorder_level %}
-                <span class="status-badge status-badge--warning align-self-start"><img src="{% static 'img/icons/info-warning.svg' %}" width="19" height="19" alt="">Only {{ product.stock_quantity }} left</span>
-                {% else %}
-                <span class="status-badge status-badge--success align-self-start"><img src="{% static 'img/icons/circle-check.svg' %}" width="22" height="24" alt="">In stock</span>
-                {% endif %}
+                {% include "products/_stock_badge.html" with badge_class="align-self-start" %}
 
                 <h1 id="product-title" class="sf-detail__title">{{ product.name }}</h1>
-                <p class="sf-detail__price">${{ product.unit_price }} {{ product.currency }}</p>
+                <p class="sf-detail__price">{% include "products/_price.html" %}</p>
                 {% if product.description %}<p class="sf-muted">{{ product.description }}</p>{% endif %}
-                {% if product.category %}<p class="sf-muted">Category: {{ product.category.name }} · SKU {{ product.sku }}</p>{% endif %}
+
+                {% if sizes %}
+                <p class="sf-muted">Available sizes: {{ sizes.names|join:", " }}</p>
+                <details class="sf-filters sf-size-guide">
+                    <summary>Size guide</summary>
+                    <div class="table-wrap">
+                        <table class="table">
+                            <caption class="visually-hidden">Size guide for {{ product.name }}</caption>
+                            <thead><tr>{% for column in sizes.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+                            <tbody>
+                                {% for row in sizes.rows %}<tr>{% for cell in row %}{% if forloop.first %}<th scope="row">{{ cell }}</th>{% else %}<td>{{ cell }}</td>{% endif %}{% endfor %}</tr>{% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </details>
+                {% endif %}
 
                 {% if can_shop and product.stock_quantity > 0 %}
                 <form method="post" action="{% url 'cart:add' product.product_id %}" class="sf-stack-sm">
@@ -56,12 +63,24 @@
                 {% elif can_shop %}
                 <button class="btn btn-primary w-100" type="button" disabled>Out of stock</button>
                 {% endif %}
-                <p>Ships across Canada and the US</p>
+                <p class="sf-muted">SKU {{ product.sku }}{% if product.category %} · {{ product.category.name }}{% endif %}</p>
             </article>
 
+            <section class="aria-card sf-promises" aria-label="Shipping and returns">
+                <p><strong>Free shipping over $150</strong> <span class="sf-muted">Standard shipping in Canada and the US</span></p>
+                <p><strong>30-day returns</strong> <span class="sf-muted">Request a refund from your order history</span></p>
+                <p><strong>Need help choosing?</strong> <span class="sf-muted">{% if ask_url %}<a href="{{ ask_url }}">Ask Aria</a> or {% endif %}<a href="{% url 'core:contact' %}">talk to our dive staff</a></span></p>
+            </section>
+
             <section class="aria-card" aria-labelledby="product-help-heading">
-                <h2 id="product-help-heading" class="h3">Questions before you buy?</h2>
+                <h2 id="product-help-heading" class="h3">{% if attributes %}Product details{% else %}Questions before you buy?{% endif %}</h2>
+                {% if attributes %}
+                <dl class="sf-attributes">
+                    {% for label, value in attributes %}<div><dt>{{ label }}</dt><dd>{{ value }}</dd></div>{% endfor %}
+                </dl>
+                {% else %}
                 <p class="sf-muted">Ask about returns, shipping or warranty. Aria explains our policies; a person reviews every refund request.</p>
+                {% endif %}
                 {% if ask_url %}<a class="text-action" href="{{ ask_url }}">Ask Aria about returns</a>{% endif %}
             </section>
         </div>

@@ -14,7 +14,29 @@
         <li>Done</li>
     </ol>
 
-    <h1>Cart</h1>
+    <h1>{% if unavailable_ids %}Item unavailable{% else %}Cart{% endif %}</h1>
+
+    {% if removed %}
+    {# Figma D-04 item removed: confirmation with Undo (re-adds the same quantity) #}
+    <div class="alert alert-success sf-removed" role="status">
+        <img class="alert-icon" src="{% static 'img/icons/circle-check.svg' %}" width="22" height="24" alt="">
+        <span>{{ removed.name }} removed from your cart</span>
+        <form method="post" action="{% url 'cart:update' removed.id %}">
+            {% csrf_token %}
+            <input type="hidden" name="quantity" value="{{ removed.qty }}">
+            <input type="hidden" name="undo" value="1">
+            <button class="btn btn-link" type="submit">Undo<span class="visually-hidden">: put {{ removed.name }} back in your cart</span></button>
+        </form>
+    </div>
+    {% endif %}
+
+    {% if unavailable_ids %}
+    {# Figma D-10 out of stock at commit: nothing was placed or charged #}
+    <div class="alert alert-danger" role="alert">
+        <img class="alert-icon" src="{% static 'img/icons/alert-error.svg' %}" width="24" height="24" alt="">
+        <span><span class="alert-title">Order not placed.</span> You have not been charged. Remove or lower the highlighted items, then check out again.</span>
+    </div>
+    {% endif %}
 
     {% if lines %}
     <div class="aria-columns aria-columns--main-aside">
@@ -24,13 +46,16 @@
             {% for line in lines %}
             {% with pid=line.product.product_id %}
             <div class="sf-cart-line">
-                <div class="sf-thumb" aria-hidden="true">{{ line.product.name|slice:':1' }}</div>
+                {% if line.product.image %}<img class="sf-thumb sf-thumb--photo" src="{% static line.product.image %}" alt="" width="80" height="80">{% else %}<div class="sf-thumb" aria-hidden="true">{{ line.product.name|slice:':1' }}</div>{% endif %}
                 <div class="sf-cart-line__body">
                     <div class="sf-cart-line__text">
                         <p><a class="sf-cart-line__name" href="{% url 'products:detail' pid %}">{{ line.product.name }}</a></p>
                         {% if line.product.category %}<p class="sf-muted">{{ line.product.category.name }}</p>{% endif %}
-                        <p>Qty {{ line.quantity }} · ${{ line.unit_price }} {{ line.product.currency }} each · <strong>${{ line.line_total }}</strong></p>
+                        <p>Qty {{ line.quantity }} · ${{ line.unit_price }} {{ line.product.currency }} each{% if line.unit_price < line.product.unit_price %} <s class="sf-was"><span class="visually-hidden">Original price </span>${{ line.product.unit_price }}</s>{% endif %} · <strong>${{ line.line_total }}</strong></p>
                     </div>
+                    {% if line.product.pk in unavailable_ids %}
+                    <p class="checkout-error-text sf-unavailable">Unavailable. Remove or replace this item in your cart.</p>
+                    {% endif %}
                     {% if line.quantity > line.product.stock_quantity %}
                     <span class="status-badge status-badge--warning align-self-start"><img src="{% static 'img/icons/info-warning.svg' %}" width="19" height="19" alt="">Only {{ line.product.stock_quantity }} left</span>
                     {% endif %}

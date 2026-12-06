@@ -7,6 +7,7 @@
 
 {% block content %}
 {% url 'chat:ask' as ask_url %}
+{# Figma D-C-11 / M-C-11 Order history: item, card (last 4 only), delivery and refund status #}
 <div class="aria-page">
     <div class="page-heading">
         <h1>Order history</h1>
@@ -14,25 +15,35 @@
         <p class="checkout-muted fw-normal">Only orders placed with your account appear here.</p>
     </div>
 
-    {% if page_obj %}
+    {% if cards %}
     <ul class="order-list">
-        {% for order in page_obj %}
+        {% for card in cards %}
+        {% with order=card.order refund=card.refund %}
         <li class="aria-card order-card">
             <div class="order-card__head">
-                <h2><a href="{% url 'orders:detail' order.order_id %}">#{{ order.order_id }}</a></h2>
-                {% include "orders/_status_badge.html" %}
+                <h2><a href="{% url 'orders:detail' order.order_id %}">{{ order.reference }}</a></h2>
+                {% if refund %}
+                    {% include "refunds/_refund_badge.html" with status=refund.status label=card.refund_label %}
+                {% else %}
+                    {% include "orders/_status_badge.html" %}
+                {% endif %}
             </div>
             <div class="order-card__details">
-                <p class="text-body-secondary">{{ order.created_at|date:"j M Y" }}</p>
+                <p class="text-body-secondary">{{ order.created_at|date:"j M Y" }}{% if card.items %} · {{ card.items.0.product.name }}{% if card.items|length > 1 %} and {{ card.items|length|add:"-1" }} more{% endif %}{% endif %}</p>
                 <p class="fw-semibold">${{ order.total_amount }} CAD</p>
+                {% if card.payment_display %}<p>{{ card.payment_display }}</p>{% endif %}
+            </div>
+            <div class="order-card__details">
+                {% include "orders/_delivery_line.html" %}
             </div>
             <div class="order-card__actions">
-                <a class="btn btn-secondary" href="{% url 'orders:detail' order.order_id %}">View order<span class="visually-hidden"> #{{ order.order_id }}</span></a>
-                {% if order.status == 'CONFIRMED' or order.status == 'SHIPPED' or order.status == 'DELIVERED' %}
-                <a class="btn btn-primary" href="{% url 'refunds:request' order.order_id %}">Request refund<span class="visually-hidden"> for order #{{ order.order_id }}</span></a>
+                <a class="btn btn-secondary" href="{% url 'orders:detail' order.order_id %}">View order<span class="visually-hidden"> {{ order.reference }}</span></a>
+                {% if card.can_refund %}
+                <a class="btn btn-primary" href="{% url 'refunds:request' order.order_id %}">Request refund<span class="visually-hidden"> for order {{ order.reference }}</span></a>
                 {% endif %}
             </div>
         </li>
+        {% endwith %}
         {% endfor %}
     </ul>
     {% if page_obj.has_other_pages %}
