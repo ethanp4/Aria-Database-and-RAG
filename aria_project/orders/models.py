@@ -92,6 +92,9 @@ class Order(models.Model):
             models.Index(fields=['status', '-created_at'], name='idx_orders_status_created'),
             models.Index(fields=['created_at'], name='idx_orders_created'),
             models.Index(fields=['tracking_number'], name='idx_orders_tracking'),
+            # analytics Operations tab: shipped-in-period and time-to-ship (EXPLAIN showed a seq scan)
+            models.Index(fields=['shipped_at'], name='idx_orders_shipped',
+                         condition=Q(shipped_at__isnull=False)),
         ]
         constraints = [
             models.CheckConstraint(
@@ -150,6 +153,8 @@ class OrderItem(models.Model):
         db_table = 'order_items'
         indexes = [
             models.Index(fields=['product'], name='idx_order_items_product'),
+            # analytics "not selling": latest order per product without walking every order's items
+            models.Index(fields=['product', '-order'], name='idx_order_items_product_order'),
         ]
         constraints = [
             models.CheckConstraint(condition=Q(quantity__gt=0), name='order_item_quantity_positive'),
