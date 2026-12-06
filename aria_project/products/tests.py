@@ -685,7 +685,9 @@ class CategoryManagementTests(TestCase):
 class StorefrontProductTests(TestCase):
     """Product detail photo/sizes/stock badge, sale price, no cost; D-12 search no results."""
     def setUp(self):
+        from django.core.cache import cache
         from accounts.models import ROLE_ADMIN
+        cache.clear()  # popular-product ids are cached
         self.fins = Category.objects.create(name='Fins')
         self.product = Product.objects.create(
             sku='FIN-9', name='Reef fins', category=self.fins, unit_price='100.00', cost='37.13',
@@ -751,3 +753,38 @@ class SampleDataImageTests(TestCase):
         for image in images:
             with self.subTest(image=image):
                 self.assertTrue((static_root / image).is_file())
+
+
+class PopularProductsCacheTests(TestCase):
+    """The 7-day sales aggregate is cached; products are still read fresh (active, price)."""
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.addCleanup(cache.clear)
+        cat = Category.objects.create(name='Fins')
+        self.a = Product.objects.create(sku='FIN-A', name='Fin A', category=cat, unit_price='10.00',
+                                        stock_quantity=5, image='img/photos/fins.png')
+        self.b = Product.objects.create(sku='FIN-B', name='Fin B', category=cat, unit_price='10.00',
+                                        stock_quantity=5)
+        from orders.tests.test_models import make_order
+        from orders.tests.test_views import confirm
+        from orders.models import OrderItem
+        order = confirm(make_order())
+        for product, qty in ((self.a, 1), (self.b, 3)):
+            OrderItem.objects.create(order=order, product=product, quantity=qty,
+                                     unit_price='10.00', line_total='10.00')
+
+    def test_second_call_runs_no_aggregate_and_skips_deactivated_products(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from products.display import popular_products
+        with CaptureQueriesContext(connection) as first:
+            self.assertEqual([p.pk for p in popular_products(2)], [self.b.pk, self.a.pk])
+        self.assertTrue(any('SUM(' in q['sql'].upper() for q in first.captured_queries))
+        Product.objects.filter(pk=self.b.pk).update(is_active=False)
+        with CaptureQueriesContext(connection) as second:
+            self.assertEqual([p.pk for p in popular_products(2)], [self.a.pk])
+        self.assertFalse(any('SUM(' in q['sql'].upper() or 'order_items' in q['sql']
+                             for q in second.captured_queries))
+        # products + promotions only
+        self.assertEqual(len(second.captured_queries), 2)

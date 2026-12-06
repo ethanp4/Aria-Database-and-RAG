@@ -38,6 +38,9 @@ def contact_data(**over):
 
 
 class HomeTests(TestCase):
+    def setUp(self):
+        cache.clear()  # popular-product ids are cached
+
     def test_landing_shows_hero_categories_with_photos_and_popular(self):
         fins = Category.objects.create(name='Fins')
         Category.objects.create(name='Lights')
