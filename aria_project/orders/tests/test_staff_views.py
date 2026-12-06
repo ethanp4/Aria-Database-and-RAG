@@ -25,14 +25,14 @@ class StaffOrderViewTests(TestCase):
         guest = make_order(account=None, contact_name='Gina Guest')
         confirm(guest)
         response = self.client.get(reverse('orders:staff_list'))
-        self.assertContains(response, f'#{mine.order_id}')
-        self.assertContains(response, f'#{guest.order_id}')
-        self.assertContains(response, 'cust1')
-        self.assertContains(response, 'Guest')
+        self.assertContains(response, mine.reference)
+        self.assertContains(response, guest.reference)
+        self.assertContains(response, 'Casey Customer')
+        self.assertContains(response, '(Guest)')
         self.assertContains(response, 'Gina Guest')
         response = self.client.get(reverse('orders:staff_list'), {'status': 'CONFIRMED'})
-        self.assertContains(response, f'#{guest.order_id}')
-        self.assertNotContains(response, f'#{mine.order_id}')
+        self.assertContains(response, guest.reference)
+        self.assertNotContains(response, mine.reference)
 
     def test_admin_can_view_list(self):
         login(self.client, make_staff('boss', 'admin'))
@@ -130,3 +130,40 @@ class StaffOrderViewTests(TestCase):
         for i in range(27):
             make_order(account=self.customer if i % 2 else None)
         self.assertEqual(count_queries(), small)
+
+
+class ConsoleOrderTests(TestCase):
+    """Console Orders (Task 4): search, payment filter, refunds on the order, masked card."""
+
+    def setUp(self):
+        self.staff = make_staff()
+        self.customer = Account.objects.create(username='cust1', password_hash='x')
+        login(self.client, self.staff)
+
+    def test_search_by_order_reference_and_email(self):
+        a = make_order(account=None, contact_name='Gina Guest', contact_email='gina@example.com')
+        b = make_order(account=None, contact_name='Other Person', contact_email='other@example.com')
+        for q in (a.reference, str(a.pk), 'gina@example', 'Gina'):
+            with self.subTest(q=q):
+                rows = self.client.get(reverse('orders:staff_list'), {'q': q}).context['rows']
+                self.assertEqual([o.pk for o in rows], [a.pk])
+        self.assertNotIn(b.pk, [o.pk for o in self.client.get(reverse('orders:staff_list'), {'q': a.reference}).context['rows']])
+
+    def test_payment_filter(self):
+        paid = confirm(make_order())
+        pending = make_order()
+        rows = self.client.get(reverse('orders:staff_list'), {'payment': 'paid'}).context['rows']
+        self.assertEqual([o.pk for o in rows], [paid.pk])
+        rows = self.client.get(reverse('orders:staff_list'), {'payment': 'pending'}).context['rows']
+        self.assertEqual([o.pk for o in rows], [pending.pk])
+
+    def test_detail_lists_refunds_on_the_order(self):
+        from refunds.test_services import make_paid_order, request
+        order = make_paid_order(self.customer)
+        refund = request(self.customer, order, [(order.mask_line.pk, 1)])
+        page = self.client.get(reverse('orders:staff_detail', args=[order.pk]))
+        self.assertContains(page, refund.reference)
+        self.assertContains(page, f'Review {refund.reference}')
+        self.assertContains(page, '•••• 4242')
+        self.assertContains(page, 'Never stored')
+        self.assertNotContains(page, 'tok_ok')

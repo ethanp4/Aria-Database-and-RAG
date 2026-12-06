@@ -1,96 +1,112 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static humanize %}
 
-{% block title %}Staff orders{% endblock %}
-
-{% block extra_css %}<link rel="stylesheet" href="{% static 'css/backoffice.css' %}">{% endblock %}
+{% block title %}Orders{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
 
 {% block content %}
-<div class="aria-page">
-    <header class="page-heading">
-        <h1>Staff orders</h1>
-        <p>{{ username }} · All orders</p>
+{# Figma Data Screen 2199:673 staff Orders / 2201:724 admin Orders #}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb">{% if is_admin_viewer %}Admin{% else %}Staff{% endif %} / Orders</p>
+        <h1>Orders</h1>
+        <p class="console-muted">Find any order, see what happened and open its refund. Payment details stay masked.</p>
     </header>
 
-    <form method="get" class="aria-card" aria-labelledby="order-filter-heading">
-        <h2 id="order-filter-heading" class="h3">Find an order</h2>
-        <div class="bo-filter-grid">
-            <div class="aria-field">
-                <div class="aria-field__body">
-                    <label for="{{ form.status.id_for_label }}">Order status</label>
-                    <select name="status" id="{{ form.status.id_for_label }}">
-                        {% for value, label in form.fields.status.choices %}<option value="{{ value }}"{% if form.data.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                    </select>
-                </div>
-            </div>
-            <div class="aria-field">
-                <div class="aria-field__body">
-                    <label for="{{ form.date_from.id_for_label }}">From</label>
-                    <input type="date" name="date_from" id="{{ form.date_from.id_for_label }}" value="{{ form.data.date_from|default:'' }}">
-                </div>
-            </div>
-            <div class="aria-field">
-                <div class="aria-field__body">
-                    <label for="{{ form.date_to.id_for_label }}">To</label>
-                    <input type="date" name="date_to" id="{{ form.date_to.id_for_label }}" value="{{ form.data.date_to|default:'' }}">
-                </div>
+    <form method="get" class="queue-filters" role="search" aria-label="Filter orders">
+        <div class="aria-field queue-filters__search">
+            <div class="aria-field__body">
+                <label for="o-q">Search order #, customer or email</label>
+                <input id="o-q" type="search" name="q" value="{{ form.data.q|default:'' }}" placeholder="AR-000123, name or email">
             </div>
         </div>
-        <button type="submit" class="btn btn-secondary bo-filter-submit">Apply filters</button>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="{{ form.status.id_for_label }}">Status</label>
+                <select name="status" id="{{ form.status.id_for_label }}">
+                    {% for value, label in form.fields.status.choices %}<option value="{{ value }}"{% if form.data.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="{{ form.payment.id_for_label }}">Payment</label>
+                <select name="payment" id="{{ form.payment.id_for_label }}">
+                    {% for value, label in payment_choices %}<option value="{{ value }}"{% if form.data.payment == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="{{ form.date_from.id_for_label }}">Placed from</label>
+                <input type="date" name="date_from" id="{{ form.date_from.id_for_label }}" value="{{ form.data.date_from|default:'' }}">
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="{{ form.date_to.id_for_label }}">to</label>
+                <input type="date" name="date_to" id="{{ form.date_to.id_for_label }}" value="{{ form.data.date_to|default:'' }}">
+            </div>
+        </div>
+        <div class="queue-filters__buttons">
+            <button type="submit" class="btn btn-secondary">Apply</button>
+            {% if query %}<a class="btn btn-link" href="{% url 'orders:staff_list' %}">Clear filters</a>{% endif %}
+        </div>
     </form>
 
-    {% if page_obj %}
-    <p class="bo-strong mb-0" id="orders-count">Orders · Showing {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }}</p>
-    <div class="bo-table-wrap">
-        <table class="bo-table bo-table--stack" aria-describedby="orders-count">
-            <caption class="visually-hidden">Orders with customer, date, status and total</caption>
+    <div class="queue-meta">
+        <p class="mb-0" id="orders-count">{% if rows %}Showing {{ first_row|intcomma }}–{{ last_row|intcomma }} of {{ total|intcomma }}{% if capped %}+{% endif %} order{{ total|pluralize }} · newest first{% else %}Showing 0 orders{% endif %}</p>
+        <p class="console-muted mb-0">Updated {{ loaded_at|date:"M j, H:i" }} · <a href="{{ request.get_full_path }}">Refresh</a></p>
+    </div>
+
+    {% if rows %}
+    <div class="console-table-wrap">
+        <table class="console-table" aria-describedby="orders-count">
+            <caption class="visually-hidden">Orders with customer, items, total, payment, status and refund</caption>
             <thead>
                 <tr>
                     <th scope="col">Order #</th>
+                    <th scope="col">Placed</th>
                     <th scope="col">Customer</th>
-                    <th scope="col">Date</th>
-                    <th scope="col">Total (CAD)</th>
+                    <th scope="col" class="num">Items</th>
+                    <th scope="col" class="num">Total (CAD)</th>
+                    <th scope="col">Payment</th>
                     <th scope="col">Status</th>
+                    <th scope="col">Refund</th>
                 </tr>
             </thead>
             <tbody>
-                {% for order in page_obj %}
+                {% for order in rows %}
                 <tr>
-                    <th scope="row"><a class="order-ref" href="{% url 'orders:staff_detail' order.order_id %}">#{{ order.order_id }}</a></th>
-                    <td data-label="Customer">{% if order.account %}{{ order.account.username }}{% else %}Guest{% endif %}{% if order.contact_name %} ({{ order.contact_name }}){% endif %}</td>
-                    <td data-label="Date" class="bo-date">{{ order.created_at|date:"j M Y" }}</td>
-                    <td data-label="Total (CAD)">${{ order.total_amount }} CAD</td>
-                    <td>
-                        <div class="bo-status">
-                            {% include "orders/_status_badge.html" %}
-                            <a class="text-action" href="{% url 'orders:staff_detail' order.order_id %}">View order<span class="visually-hidden"> #{{ order.order_id }}</span></a>
-                        </div>
-                    </td>
+                    <th scope="row"><a href="{% url 'orders:staff_detail' order.order_id %}">{{ order.reference }}</a></th>
+                    <td class="console-nowrap">{{ order.created_at|date:"M j, H:i" }}</td>
+                    <td>{{ order.customer }}{% if not order.account_id %} <span class="console-muted">(Guest)</span>{% endif %}</td>
+                    <td class="num">{{ order.item_count }}</td>
+                    <td class="num">{{ order.total_amount|floatformat:2|intcomma }}</td>
+                    <td><span class="status-badge status-badge--{{ order.payment_tone }}">{{ order.payment_label }}</span></td>
+                    <td>{% include "orders/_status_badge.html" %}</td>
+                    <td>{% if order.latest_refund %}<a href="{% url 'refunds:staff_detail' order.latest_refund.pk %}">{{ order.latest_refund.reference }}</a> <span class="console-muted">· {{ order.latest_refund.get_status_display }}</span>{% else %}<span class="console-muted">None</span>{% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
-    {% if page_obj.has_other_pages %}
-    <nav class="bo-pager" aria-label="Order pages">
-        {% if page_obj.has_previous %}
-        <a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page_obj.previous_page_number }}">Previous</a>
-        {% else %}
-        <span class="btn btn-secondary disabled" aria-disabled="true">Previous</span>
-        {% endif %}
-        <p class="bo-pager__label">Page {{ page_obj.number }} of {{ page_obj.paginator.num_pages }} · {{ page_obj.paginator.per_page }} per page</p>
-        {% if page_obj.has_next %}
-        <a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page_obj.next_page_number }}">Next</a>
-        {% else %}
-        <span class="btn btn-secondary disabled" aria-disabled="true">Next</span>
-        {% endif %}
+    {% if at_page_cap %}
+    <div class="alert alert-info console-banner" role="status"><div><strong class="alert-title">Too many results to page through</strong>This is the last page we show. Narrow the search, status, payment or dates to see the rest.</div></div>
+    {% endif %}
+    {% if has_prev or has_next %}
+    <nav class="console-pager" aria-label="Order pages">
+        {% if has_prev %}<a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page|add:'-1' }}">Previous</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Previous</span>{% endif %}
+        <p class="mb-0 console-muted">Page {{ page }}</p>
+        {% if has_next %}<a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page|add:'1' }}">Next</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Next</span>{% endif %}
     </nav>
     {% endif %}
     {% else %}
-    <div class="aria-card aria-card-subtle">
+    <section class="console-state">
         <h2 class="h3">No orders match</h2>
-        <p class="mb-0">Try another status or date range.</p>
-    </div>
+        <p>Try another search, status, payment or date range.</p>
+        {% if query %}<p class="console-state__actions"><a class="btn btn-secondary" href="{% url 'orders:staff_list' %}">Clear filters</a></p>{% endif %}
+    </section>
     {% endif %}
 </div>
 {% endblock %}

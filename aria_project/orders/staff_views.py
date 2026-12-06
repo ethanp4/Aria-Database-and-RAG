@@ -1,7 +1,14 @@
+"""Staff/admin order screens in the back-office console (Figma Data Screen: Orders 2199:673 /
+2201:724, Order detail 2200:711 / 2201:954).
+
+Lists are bounded pages with a capped count (never a full COUNT(*)), one query per page for
+the rows (+ a prefetch for their refunds). Payment details are masked (brand + last 4).
+"""
+import re
 from datetime import datetime, time, timedelta
 
 from django.contrib import messages
-from django.core.paginator import Paginator
+from django.db.models import Count, Q, Sum
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -13,43 +20,129 @@ from orders.forms import MarkShippedForm, StaffOrderFilterForm
 from orders.models import Order
 from orders.services import InvalidTransition, mark_shipped
 from orders.views import _order_context, _order_queryset
+from payments.models import Payment
+from refunds.console import MAX_PAGES, capped_count, customer_name, page_of
+from refunds.models import Refund, RefundEvent
 
 PER_PAGE = 50
+_ORDER_NUMBER = re.compile(r'^\s*(?:AR[\s-]*)?0*(\d{1,12})\s*$', re.IGNORECASE)
+OPEN_REFUND = (Refund.Status.REQUESTED, Refund.Status.APPROVED)
 
 
 def _day_start(day):
     return timezone.make_aware(datetime.combine(day, time.min))
 
 
+def _search(orders, text):
+    """AR-000123 / 123 -> that order; otherwise contact email or name, username, profile name."""
+    match = _ORDER_NUMBER.match(text)
+    if match:
+        return orders.filter(pk=int(match.group(1)))
+    q = Q(contact_email__icontains=text) | Q(contact_name__icontains=text) | Q(account__username__iexact=text)
+    for word in text.split()[:3]:
+        q |= Q(account__profile__first_name__iexact=word) | Q(account__profile__last_name__iexact=word)
+    return orders.filter(q)
+
+
+def _payment_filter(orders, value):
+    if value == 'paid':
+        return orders.filter(confirmed_payment__status__in=[Payment.Status.CAPTURED, Payment.Status.AUTHORIZED],
+                             confirmed_payment__refunded_amount=0)
+    if value == 'refunded':
+        return orders.filter(confirmed_payment__refunded_amount__gt=0)
+    if value == 'pending':
+        return orders.filter(status=Order.Status.PENDING_PAYMENT)
+    if value == 'failed':
+        return orders.filter(status=Order.Status.PAYMENT_FAILED)
+    return orders
+
+
+def payment_label(order):
+    """(label, tone) for lists: Paid / Part refunded / Refunded / Processing / Failed."""
+    payment = order.confirmed_payment
+    if payment is not None:
+        if payment.refunded_amount and payment.refunded_amount >= payment.amount:
+            return 'Refunded', 'neutral'
+        if payment.refunded_amount:
+            return 'Part refunded', 'info'
+        return 'Paid', 'success'
+    if order.status == Order.Status.PENDING_PAYMENT:
+        return 'Processing', 'warning'
+    if order.status == Order.Status.PAYMENT_FAILED:
+        return 'Failed', 'error'
+    return 'Not charged', 'neutral'
+
+
 def _render_detail(request, order, ship_form=None, status=200):
     context = _order_context(order)
     if order.status == Order.Status.CONFIRMED:
         context['ship_form'] = ship_form or MarkShippedForm()
+    refunds = sorted(order.refunds.all(), key=lambda r: (r.created_at, r.refund_id), reverse=True)
+    context['refunds'] = refunds
+    context['open_refund'] = next((r for r in refunds if r.status in OPEN_REFUND), None)
+    context['customer'] = customer_name(order)
+    context['payment_label'] = payment_label(order)
+    # bounded customer history and the refund timeline on this order
+    if order.account_id:
+        mine = Order.objects.filter(account_id=order.account_id)
+        agg = mine.aggregate(n=Count('pk'), total=Sum('total_amount'))
+        context['history'] = {
+            'orders': agg['n'], 'total': agg['total'] or 0,
+            'recent': list(mine.order_by('-created_at', '-order_id')[:5]),
+            'refunds': Refund.objects.filter(account_id=order.account_id).count(),
+        }
+    context['events'] = list(RefundEvent.objects.filter(refund__order=order).select_related('actor', 'refund')
+                             .order_by('-at', '-event_id')[:20])
     return render(request, 'orders/staff_detail.html', context, status=status)
 
 
 def _staff_order(order_id):
-    return get_object_or_404(_order_queryset().select_related('account'), pk=order_id)
+    return get_object_or_404(
+        _order_queryset().select_related('account__profile')
+        .prefetch_related('items__product', 'refunds'), pk=order_id)
+
+
+def _page_number(request):
+    try:
+        return min(max(int(request.GET.get('page', 1)), 1), MAX_PAGES)
+    except ValueError:
+        return 1
 
 
 @role_required(ROLE_STAFF, ROLE_ADMIN)
 def staff_list_view(request):
     form = StaffOrderFilterForm(request.GET)
-    orders = Order.objects.select_related('account').order_by('-created_at', '-order_id')
+    orders = Order.objects.select_related('account__profile', 'confirmed_payment').order_by('-created_at', '-order_id')
     if form.is_valid():
         data = form.cleaned_data
+        if data['q'].strip():
+            orders = _search(orders, data['q'].strip())
         if data['status']:
             orders = orders.filter(status=data['status'])
+        orders = _payment_filter(orders, data['payment'])
         # range bounds on created_at itself so the index stays usable
         if data['date_from']:
             orders = orders.filter(created_at__gte=_day_start(data['date_from']))
         if data['date_to']:
             orders = orders.filter(created_at__lt=_day_start(data['date_to'] + timedelta(days=1)))
-    page_obj = Paginator(orders, PER_PAGE).get_page(request.GET.get('page'))
+    page = _page_number(request)
+    rows, more = page_of(orders.prefetch_related('items', 'refunds'), page, PER_PAGE)
+    for order in rows:
+        order.customer = customer_name(order)
+        order.payment_label, order.payment_tone = payment_label(order)
+        order.item_count = sum(item.quantity for item in order.items.all())
+        refunds = sorted(order.refunds.all(), key=lambda r: (r.created_at, r.refund_id), reverse=True)
+        order.latest_refund = refunds[0] if refunds else None
+    total, capped = capped_count(orders)
     params = request.GET.copy()
     params.pop('page', None)
     return render(request, 'orders/staff_list.html', {
-        'page_obj': page_obj, 'form': form, 'query': params.urlencode(),
+        'rows': rows, 'form': form, 'query': params.urlencode(),
+        'page': page, 'has_next': more and page < MAX_PAGES, 'has_prev': page > 1,
+        'at_page_cap': more and page >= MAX_PAGES,
+        'first_row': (page - 1) * PER_PAGE + 1, 'last_row': (page - 1) * PER_PAGE + len(rows),
+        'total': total, 'capped': capped, 'loaded_at': timezone.now(),
+        'payment_choices': form.fields['payment'].choices,
     })
 
 

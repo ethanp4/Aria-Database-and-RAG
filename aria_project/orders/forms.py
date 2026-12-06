@@ -22,7 +22,18 @@ class MarkShippedForm(forms.Form):
     tracking_number = forms.CharField(max_length=100)
 
 
+PAYMENT_FILTERS = [
+    ('', 'All payments'),
+    ('paid', 'Paid'),
+    ('refunded', 'Refunded (part or all)'),
+    ('pending', 'Processing'),
+    ('failed', 'Failed or declined'),
+]
+
+
 class StaffOrderFilterForm(forms.Form):
+    q = forms.CharField(required=False, max_length=100, label='Search')
     status = forms.ChoiceField(required=False, choices=[('', 'All statuses'), *Order.Status.choices])
+    payment = forms.ChoiceField(required=False, choices=PAYMENT_FILTERS)
     date_from = forms.DateField(required=False, widget=forms.DateInput(attrs={'type': 'date'}))
     date_to = forms.DateField(required=False, widget=forms.DateInput(attrs={'type': 'date'}))

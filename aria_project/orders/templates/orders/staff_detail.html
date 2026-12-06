@@ -1,61 +1,142 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static humanize %}
 
-{% block title %}Order #{{ order.order_id }}{% endblock %}
-
-{% block extra_css %}<link rel="stylesheet" href="{% static 'css/backoffice.css' %}">{% endblock %}
+{% block title %}Order {{ order.reference }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
 
 {% block content %}
-<div class="aria-page">
-    <a class="text-action" href="{% url 'orders:staff_list' %}"><span aria-hidden="true">&larr;&nbsp;</span>All orders</a>
+{# Figma Data Screen 2200:711 staff Order detail / 2201:954 admin. Payment masked (last 4 only). #}
+<div class="console-page">
+    <header class="console-heading console-heading--row">
+        <div>
+            <p class="console-crumb"><a href="{% url 'orders:staff_list' %}">Orders</a> / {{ order.reference }}</p>
+            <h1>Order {{ order.reference }}</h1>
+            <p class="console-muted">Placed {{ order.created_at|date:"M j, H:i" }} · {{ customer }} · CAD {{ order.total_amount|floatformat:2|intcomma }} · ships to {{ order.ship_city }}, {{ order.ship_region }}</p>
+            <p class="console-badges">
+                {% include "orders/_status_badge.html" %}
+                <span class="status-badge status-badge--{{ payment_label.1 }}">{{ payment_label.0 }}</span>
+                {% if open_refund %}<span class="status-badge status-badge--warning">Refund {{ open_refund.get_status_display|lower }} · {{ open_refund.reference }}</span>{% endif %}
+            </p>
+        </div>
+        <a class="btn btn-secondary" href="{% url 'orders:staff_list' %}"><span aria-hidden="true">&larr;&nbsp;</span>All orders</a>
+    </header>
 
-    <div class="aria-columns aria-columns--main-aside">
-        <div class="bo-stack">
-            <section class="aria-card">
-                {% include "orders/_order_body.html" %}
+    <div class="console-split console-split--detail">
+        <div class="console-stack">
+            <section class="console-card" aria-labelledby="items-heading">
+                <h2 class="h3" id="items-heading">Items</h2>
+                <div class="console-table-wrap">
+                    <table class="console-table">
+                        <caption class="visually-hidden">Items on this order</caption>
+                        <thead><tr><th scope="col">Item</th><th scope="col" class="num">Price</th><th scope="col" class="num">Qty</th><th scope="col" class="num">Total</th></tr></thead>
+                        <tbody>
+                            {% for item in items %}
+                            <tr><th scope="row">{{ item.product.name }} <span class="console-muted">· {{ item.product.sku }}</span></th><td class="num">{{ item.unit_price|floatformat:2 }}</td><td class="num">{{ item.quantity }}</td><td class="num">{{ item.line_total|floatformat:2|intcomma }}</td></tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                <dl class="console-facts console-facts--totals">
+                    <div><dt>Subtotal</dt><dd>CAD {{ order.subtotal|floatformat:2|intcomma }}</dd></div>
+                    <div><dt>Shipping · {{ shipping_label }}</dt><dd>CAD {{ order.shipping_cost|floatformat:2|intcomma }}</dd></div>
+                    <div><dt>Tax</dt><dd>CAD {{ order.tax_amount|floatformat:2|intcomma }}</dd></div>
+                    <div><dt>Total paid</dt><dd><strong>CAD {{ order.total_amount|floatformat:2|intcomma }}</strong></dd></div>
+                </dl>
+            </section>
+
+            <section class="console-card" aria-labelledby="happened-heading">
+                <h2 class="h3" id="happened-heading">What happened</h2>
+                <ol class="console-timeline">
+                    {% for event in events %}
+                    <li>
+                        <span class="console-timeline__what">Refund <a href="{% url 'refunds:staff_detail' event.refund_id %}">{{ event.refund.reference }}</a> {{ event.get_action_display|lower }}{% if event.actor %} by {{ event.actor.username }}{% endif %}</span>
+                        <time class="console-muted" datetime="{{ event.at|date:'c' }}">{{ event.at|date:"M j, H:i" }}</time>
+                    </li>
+                    {% endfor %}
+                    {% if order.delivered_at %}<li><span class="console-timeline__what">Delivered</span><time class="console-muted" datetime="{{ order.delivered_at|date:'c' }}">{{ order.delivered_at|date:"M j, H:i" }}</time></li>{% endif %}
+                    {% if order.shipped_at %}<li><span class="console-timeline__what">Shipped{% if order.carrier %} with {{ order.carrier.name }}{% endif %}{% if order.tracking_number %} · tracking {% if tracking_url %}<a href="{{ tracking_url }}" rel="noopener noreferrer">{{ order.tracking_number }}</a>{% else %}{{ order.tracking_number }}{% endif %}{% endif %}</span><time class="console-muted" datetime="{{ order.shipped_at|date:'c' }}">{{ order.shipped_at|date:"M j, H:i" }}</time></li>{% endif %}
+                    {% if order.confirmed_at %}<li><span class="console-timeline__what">Paid and confirmed{% if payment_display %} · {{ payment_display }}{% endif %}</span><time class="console-muted" datetime="{{ order.confirmed_at|date:'c' }}">{{ order.confirmed_at|date:"M j, H:i" }}</time></li>{% endif %}
+                    <li><span class="console-timeline__what">Placed</span><time class="console-muted" datetime="{{ order.created_at|date:'c' }}">{{ order.created_at|date:"M j, H:i" }}</time></li>
+                </ol>
+            </section>
+
+            <section class="console-card" aria-labelledby="address-heading">
+                <h2 class="h3" id="address-heading">Addresses</h2>
+                <div class="console-two">
+                    <div><p class="console-strong mb-0">Ship to</p><address class="mb-0">{% for line in ship_lines %}{{ line }}<br>{% endfor %}</address></div>
+                    <div><p class="console-strong mb-0">Bill to</p><address class="mb-0">{% for line in bill_lines %}{{ line }}<br>{% endfor %}</address></div>
+                </div>
             </section>
         </div>
 
-        <div class="bo-stack">
-            <section class="aria-card" aria-labelledby="customer-heading">
-                <h2 id="customer-heading" class="h3">Customer</h2>
-                <div class="bo-meta">
-                    <p>{% if order.account %}Account: {{ order.account.username }}{% else %}Guest{% endif %}</p>
-                    <p>Name: {{ order.contact_name|default:"-" }}</p>
-                    <p>Email: {{ order.contact_email|default:"-" }}</p>
-                </div>
+        <div class="console-stack">
+            <section class="console-card" aria-labelledby="customer-heading">
+                <h2 class="h3" id="customer-heading">{{ customer }}</h2>
+                <dl class="console-facts">
+                    <div><dt>Account</dt><dd>{% if order.account %}{{ order.account.username }}{% else %}Guest checkout{% endif %}</dd></div>
+                    <div><dt>Email</dt><dd>{{ order.contact_email|default:"-" }}</dd></div>
+                    {% if history %}
+                    <div><dt>Orders</dt><dd>{{ history.orders }} · CAD {{ history.total|floatformat:2|intcomma }}</dd></div>
+                    <div><dt>Refund requests</dt><dd>{{ history.refunds }}</dd></div>
+                    {% endif %}
+                </dl>
+                {% if history %}
+                <ul class="console-linklist">
+                    {% for o in history.recent %}
+                    <li>{% if o.pk == order.pk %}{{ o.reference }} <span class="console-muted">(this order)</span>{% else %}<a href="{% url 'orders:staff_detail' o.pk %}">{{ o.reference }}</a>{% endif %} <span class="console-muted">· {{ o.created_at|date:"M j" }} · CAD {{ o.total_amount|floatformat:2|intcomma }}</span></li>
+                    {% endfor %}
+                </ul>
+                {% endif %}
+            </section>
+
+            <section class="console-card" aria-labelledby="payment-heading">
+                <h2 class="h3" id="payment-heading">Payment</h2>
+                <dl class="console-facts">
+                    <div><dt>Method</dt><dd>{{ payment_display|default:"No confirmed payment" }}</dd></div>
+                    {% if order.confirmed_payment %}<div><dt>Refunded so far</dt><dd>CAD {{ order.confirmed_payment.refunded_amount|floatformat:2|intcomma }}</dd></div>{% endif %}
+                    <div><dt>Full card number</dt><dd>Never stored</dd></div>
+                </dl>
+            </section>
+
+            <section class="console-card" aria-labelledby="refunds-heading">
+                <h2 class="h3" id="refunds-heading">Refunds on this order</h2>
+                {% if refunds %}
+                <ul class="console-linklist">
+                    {% for r in refunds %}
+                    <li class="console-linklist__row">
+                        <span><a href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }}</a> · CAD {{ r.amount|floatformat:2|intcomma }}<br><span class="console-muted">{{ r.get_reason_display }} · requested {{ r.created_at|date:"M j" }}</span></span>
+                        {% include "refunds/_staff_status.html" with status=r.status label=r.get_status_display %}
+                    </li>
+                    {% endfor %}
+                </ul>
+                {% if open_refund and open_refund.status == 'requested' %}<a class="btn btn-primary" href="{% url 'refunds:staff_detail' open_refund.pk %}">Review {{ open_refund.reference }}</a>{% endif %}
+                {% else %}
+                <p class="console-muted mb-0">No refunds on this order.</p>
+                {% endif %}
             </section>
 
             {% if order.risk_score is not None %}
-            <section class="aria-card" aria-labelledby="risk-heading">
-                <h2 id="risk-heading" class="h3">Risk context · staff only</h2>
+            <section class="console-card" aria-labelledby="risk-heading">
+                <h2 class="h3" id="risk-heading">Risk context · staff only</h2>
                 <p class="mb-0">Risk score: {{ order.risk_score }}</p>
-                <p class="bo-muted mb-0">Risk scores support review; they never decide an action on their own.</p>
+                <p class="console-muted mb-0">Risk scores support review; they never decide an action on their own.</p>
             </section>
             {% endif %}
 
             {% if ship_form %}
-            <form method="post" action="{% url 'orders:staff_mark_shipped' order.order_id %}" class="aria-card" aria-labelledby="ship-heading">
+            <form method="post" action="{% url 'orders:staff_mark_shipped' order.order_id %}" class="console-card" aria-labelledby="ship-heading">
                 {% csrf_token %}
-                <h2 id="ship-heading" class="h3">Mark as shipped</h2>
-                {% if ship_form.non_field_errors %}
-                <div class="alert alert-danger mb-0" role="alert">{{ ship_form.non_field_errors }}</div>
-                {% endif %}
+                <h2 class="h3" id="ship-heading">Mark as shipped</h2>
+                {% if ship_form.non_field_errors %}<div class="alert alert-danger mb-0" role="alert">{{ ship_form.non_field_errors }}</div>{% endif %}
                 <div class="aria-field-group">
                     <div class="aria-field{% if ship_form.carrier.errors %} is-invalid{% endif %}">
-                        <div class="aria-field__body">
-                            {{ ship_form.carrier.label_tag }}
-                            {{ ship_form.carrier }}
-                        </div>
+                        <div class="aria-field__body">{{ ship_form.carrier.label_tag }}{{ ship_form.carrier }}</div>
                     </div>
                     {% if ship_form.carrier.errors %}<div class="field-error" id="carrier-error">{{ ship_form.carrier.errors }}</div>{% endif %}
                 </div>
                 <div class="aria-field-group">
                     <div class="aria-field{% if ship_form.tracking_number.errors %} is-invalid{% endif %}">
-                        <div class="aria-field__body">
-                            {{ ship_form.tracking_number.label_tag }}
-                            {{ ship_form.tracking_number }}
-                        </div>
+                        <div class="aria-field__body">{{ ship_form.tracking_number.label_tag }}{{ ship_form.tracking_number }}</div>
                     </div>
                     {% if ship_form.tracking_number.errors %}<div class="field-error" id="tracking-error">{{ ship_form.tracking_number.errors }}</div>{% endif %}
                 </div>
