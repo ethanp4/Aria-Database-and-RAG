@@ -25,3 +25,14 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 ## Scale
 - Staff order list runs COUNT(*) on every page load; switch to keyset/next-prev paging near the 1M orders/month target.
 - Payments/order_items have explicit indexes duplicating Django's FK indexes; drop one in the Phase 5 index review.
+
+## Refunds and promotions (Aria v2, Task 2)
+- `refunds.services.complete` calls `gateway.refund` with key `refund-<idempotency_key>`; with Stripe, pass it as the
+  Stripe idempotency key and reconcile refund timeouts via webhooks (a timeout may have refunded).
+- Analytics revenue excludes fully REFUNDED orders only; partial refunds (`Payment.refunded_amount`) are not yet
+  deducted. Task 5 should report net revenue.
+- Refund amount = item price + proportional tax; shipping is never refunded. Confirm with the business/policy docs.
+- Every completed refund restocks its items (also damaged ones); add a "write off" choice if staff need it.
+- No refund window is enforced (order age only raises the risk score); enforce one if the policy docs set it.
+- A promotion ending between the cart total check and `place_order` charges the list price (same gap as price changes
+  above); the expected-total fix covers both.

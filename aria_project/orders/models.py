@@ -119,6 +119,11 @@ class Order(models.Model):
     def __str__(self):
         return f'Order {self.order_id} ({self.status})'
 
+    # public order reference shown to customers and staff, e.g. AR-007306
+    @property
+    def reference(self):
+        return f'AR-{self.order_id:06d}' if self.order_id is not None else ''
+
     def ship_address_lines(self):
         return _address_lines(self.ship_line1, self.ship_line2, self.ship_city,
                               self.ship_region, self.ship_postal_code, self.ship_country)
