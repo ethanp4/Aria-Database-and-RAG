@@ -1,3 +1,4 @@
+from decimal import Decimal
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 from django.urls import reverse
@@ -382,7 +383,7 @@ class ProductManagementTests(TestCase):
             self.product_data(),
         )
 
-        self.assertRedirects(response, reverse('products:dashboard'))
+        self.assertRedirects(response, reverse('products:staff_list'))
         self.assertTrue(Product.objects.filter(sku='MUG-01').exists())
 
     def test_edit_product(self):
@@ -403,7 +404,7 @@ class ProductManagementTests(TestCase):
             ),
         )
 
-        self.assertRedirects(response, reverse('products:dashboard'))
+        self.assertRedirects(response, reverse('products:staff_list'))
         product.refresh_from_db()
         self.assertEqual(product.name, 'Updated mug')
         self.assertEqual(product.sku, 'MUG-02')
@@ -422,7 +423,7 @@ class ProductManagementTests(TestCase):
                               inventory_reason='RESTOCK'),
         )
 
-        self.assertRedirects(response, reverse('products:dashboard'))
+        self.assertRedirects(response, reverse('products:staff_list'))
         product.refresh_from_db()
         self.assertEqual(product.stock_quantity, 13)
         movement = InventoryMovement.objects.get(product=product)
@@ -460,7 +461,7 @@ class ProductManagementTests(TestCase):
             self.product_data(name='Updated mug', original_stock='8'),
         )
 
-        self.assertRedirects(response, reverse('products:dashboard'))
+        self.assertRedirects(response, reverse('products:staff_list'))
         self.assertFalse(InventoryMovement.objects.exists())
 
     def make_mug(self, stock=8):
@@ -520,7 +521,7 @@ class ProductManagementTests(TestCase):
                                   inventory_reason='ADJUSTMENT'),
             )
 
-        self.assertRedirects(response, reverse('products:dashboard'))
+        self.assertRedirects(response, reverse('products:staff_list'))
         self.assertTrue(any('FOR UPDATE' in sql and '"products"' in sql
                             for sql in queries.statements))
         product.refresh_from_db()
@@ -538,7 +539,7 @@ class ProductManagementTests(TestCase):
                 self.product_data(unit_price='14.00', original_stock='8'),
             )
 
-        self.assertRedirects(response, reverse('products:dashboard'))
+        self.assertRedirects(response, reverse('products:staff_list'))
         updates = [sql for sql in queries.statements
                    if sql.startswith('UPDATE "products"')]
         self.assertEqual(len(updates), 1)
@@ -788,3 +789,53 @@ class PopularProductsCacheTests(TestCase):
                              for q in second.captured_queries))
         # products + promotions only
         self.assertEqual(len(second.captured_queries), 2)
+
+
+class ConsoleProductListTests(TestCase):
+    """Console Products (Task 4): staff read-only (no edit, no cost), admin gets Edit."""
+
+    def setUp(self):
+        self.product = Product.objects.create(sku='FIN-1', name='Reef fins', unit_price=Decimal('99.00'),
+                                              cost=Decimal('41.37'), stock_quantity=0)
+
+    def login_as(self, role):
+        account = Account.objects.create(username=f'u-{role}', password_hash='x', account_type=role)
+        session = self.client.session
+        session['account_id'] = account.account_id
+        session.save()
+
+    def test_staff_sees_products_read_only_without_cost(self):
+        self.login_as('staff')
+        r = self.client.get(reverse('products:staff_list'))
+        self.assertContains(r, 'Reef fins')
+        self.assertContains(r, 'Out of stock')
+        self.assertNotContains(r, '41.37')
+        self.assertNotContains(r, reverse('products:product_edit', args=[self.product.pk]))
+
+    def test_admin_gets_edit_links_and_filters_work(self):
+        self.login_as('admin')
+        r = self.client.get(reverse('products:staff_list'), {'stock': 'out'})
+        self.assertContains(r, reverse('products:product_edit', args=[self.product.pk]))
+        r = self.client.get(reverse('products:staff_list'), {'q': 'nothing-like-this'})
+        self.assertContains(r, 'No products match')
+
+    def test_admin_edits_cost_image_attributes_and_size_chart(self):
+        self.login_as('admin')
+        url = reverse('products:product_edit', args=[self.product.pk])
+        data = {'sku': 'FIN-1', 'name': 'Reef fins', 'unit_price': '99.00', 'cost': '45.00', 'currency': 'CAD',
+                'stock_quantity': '0', 'original_stock': '0', 'reorder_level': '10', 'is_active': 'on',
+                'image': 'img/photos/fins.png', 'attributes': '{"fitting": "open heel"}',
+                'size_chart': '[{"size": "M", "eu": "40-41"}]'}
+        r = self.client.post(url, data)
+        self.assertRedirects(r, reverse('products:staff_list'))
+        self.product.refresh_from_db()
+        self.assertEqual(self.product.cost, Decimal('45.00'))
+        self.assertEqual(self.product.image, 'img/photos/fins.png')
+        self.assertEqual(self.product.attributes, {'fitting': 'open heel'})
+        self.assertEqual(self.product.size_chart, [{'size': 'M', 'eu': '40-41'}])
+        for field, bad in (('image', 'https://evil.example/x.png'), ('image', 'img/../secret.png'),
+                           ('attributes', '[1, 2]'), ('size_chart', '[{"a": 1}, {"b": 2}]')):
+            with self.subTest(field=field, bad=bad):
+                r = self.client.post(url, {**data, field: bad})
+                self.assertEqual(r.status_code, 200)
+                self.assertTrue(r.context['form'].errors.get(field))

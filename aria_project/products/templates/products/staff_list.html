@@ -1,0 +1,94 @@
+{% extends "base.html" %}
+{% load static humanize %}
+
+{% block title %}Products{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+
+{% block content %}
+{# Figma Data Screen 2199:1074 staff Products (read-only) / 2201:1128 admin Products (edit). Cost is not shown here. #}
+<div class="console-page">
+    <header class="console-heading console-heading--row">
+        <div>
+            <p class="console-crumb">{% if is_admin %}Admin{% else %}Staff{% endif %} / Products</p>
+            <h1>Products</h1>
+            <p class="console-muted">{% if is_admin %}Add, edit and retire products. Changes go live in the shop as soon as you save.{% else %}Prices and stock as shoppers see them. Only admins can change products.{% endif %}</p>
+        </div>
+        {% if is_admin %}<a class="btn btn-primary" href="{% url 'products:product_create' %}">+ Add product</a>{% endif %}
+    </header>
+
+    <form method="get" class="queue-filters" role="search" aria-label="Filter products">
+        <div class="aria-field queue-filters__search">
+            <div class="aria-field__body">
+                <label for="p-q">Search product name or SKU</label>
+                <input id="p-q" type="search" name="q" value="{{ q }}">
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="p-category">Category</label>
+                <select id="p-category" name="category">
+                    <option value="">All categories</option>
+                    {% for c in categories %}<option value="{{ c.pk }}"{% if category == c.pk|stringformat:'s' %} selected{% endif %}>{{ c.name }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="p-stock">Stock</label>
+                <select id="p-stock" name="stock">
+                    {% for value, label in stock_filters %}<option value="{{ value }}"{% if stock == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="queue-filters__buttons">
+            <button type="submit" class="btn btn-secondary">Apply</button>
+            {% if query %}<a class="btn btn-link" href="{% url 'products:staff_list' %}">Clear filters</a>{% endif %}
+        </div>
+    </form>
+
+    <p class="mb-0" id="products-count">{% if rows %}Showing {{ first_row|intcomma }}–{{ last_row|intcomma }} of {{ total|intcomma }}{% if capped %}+{% endif %} product{{ total|pluralize }}{% else %}Showing 0 products{% endif %}</p>
+
+    {% if rows %}
+    <div class="console-table-wrap">
+        <table class="console-table" aria-describedby="products-count">
+            <caption class="visually-hidden">Products with SKU, category, price and stock</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Product</th>
+                    <th scope="col">SKU</th>
+                    <th scope="col">Category</th>
+                    <th scope="col" class="num">Price (CAD)</th>
+                    <th scope="col" class="num">On hand</th>
+                    <th scope="col">Stock</th>
+                    <th scope="col">Shop</th>
+                    {% if is_admin %}<th scope="col"><span class="visually-hidden">Edit</span></th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for product in rows %}
+                <tr>
+                    <th scope="row">{{ product.name }}</th>
+                    <td>{{ product.sku }}</td>
+                    <td>{{ product.category.name|default:"-" }}</td>
+                    <td class="num">{% if product.on_sale %}{{ product.price_now|floatformat:2 }} <span class="console-muted"><s>{{ product.unit_price|floatformat:2 }}</s></span>{% else %}{{ product.unit_price|floatformat:2 }}{% endif %}</td>
+                    <td class="num">{{ product.stock_quantity|intcomma }}</td>
+                    <td>{% include "products/_stock_badge.html" %}</td>
+                    <td>{% if product.is_active %}Shown{% else %}<span class="console-muted">Hidden</span>{% endif %}</td>
+                    {% if is_admin %}<td><a href="{% url 'products:product_edit' product.pk %}">Edit<span class="visually-hidden"> {{ product.name }}</span></a></td>{% endif %}
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if has_prev or has_next %}
+    <nav class="console-pager" aria-label="Product pages">
+        {% if has_prev %}<a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page|add:'-1' }}">Previous</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Previous</span>{% endif %}
+        <p class="mb-0 console-muted">Page {{ page }}</p>
+        {% if has_next %}<a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page|add:'1' }}">Next</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Next</span>{% endif %}
+    </nav>
+    {% endif %}
+    {% else %}
+    <section class="console-state"><h2 class="h3">No products match</h2><p>Try another name, SKU, category or stock filter.</p></section>
+    {% endif %}
+</div>
+{% endblock %}

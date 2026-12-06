@@ -5,7 +5,7 @@
 
 {% block dashboard_content %}
 <div class="aria-page">
-    <a class="text-action" href="{{ request.GET.next|default:'/dashboard/' }}"><span aria-hidden="true">&larr;&nbsp;</span>Go back</a>
+    <a class="text-action" href="{% url 'products:staff_list' %}"><span aria-hidden="true">&larr;&nbsp;</span>Products</a>
 
     <header class="page-heading">
         <h1 id="product-form-heading">{{ page_title }}</h1>
@@ -46,7 +46,7 @@
                         {% if field.errors %}<div class="field-error">{{ field.errors }}</div>{% endif %}
                     </div>
                     {% else %}
-                    <div class="aria-field-group{% if field.name not in 'unit_price currency stock_quantity reorder_level' %} bo-span-2{% endif %}">
+                    <div class="aria-field-group{% if field.name not in 'unit_price cost currency stock_quantity reorder_level' %} bo-span-2{% endif %}">
                         <div class="aria-field{% if field.errors %} is-invalid{% endif %}">
                             <div class="aria-field__body">
                                 <label for="{{ field.id_for_label }}">{{ field.label }}</label>
@@ -81,16 +81,22 @@
 
                 <div class="bo-form-actions">
                     <button class="btn btn-primary" type="submit">{{ submit_label }}</button>
-                    <a class="btn btn-secondary" href="{{ request.GET.next|default:'/dashboard/' }}">Cancel</a>
+                    <a class="btn btn-secondary" href="{% url 'products:staff_list' %}">Cancel</a>
                 </div>
             </form>
         </section>
 
         <div class="bo-stack">
             <section class="aria-card" aria-labelledby="product-images-heading">
-                <h2 id="product-images-heading" class="h3">Product images</h2>
-                <div class="bo-photo-placeholder bo-photo-placeholder--hero" role="img" aria-label="No product photo">No product photo</div>
-                <p class="bo-muted mb-0">Product photos aren't supported yet, so the catalogue shows a placeholder tile.</p>
+                <h2 id="product-images-heading" class="h3">Shop preview</h2>
+                {% if product %}
+                {% include "products/_photo.html" with photo_alt=product.name photo_class="bo-preview-photo" %}
+                <p class="bo-strong mb-0">{{ product.name }}</p>
+                <p class="mb-0">CAD {{ product.unit_price }} {% include "products/_stock_badge.html" %}</p>
+                {% else %}
+                <div class="bo-photo-placeholder bo-photo-placeholder--hero" role="img" aria-label="No product photo yet">No product photo yet</div>
+                {% endif %}
+                <p class="bo-muted mb-0">Set the photo with "Image" (a static path such as img/photos/fins.png). Cost is never shown in the shop.</p>
             </section>
 
             {% if product %}

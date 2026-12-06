@@ -1,13 +1,13 @@
 from django.contrib import messages
 from django.core.paginator import Paginator
-from django.db.models import Q
+from django.db.models import F, Q
 from django.db.models.aggregates import Count
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.db import transaction
 
 from accounts.models import Account, Profile
-from accounts.permissions import ROLE_ADMIN, customer_or_guest, role_required
+from accounts.permissions import ROLE_ADMIN, ROLE_STAFF, current_account, customer_or_guest, role_required
 from cart.forms import AddToCartForm
 from .display import popular_products, with_prices
 from .forms import BrowseFiltersForm, CategoryForm, ProductForm
@@ -78,6 +78,52 @@ def paginate(request, queryset, per_page, prefix, sorts, default_sort):
         'param': page_param,
         'sort_links': sort_links,
     }
+
+
+STOCK_FILTERS = (('', 'All stock'), ('in', 'In stock'), ('low', 'Low stock'), ('out', 'Out of stock'))
+STAFF_PRODUCTS_PER_PAGE = 25
+
+
+# console Products (Figma 2199:1074 staff read-only, 2201:1128 admin with Edit/Add).
+# Staff see price and stock but never cost; only admins get edit links (and the edit views
+# themselves stay admin-only).
+@role_required(ROLE_STAFF, ROLE_ADMIN)
+def staff_products_view(request):
+    from refunds.console import MAX_PAGES, capped_count, page_of
+
+    products = Product.objects.select_related('category').order_by('name', 'product_id')
+    q = (request.GET.get('q') or '').strip()[:100]
+    if q:
+        products = products.filter(Q(name__icontains=q) | Q(sku__iexact=q))
+    category = request.GET.get('category', '')
+    if category.isdigit():
+        products = products.filter(category_id=int(category))
+    stock = request.GET.get('stock', '')
+    if stock == 'out':
+        products = products.filter(stock_quantity=0)
+    elif stock == 'low':
+        products = products.filter(stock_quantity__gt=0, stock_quantity__lte=F('reorder_level'))
+    elif stock == 'in':
+        products = products.filter(stock_quantity__gt=F('reorder_level'))
+    try:
+        page = min(max(int(request.GET.get('page', 1)), 1), MAX_PAGES)
+    except ValueError:
+        page = 1
+    rows, more = page_of(products, page, STAFF_PRODUCTS_PER_PAGE)
+    total, capped = capped_count(products)
+    params = request.GET.copy()
+    params.pop('page', None)
+    return render(request, 'products/staff_list.html', {
+        'rows': with_prices(rows),
+        'is_admin': current_account(request).account_type == ROLE_ADMIN,
+        'q': q, 'category': category, 'stock': stock,
+        'categories': Category.objects.order_by('name'),
+        'stock_filters': STOCK_FILTERS,
+        'page': page, 'has_next': more and page < MAX_PAGES, 'has_prev': page > 1,
+        'first_row': (page - 1) * STAFF_PRODUCTS_PER_PAGE + 1,
+        'last_row': (page - 1) * STAFF_PRODUCTS_PER_PAGE + len(rows),
+        'total': total, 'capped': capped, 'query': params.urlencode(),
+    })
 
 
 @role_required(ROLE_ADMIN)
@@ -219,7 +265,7 @@ def product_create_view(request):
         if form.is_valid():
             product = form.save()
             messages.success(request, f'{product.name} was created.')
-            return redirect('products:dashboard')
+            return redirect('products:staff_list')
     else:
         initial = {}
         category_id = request.GET.get('category')
@@ -257,7 +303,7 @@ def product_edit_view(request, product_id):
                         reason=form.cleaned_data['inventory_reason'],
                     )
                 messages.success(request, f'{product.name} was updated.')
-                return redirect('products:dashboard')
+                return redirect('products:staff_list')
             # failed validation may have copied posted values onto the instance
             product.refresh_from_db()
     else:

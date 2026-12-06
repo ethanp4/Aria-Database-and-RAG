@@ -1,8 +1,13 @@
+import re
+from decimal import Decimal
+
 from django import forms
 from django.db.models import Count
 from django.core.validators import MinValueValidator
 
 from .models import Category, InventoryMovement, Product
+
+IMAGE_PATH = re.compile(r'^img/[A-Za-z0-9_/-]+\.(?:png|jpe?g|webp|svg)$')
 
 
 class CategoryChoiceField(forms.ModelChoiceField):
@@ -132,11 +137,22 @@ class ProductForm(forms.ModelForm):
             'description',
             'category',
             'unit_price',
+            'cost',
             'currency',
             'stock_quantity',
             'reorder_level',
             'is_active',
+            'image',
+            'attributes',
+            'size_chart',
         )
+        help_texts = {
+            'cost': 'What one unit costs Aria. Staff and admin only; never shown in the shop.',
+            'image': 'Static path of the photo, e.g. img/photos/fins.png. Leave empty for a placeholder.',
+            'attributes': 'JSON object of catalogue facts, e.g. {"thickness_mm": 5, "colour": "black"}.',
+            'size_chart': 'JSON list of rows that share the same keys, e.g. '
+                          '[{"size": "M", "chest_cm": "96-101"}]. Leave empty if the item has no sizes.',
+        }
         widgets = {
             'sku': forms.TextInput(attrs={'class': 'form-control'}),
             'name': forms.TextInput(attrs={'class': 'form-control'}),
@@ -164,6 +180,14 @@ class ProductForm(forms.ModelForm):
             'is_active': forms.CheckboxInput(attrs={
                 'class': 'form-check-input',
             }),
+            'cost': forms.NumberInput(attrs={
+                'class': 'form-control',
+                'step': '0.01',
+                'min': '0',
+            }),
+            'image': forms.TextInput(attrs={'class': 'form-control', 'placeholder': 'img/photos/fins.png'}),
+            'attributes': forms.Textarea(attrs={'class': 'form-control', 'rows': 3}),
+            'size_chart': forms.Textarea(attrs={'class': 'form-control', 'rows': 4}),
         }
 
     def __init__(self, *args, **kwargs):
@@ -173,6 +197,7 @@ class ProductForm(forms.ModelForm):
             self.fields.pop('original_stock')
         else:
             self.fields['original_stock'].initial = self.instance.stock_quantity
+        self.fields['cost'].required = False
         # Query the number of products in that category for displaying in the dropdown
         self.fields['category'].queryset = Category.objects.annotate(
             product_count=Count('product'),
@@ -186,6 +211,40 @@ class ProductForm(forms.ModelForm):
                     for value, label in InventoryMovement.Reason.choices
                 ],
             ]
+
+    # optional on the form (older clients don't send it): blank keeps the current cost
+    def clean_cost(self):
+        cost = self.cleaned_data.get('cost')
+        if cost is None:
+            return self.instance.cost if self.instance.cost is not None else Decimal('0.00')
+        return cost
+
+    # a static file path under img/ only: rendered with {% static %}, never a URL
+    def clean_image(self):
+        image = (self.cleaned_data.get('image') or '').strip()
+        if not image:
+            return ''
+        if (not IMAGE_PATH.match(image)) or '..' in image:
+            raise forms.ValidationError('Use a static image path like img/photos/fins.png.')
+        return image
+
+    def clean_attributes(self):
+        attributes = self.cleaned_data.get('attributes')
+        if attributes in (None, ''):
+            return {}
+        if not isinstance(attributes, dict) or not all(
+                isinstance(v, (str, int, float)) and not isinstance(v, bool) for v in attributes.values()):
+            raise forms.ValidationError('Use a JSON object of names and plain values, e.g. {"colour": "black"}.')
+        return attributes
+
+    def clean_size_chart(self):
+        chart = self.cleaned_data.get('size_chart')
+        if chart in (None, '', []):
+            return None
+        if (not isinstance(chart, list) or not all(isinstance(r, dict) for r in chart)
+                or len({tuple(r.keys()) for r in chart}) != 1):
+            raise forms.ValidationError('Use a JSON list of rows that all have the same keys.')
+        return chart
 
     # on edit, self.instance must be the row locked by the view (select_for_update)
     def clean(self):

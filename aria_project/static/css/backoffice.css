@@ -198,3 +198,7 @@
 }
 .aria-field .form-select { padding-right: 28px; background-position: right 0 center; }
 .aria-field .form-control:focus, .aria-field .form-select:focus { box-shadow: none; }
+
+/* product edit: shop preview photo (Product.image) or placeholder tile */
+.bo-preview-photo { display: block; width: 100%; height: 240px; object-fit: cover; border-radius: var(--radius-md); background: var(--color-bg-subtle); }
+.bo-preview-photo.product-card__photo--placeholder { display: flex; align-items: center; justify-content: center; color: var(--color-text-secondary); }
