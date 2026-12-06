@@ -298,6 +298,7 @@ def mark_shipped(staff, order_id, carrier_id, tracking_number):
         order.status = Order.Status.SHIPPED
         order.carrier_id = carrier_id
         order.tracking_number = tracking_number
-        order.save(update_fields=['status', 'carrier', 'tracking_number', 'updated_at'])
+        order.shipped_at = timezone.now()
+        order.save(update_fields=['status', 'carrier', 'tracking_number', 'shipped_at', 'updated_at'])
     logger.info('order shipped: order=%s staff=%s', order.pk, staff.pk)
     return order

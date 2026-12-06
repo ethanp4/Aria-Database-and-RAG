@@ -80,6 +80,10 @@ class Order(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     confirmed_at = models.DateTimeField(null=True, blank=True)
+    # set by mark_shipped; delivered_at is set when delivery is recorded (no flow yet).
+    # the refund return window counts from delivered_at, else shipped_at (refunds/services.py)
+    shipped_at = models.DateTimeField(null=True, blank=True)
+    delivered_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'orders'

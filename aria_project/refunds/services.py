@@ -3,7 +3,7 @@
 Lifecycle:
     request_refund (customer)  -> requested
     approve (staff/admin)      requested -> approved
-    undo_approval (staff/admin) approved -> requested   (only before the money moves)
+    undo_approval (staff/admin) approved -> requested   (only before a payout was attempted)
     decline (staff/admin)      requested -> declined
     cancel (owning customer)   requested -> cancelled
     complete (staff/admin)     approved  -> refunded    (gateway refund + restock, once)
@@ -21,11 +21,18 @@ Rules every caller can rely on:
 - Risk data is staff/admin only; customer pages use customer_refund_view().
 
 Decisions recorded for review:
-- Refundable orders: CONFIRMED, SHIPPED, DELIVERED (payment captured). There is no customer
-  cancel-before-shipping flow, so a CONFIRMED order is refunded like a shipped one.
-  Guest orders (no account) cannot request refunds in this release.
-- Amount per line = unit price x quantity + the line's proportional share of the order tax.
-  Shipping is not refunded. The total is capped so refunds on one payment never exceed it.
+- Refundable orders: SHIPPED and DELIVERED only (ruling R7: an unshipped order would still
+  ship refunded goods). Guest orders (no account) cannot request refunds in this release.
+- Return window (ruling R6): RETURN_WINDOW_DAYS calendar days counted from Order.delivered_at,
+  else Order.shipped_at (set by mark_shipped). Rows with neither (legacy/seed data) count
+  from confirmed_at, else created_at, the strictest choice.
+- Amount per line = unit price x quantity + its share of the ITEM tax. Tax on shipping and
+  shipping itself are never refunded. Item tax = order tax x subtotal / (subtotal + shipping)
+  when the region taxes shipping (orders/pricing.py), else the whole order tax. The tax refunded
+  on an order never exceeds the item tax: the refund that covers the last refundable unit gets
+  the exact remainder, so partial refunds sum to the full item total.
+- Damaged / not-as-described items are written off on completion (ruling R5): no restock and
+  no inventory movement; the RefundEvent note lists them. Other reasons restock.
 - Refundable quantity per line = ordered - quantity in requested/approved/refunded refunds.
   Asking for more than that while another refund covers the line is a duplicate: rejected
   and flagged for admin review. Asking for more than was ordered with no overlap is invalid.
@@ -38,11 +45,12 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF
 from orders.models import Order
+from orders.pricing import UnsupportedTaxRegion, tax_rate_for
 from payments.gateway import GatewayTimeout, get_gateway
 from payments.models import Payment
 from products.models import InventoryMovement, Product
@@ -52,7 +60,9 @@ logger = logging.getLogger(__name__)
 
 CENT = Decimal('0.01')
 MAX_NOTE_LENGTH = 1000
-REFUNDABLE_ORDER_STATUSES = (Order.Status.CONFIRMED, Order.Status.SHIPPED, Order.Status.DELIVERED)
+REFUNDABLE_ORDER_STATUSES = (Order.Status.SHIPPED, Order.Status.DELIVERED)
+RETURN_WINDOW_DAYS = 30
+NO_RESTOCK_REASONS = (Refund.Reason.DAMAGED, Refund.Reason.NOT_AS_DESCRIBED)
 DECIDER_ROLES = (ROLE_STAFF, ROLE_ADMIN)
 
 
@@ -86,7 +96,19 @@ class RefundGatewayError(RefundError):
     pass
 
 
+class PayoutPending(InvalidTransition):
+    def __init__(self):
+        super().__init__('A payout has already been attempted for this refund. '
+                         'It can only be completed (retry to confirm), not changed.')
+
+
+# outcome unknown (timeout, unexpected error): money may have moved
 class _GatewayFailed(Exception):
+    pass
+
+
+# the provider answered no: nothing moved
+class _GatewayDeclined(Exception):
     pass
 
 
@@ -175,7 +197,8 @@ def assess_risk(account, order, amount, now=None):
 
     age_days = (now - order.created_at).days
     if age_days > 30:
-        factors.append(_factor('order_age', f'Order placed {age_days} days ago', 20 if age_days > 60 else 10))
+        factors.append(_factor('order_age', f'Order age: {age_days} days since it was placed',
+                               20 if age_days > 60 else 10))
 
     share = amount / order.total_amount if order.total_amount else Decimal('1')
     if share >= Decimal('0.5'):
@@ -193,6 +216,55 @@ def assess_risk(account, order, amount, now=None):
     return score, level, factors
 
 
+# --- amounts and window ----------------------------------------------------------------------
+
+def _calendar_days_since(moment, now=None):
+    return (timezone.localdate(now or timezone.now()) - timezone.localdate(moment)).days
+
+
+# return window start: delivered_at, else shipped_at; else confirmed/created (strictest)
+def _days_since_delivery(order, now=None):
+    start = order.delivered_at or order.shipped_at or order.confirmed_at or order.created_at
+    return _calendar_days_since(start, now)
+
+
+# the part of order.tax_amount charged on the items (not on shipping), per orders/pricing.py
+def item_tax(order):
+    try:
+        taxes_shipping = tax_rate_for(order.ship_country, order.ship_region).taxes_shipping
+    except UnsupportedTaxRegion:
+        # region no longer in the table: assume shipping was taxed (the smaller refund)
+        taxes_shipping = True
+    base = order.subtotal + order.shipping_cost
+    if taxes_shipping and order.shipping_cost and base:
+        return _money(order.tax_amount * order.subtotal / base)
+    return order.tax_amount
+
+
+# (values, taxes) per order item. tax share = item tax x value / subtotal, but the tax on one
+# order never exceeds item_tax: the refund that takes the last refundable unit gets the exact
+# remainder (on its last line), so partial refunds add up to the full item total.
+def _line_amounts(order, lines, wanted, taken):
+    total_tax = item_tax(order)
+    tax_committed = (RefundItem.objects
+                     .filter(order_item__order=order, refund__status__in=Refund.OPEN_OR_DONE)
+                     .aggregate(s=Sum('tax_amount'))['s'] or Decimal('0.00'))
+    tax_left = max(total_tax - tax_committed, Decimal('0.00'))
+    values, taxes = OrderedDict(), OrderedDict()
+    for item_id, qty in wanted.items():
+        values[item_id] = _money(lines[item_id].unit_price * qty)
+        share = _money(total_tax * values[item_id] / order.subtotal) if order.subtotal else Decimal('0.00')
+        taxes[item_id] = min(share, tax_left)
+        tax_left -= taxes[item_id]
+    takes_everything_left = all(
+        taken.get(i, 0) + wanted.get(i, 0) >= line.quantity for i, line in lines.items()
+    )
+    if takes_everything_left:
+        last = next(reversed(taxes))
+        taxes[last] += tax_left
+    return values, taxes
+
+
 # --- customer --------------------------------------------------------------------------------
 
 def request_refund(account, order, items, reason, note, idempotency_key):
@@ -200,11 +272,14 @@ def request_refund(account, order, items, reason, note, idempotency_key):
 
     items: {order_item_id: qty} or [(order_item_id, qty), ...]. The amount is computed here.
     Returns the Refund (refund.was_created is False when the key was already used for this
-    order: a resubmitted form returns the original refund and creates nothing).
+    order: a resubmitted form returns the original refund and creates nothing, even if the
+    resubmitted items/reason/note differ from the first submission).
 
     Raises PermissionDenied (not a customer), Order.DoesNotExist (not their order, or a
-    guest order), InvalidRefund, DuplicateRefund (items already under a refund; a
-    DuplicateRefundFlag has been committed for admin review).
+    guest order), InvalidRefund (incl. not shipped yet / outside the return window),
+    DuplicateRefund (items already under a refund, checked before the order status so a
+    repeat on a fully refunded order is flagged too; a DuplicateRefundFlag has been
+    committed for admin review).
     """
     _require_customer(account)
     if order.account_id != account.pk:
@@ -247,9 +322,6 @@ def _request_locked(account, order_id, wanted, reason, note, key):
     existing = Refund.objects.filter(idempotency_key=key).first()
     if existing is not None:
         return _replayed(existing, account, order), None
-    if order.status not in REFUNDABLE_ORDER_STATUSES or order.confirmed_payment_id is None:
-        raise InvalidRefund("This order can't be refunded.")
-
     lines = {oi.pk: oi for oi in order.items.all()}
     if any(item_id not in lines for item_id in wanted):
         raise InvalidRefund('Some of the chosen items are not on this order.')
@@ -274,23 +346,19 @@ def _request_locked(account, order_id, wanted, reason, note, key):
         )
         return None, flag
 
-    payment = order.confirmed_payment
-    amounts = OrderedDict()
-    for item_id, qty in wanted.items():
-        line = lines[item_id]
-        value = _money(line.unit_price * qty)
-        tax = _money(order.tax_amount * value / order.subtotal) if order.subtotal else Decimal('0.00')
-        amounts[item_id] = value + tax
+    if order.status not in REFUNDABLE_ORDER_STATUSES or order.confirmed_payment_id is None:
+        raise InvalidRefund("This order can't be refunded yet. Refunds open once it has shipped.")
+    if _days_since_delivery(order) > RETURN_WINDOW_DAYS:
+        raise InvalidRefund(f'The {RETURN_WINDOW_DAYS}-day return window for this order has closed.')
+
+    payment = Payment.objects.get(pk=order.confirmed_payment_id)
+    values, taxes = _line_amounts(order, lines, wanted, taken)
+    amounts = OrderedDict((i, values[i] + taxes[i]) for i in wanted)
     total = sum(amounts.values(), Decimal('0.00'))
     committed = (Refund.objects.filter(payment=payment, status__in=Refund.OPEN_OR_DONE)
                  .aggregate(s=Sum('amount'))['s'] or Decimal('0.00'))
-    remaining = payment.amount - committed
-    if total > remaining:
-        # rounding across partial refunds may exceed the payment by cents; trim the last line
-        last = next(reversed(amounts))
-        amounts[last] -= total - remaining
-        total = remaining
-    if total <= 0 or amounts[next(reversed(amounts))] < 0:
+    if total <= 0 or committed + total > payment.amount:
+        # backstop; item value + item tax is always below the payment total
         raise InvalidRefund('There is nothing left to refund on this order.')
 
     score, level, factors = assess_risk(account, order, total)
@@ -300,7 +368,8 @@ def _request_locked(account, order_id, wanted, reason, note, key):
         idempotency_key=key,
     )
     RefundItem.objects.bulk_create([
-        RefundItem(refund=refund, order_item_id=i, quantity=wanted[i], amount=amounts[i]) for i in wanted
+        RefundItem(refund=refund, order_item_id=i, quantity=wanted[i], amount=amounts[i], tax_amount=taxes[i])
+        for i in wanted
     ])
     _event(refund, account, RefundEvent.Action.REQUESTED, '')
     refund.was_created = True
@@ -318,6 +387,8 @@ def cancel(refund, account):
         locked = Refund.objects.select_for_update().filter(pk=refund.pk, account=account).first()
         if locked is None:
             raise Refund.DoesNotExist
+        if locked.payout_attempted_at is not None:
+            raise PayoutPending()
         if locked.status != Refund.Status.REQUESTED:
             raise InvalidTransition('This refund has already been reviewed and can no longer be cancelled.')
         locked.status = Refund.Status.CANCELLED
@@ -353,6 +424,8 @@ def _lock_for_decision(refund, actor, expected_version, allowed_from, message):
     locked = Refund.objects.select_for_update().get(pk=refund.pk)
     if locked.version != expected_version:
         raise StaleRefund(locked)
+    if locked.payout_attempted_at is not None:
+        raise PayoutPending()
     if locked.status not in allowed_from:
         raise InvalidTransition(message)
     return locked
@@ -413,83 +486,123 @@ def decline(refund, actor, reason, expected_version):
 def complete(refund, actor, gateway=None):
     """approved -> refunded: returns the money and restocks, exactly once.
 
-    In one transaction: lock the refund, payment and products; restock with REFUND
-    InventoryMovements; add to Payment.refunded_amount; mark refunded; then call
-    gateway.refund last, so any db error rolls back before money moves and a gateway
-    failure rolls everything back. The gateway key is derived from the refund, so a retry
-    after a timeout or crash can never refund twice. Calling complete on a refunded refund
-    returns it unchanged without touching the gateway.
+    1. Short transaction: lock the refund, check it is approved and fits the payment, and
+       commit payout_attempted_at. From then on undo_approval, decline and cancel raise
+       PayoutPending: the money may have moved, so only retrying complete is allowed.
+    2. Transaction: lock refund, payment and order; add to Payment.refunded_amount, mark
+       refunded, mark the order REFUNDED if every unit is refunded; call gateway.refund;
+       then restock (REFUND InventoryMovement) unless the reason is damaged/not as described
+       (written off, listed in the RefundEvent note); write the RefundEvent. A gateway failure
+       rolls step 2 back.
+    The gateway key is derived from the refund (refund-<idempotency_key>), so a retry after a
+    timeout or crash returns the provider's first answer and never refunds twice. Calling
+    complete on a refunded refund returns it unchanged without touching the gateway.
 
-    Raises PermissionDenied, InvalidTransition, RefundGatewayError (nothing changed; safe to retry).
+    Raises PermissionDenied, InvalidTransition, RefundGatewayError. After a timeout the
+    message says the refund may have been sent; retrying complete confirms it. After a
+    definite gateway decline the payout marker is cleared again (no money moved).
     """
     _require_decider(actor)
     gateway = gateway or get_gateway()
+
+    with transaction.atomic():
+        r = Refund.objects.select_for_update().get(pk=refund.pk)
+        if r.status == Refund.Status.REFUNDED:
+            return r
+        if r.status != Refund.Status.APPROVED:
+            raise InvalidTransition('Only an approved refund can be paid out.')
+        payment = Payment.objects.get(pk=r.payment_id)
+        if payment.refunded_amount + r.amount > payment.amount:
+            raise InvalidTransition('This refund is more than is left on the payment.')
+        if r.payout_attempted_at is None:
+            r.payout_attempted_at = timezone.now()
+            r.save(update_fields=['payout_attempted_at', 'updated_at'])
+
     try:
         with transaction.atomic():
-            r = Refund.objects.select_for_update().get(pk=refund.pk)
-            if r.status == Refund.Status.REFUNDED:
-                return r
-            if r.status != Refund.Status.APPROVED:
-                raise InvalidTransition('Only an approved refund can be paid out.')
-            payment = Payment.objects.select_for_update().get(pk=r.payment_id)
-            if payment.refunded_amount + r.amount > payment.amount:
-                raise InvalidTransition('This refund is more than is left on the payment.')
-
-            items = list(r.items.select_related('order_item'))
-            by_product = {}
-            for item in items:
-                pid = item.order_item.product_id
-                by_product[pid] = by_product.get(pid, 0) + item.quantity
-            products = Product.objects.select_for_update().filter(pk__in=by_product).order_by('pk')
-            for product in products:
-                product.stock_quantity += by_product[product.pk]
-                product.save(update_fields=['stock_quantity', 'updated_at'])
-            InventoryMovement.objects.bulk_create([
-                InventoryMovement(product_id=pid, change_qty=qty, reason=InventoryMovement.Reason.REFUND,
-                                  reference_order_id=r.order_id)
-                for pid, qty in sorted(by_product.items())
-            ])
-
-            payment.refunded_amount += r.amount
-            if payment.refunded_amount == payment.amount:
-                payment.status = Payment.Status.REFUNDED
-            payment.save(update_fields=['refunded_amount', 'status'])
-
-            r.status = Refund.Status.REFUNDED
-            r.refunded_at = timezone.now()
-            r.version += 1
-            r.save(update_fields=['status', 'refunded_at', 'version', 'updated_at'])
-            _event(r, actor, RefundEvent.Action.REFUNDED, Refund.Status.APPROVED)
-            _mark_order_if_fully_refunded(r.order_id)
-
-            # money moves last; a failure here rolls back every change above
-            try:
-                result = gateway.refund(payment, r.amount, f'refund-{r.idempotency_key}')
-            except GatewayTimeout:
-                raise _GatewayFailed('timeout')
-            if not result.ok:
-                raise _GatewayFailed(result.error)
-            r.gateway_ref = result.ref
-            r.save(update_fields=['gateway_ref'])
+            r = _pay_out(refund.pk, actor, gateway)
+    except _GatewayDeclined as exc:
+        logger.error('refund gateway declined: refund=%s error=%s', refund.pk, exc)
+        Refund.objects.filter(pk=refund.pk, status=Refund.Status.APPROVED).update(payout_attempted_at=None)
+        raise RefundGatewayError('The payment provider did not accept the refund. Nothing was sent; '
+                                 'please try again.')
     except _GatewayFailed as exc:
-        logger.error('refund gateway failed: refund=%s error=%s', refund.pk, exc)
-        raise RefundGatewayError('The refund could not be sent to the payment provider. Nothing was '
-                                 'changed; please try again.')
+        logger.error('refund gateway outcome unknown: refund=%s error=%s', refund.pk, exc)
+        raise RefundGatewayError('The refund may have been sent; retry to confirm.')
     except RefundError:
         raise
     except Exception:
-        # no traceback: gateway exceptions may carry request details
+        # outcome unknown: the payout marker stays. no traceback: gateway exceptions may
+        # carry request details
         logger.error('refund completion failed: refund=%s', refund.pk)
         raise
     logger.info('refund completed: refund=%s actor=%s', r.pk, actor.pk)
     return r
 
 
-# order -> REFUNDED once every unit of every line has been refunded
-def _mark_order_if_fully_refunded(order_id):
-    order = Order.objects.select_for_update().get(pk=order_id)
+def _pay_out(refund_id, actor, gateway):
+    r = Refund.objects.select_for_update().get(pk=refund_id)
+    if r.status == Refund.Status.REFUNDED:  # a concurrent complete finished first
+        return r
+    if r.status != Refund.Status.APPROVED:
+        raise InvalidTransition('Only an approved refund can be paid out.')
+    payment = Payment.objects.select_for_update().get(pk=r.payment_id)
+    if payment.refunded_amount + r.amount > payment.amount:
+        raise InvalidTransition('This refund is more than is left on the payment.')
+
+    payment.refunded_amount += r.amount
+    if payment.refunded_amount == payment.amount:
+        payment.status = Payment.Status.REFUNDED
+    payment.save(update_fields=['refunded_amount', 'status'])
+
+    r.status = Refund.Status.REFUNDED
+    r.refunded_at = timezone.now()
+    r.version += 1
+    _mark_order_if_fully_refunded(r)
+
+    # a failure here rolls back every change in this transaction
+    try:
+        result = gateway.refund(payment, r.amount, f'refund-{r.idempotency_key}')
+    except GatewayTimeout:
+        raise _GatewayFailed('timeout')
+    except Exception as exc:
+        raise _GatewayFailed(type(exc).__name__)
+    if not result.ok:
+        raise _GatewayDeclined(result.error)
+    r.gateway_ref = result.ref
+    r.save(update_fields=['status', 'refunded_at', 'version', 'gateway_ref', 'updated_at'])
+
+    # stock last: product rows stay locked only for the end of the transaction
+    by_product = {}
+    names = []
+    for item in r.items.select_related('order_item__product'):
+        by_product.setdefault(item.order_item.product_id, 0)
+        by_product[item.order_item.product_id] += item.quantity
+        names.append(f'{item.quantity} x {item.order_item.product.name}')
+    note = ''
+    if r.reason in NO_RESTOCK_REASONS:
+        note = 'Written off, not restocked: ' + ', '.join(names)
+    else:
+        products = Product.objects.select_for_update().filter(pk__in=by_product).order_by('pk')
+        for product in products:
+            product.stock_quantity += by_product[product.pk]
+            product.save(update_fields=['stock_quantity', 'updated_at'])
+        InventoryMovement.objects.bulk_create([
+            InventoryMovement(product_id=pid, change_qty=qty, reason=InventoryMovement.Reason.REFUND,
+                              reference_order_id=r.order_id)
+            for pid, qty in sorted(by_product.items())
+        ])
+    _event(r, actor, RefundEvent.Action.REFUNDED, Refund.Status.APPROVED, note=note)
+    return r
+
+
+# order -> REFUNDED once every unit of every line is refunded (counting `refund`, which is
+# being completed in this transaction and not saved yet)
+def _mark_order_if_fully_refunded(refund):
+    order = Order.objects.select_for_update().get(pk=refund.order_id)
     refunded = dict(
-        RefundItem.objects.filter(order_item__order=order, refund__status=Refund.Status.REFUNDED)
+        RefundItem.objects.filter(order_item__order=order)
+        .filter(Q(refund__status=Refund.Status.REFUNDED) | Q(refund=refund))
         .values('order_item').annotate(qty=Sum('quantity')).values_list('order_item', 'qty')
     )
     if all(refunded.get(oi_id, 0) >= qty for oi_id, qty in order.items.values_list('pk', 'quantity')):

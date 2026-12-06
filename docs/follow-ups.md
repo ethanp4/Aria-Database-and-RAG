@@ -31,8 +31,14 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
   Stripe idempotency key and reconcile refund timeouts via webhooks (a timeout may have refunded).
 - Analytics revenue excludes fully REFUNDED orders only; partial refunds (`Payment.refunded_amount`) are not yet
   deducted. Task 5 should report net revenue.
-- Refund amount = item price + proportional tax; shipping is never refunded. Confirm with the business/policy docs.
-- Every completed refund restocks its items (also damaged ones); add a "write off" choice if staff need it.
-- No refund window is enforced (order age only raises the risk score); enforce one if the policy docs set it.
+- Refund amount = item price + item tax only (no shipping, no tax on shipping). Shipping reimbursement for wrong or
+  defective items is not supported; add it if the returns policy requires it.
+- Damaged / not-as-described items are written off (not restocked); there is no "inspect then restock" step.
+- Refunds open only for SHIPPED/DELIVERED orders, within 30 calendar days of `delivered_at` (else `shipped_at`).
+  Nothing sets `delivered_at` yet; add a delivery update (carrier webhook or staff action) and backfill seed data.
+- A refund whose gateway call timed out keeps `payout_attempted_at` and can only be completed (retry); give admins a
+  view of these and reconcile with the provider (webhooks).
+- `RefundEvent` append-only is enforced in the model (save/delete) only, not for queryset `update()`/`delete()`
+  or raw SQL; add a DB trigger or revoke UPDATE/DELETE on `refund_events` for the app role in Phase 5.
 - A promotion ending between the cart total check and `place_order` charges the list price (same gap as price changes
   above); the expected-total fix covers both.

@@ -27,8 +27,9 @@ def make_account(username, role=ROLE_CUSTOMER):
     return Account.objects.create(username=username, password_hash='x', account_type=role)
 
 
-# confirmed BC order: 2 x mask @ 50.00 + 1 x fins @ 30.00, shipping 12.00, 12% tax on 142.00
-def make_paid_order(account, status=Order.Status.DELIVERED, created_days_ago=0):
+# delivered BC order: 2 x mask @ 50.00 + 1 x fins @ 30.00, shipping 12.00, 12% tax on 142.00.
+# BC taxes shipping, so the item tax is 17.04 x 130/142 = 15.60 and the item total 145.60.
+def make_paid_order(account, status=Order.Status.DELIVERED, created_days_ago=0, delivered_days_ago=0):
     order = make_order(account=account, subtotal=Decimal('130.00'), shipping_cost=Decimal('12.00'),
                        tax_amount=Decimal('17.04'), total_amount=Decimal('159.04'))
     n = Product.objects.count()
@@ -42,7 +43,9 @@ def make_paid_order(account, status=Order.Status.DELIVERED, created_days_ago=0):
                                      token='tok_ok', last4='4242', status='CAPTURED',
                                      gateway_ref=f'fake_tok_ok_{uuid.uuid4().hex}')
     created = timezone.now() - timedelta(days=created_days_ago)
-    Order.objects.filter(pk=order.pk).update(status=status, confirmed_payment=payment, created_at=created)
+    delivered = timezone.now() - timedelta(days=delivered_days_ago)
+    Order.objects.filter(pk=order.pk).update(status=status, confirmed_payment=payment, created_at=created,
+                                             shipped_at=delivered, delivered_at=delivered)
     lines = order.mask_line, order.fins_line
     order.refresh_from_db()
     order.mask_line, order.fins_line = lines
@@ -82,10 +85,11 @@ class RequestRefundTests(RefundTestBase):
         self.assertEqual(r.account, self.alice)
         self.assertEqual(r.payment, self.order.confirmed_payment)
         self.assertEqual(r.customer_note, 'too small')
-        # 50.00 + its share of tax 17.04 * 50/130 = 6.5538 -> 6.55; shipping is not refunded
-        self.assertEqual(r.amount, Decimal('56.55'))
+        # 50.00 + its share of the item tax 15.60 * 50/130 = 6.00; no shipping or tax on shipping
+        self.assertEqual(r.amount, Decimal('56.00'))
         [item] = r.items.all()
-        self.assertEqual((item.order_item, item.quantity, item.amount), (self.mask, 1, Decimal('56.55')))
+        self.assertEqual((item.order_item, item.quantity, item.amount), (self.mask, 1, Decimal('56.00')))
+        self.assertEqual(item.tax_amount, Decimal('6.00'))
         self.assertEqual(r.reference, f'RF-{r.pk:06d}')
         self.assertTrue(r.was_created)
         self.assertEqual(self.events(r), [('requested', '', 'requested')])
@@ -93,15 +97,15 @@ class RequestRefundTests(RefundTestBase):
 
     def test_items_may_be_a_mapping_and_repeat_lines_are_summed(self):
         r = request(self.alice, self.order, {self.mask.pk: 2, self.fins.pk: 1})
-        # 130.00 + all of the 17.04 tax
-        self.assertEqual(r.amount, Decimal('147.04'))
+        # 130.00 + the item tax 15.60 (the 1.44 tax on shipping is kept)
+        self.assertEqual(r.amount, Decimal('145.60'))
         self.assertEqual(RefundItem.objects.filter(refund=r).count(), 2)
 
     def test_repeated_lines_are_summed(self):
         r = request(self.alice, self.order, [(self.mask.pk, 1), (self.mask.pk, 1)])
         [item] = r.items.all()
         self.assertEqual(item.quantity, 2)
-        self.assertEqual(r.amount, Decimal('113.11'))
+        self.assertEqual(r.amount, Decimal('112.00'))
 
     def test_same_idempotency_key_returns_original_refund(self):
         key = uuid.uuid4()
@@ -150,7 +154,7 @@ class RequestRefundTests(RefundTestBase):
     def test_remaining_quantity_can_still_be_requested(self):
         request(self.alice, self.order, [(self.mask.pk, 1)])
         second = request(self.alice, self.order, [(self.mask.pk, 1)])
-        self.assertEqual(second.amount, Decimal('56.55'))
+        self.assertEqual(second.amount, Decimal('56.00'))
         with self.assertRaises(DuplicateRefund):
             request(self.alice, self.order, [(self.mask.pk, 1)])
         self.assertEqual(Refund.objects.count(), 2)
@@ -188,11 +192,15 @@ class RequestRefundTests(RefundTestBase):
                 request(self.alice, self.order, **kw)
         self.assertFalse(Refund.objects.exists())
 
-    def test_only_paid_orders_can_be_refunded(self):
-        for status in (Order.Status.CONFIRMED, Order.Status.SHIPPED, Order.Status.DELIVERED):
+    def test_only_shipped_or_delivered_orders_can_be_refunded(self):
+        for status in (Order.Status.SHIPPED, Order.Status.DELIVERED):
             with self.subTest(status=status):
                 order = make_paid_order(self.alice, status=status)
                 self.assertEqual(request(self.alice, order, [(order.fins_line.pk, 1)]).status, 'requested')
+        # ruling R7: a confirmed (paid, unshipped) order would still ship refunded goods
+        confirmed = make_paid_order(self.alice, status=Order.Status.CONFIRMED)
+        with self.assertRaises(InvalidRefund):
+            request(self.alice, confirmed, [(confirmed.fins_line.pk, 1)])
         for status in (Order.Status.PENDING_PAYMENT, Order.Status.PAYMENT_FAILED,
                        Order.Status.OUT_OF_STOCK, Order.Status.CANCELLED):
             with self.subTest(status=status):
@@ -220,6 +228,73 @@ class RequestRefundTests(RefundTestBase):
         for actor in (self.staff, self.admin):
             with self.subTest(actor=actor.username), self.assertRaises(PermissionDenied):
                 request(actor, self.order, [(self.mask.pk, 1)])
+
+
+class RequestRulesRound1Tests(RefundTestBase):
+    def test_repeat_on_fully_refunded_order_is_flagged(self):
+        r = self.approved({self.mask.pk: 2, self.fins.pk: 1})
+        services.complete(r, self.staff, gateway=self.gw)
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.REFUNDED)
+        with self.assertRaises(DuplicateRefund):
+            request(self.alice, self.order, [(self.fins.pk, 1)])
+        flag = DuplicateRefundFlag.objects.get()
+        self.assertEqual(flag.matched_refund, r)
+        self.assertEqual(Refund.objects.count(), 1)
+
+    def test_return_window_is_30_calendar_days_from_delivery(self):
+        day30 = make_paid_order(self.alice, delivered_days_ago=30)
+        self.assertEqual(request(self.alice, day30, [(day30.fins_line.pk, 1)]).status, 'requested')
+        day31 = make_paid_order(self.alice, delivered_days_ago=31)
+        with self.assertRaises(InvalidRefund) as ctx:
+            request(self.alice, day31, [(day31.fins_line.pk, 1)])
+        self.assertIn('30-day', str(ctx.exception))
+        self.assertEqual(services.RETURN_WINDOW_DAYS, 30)
+
+    def test_window_counts_from_shipped_when_not_delivered(self):
+        order = make_paid_order(self.alice, status=Order.Status.SHIPPED)
+        Order.objects.filter(pk=order.pk).update(delivered_at=None,
+                                                 shipped_at=timezone.now() - timedelta(days=31))
+        order.refresh_from_db()
+        with self.assertRaises(InvalidRefund):
+            request(self.alice, order, [(order.fins_line.pk, 1)])
+
+    def test_partial_refunds_sum_to_exact_item_total(self):
+        # BC fixture: 1 mask, 1 mask, then fins (last unit gets the tax remainder)
+        amounts = [request(self.alice, self.order, [(line.pk, 1)]).amount
+                   for line in (self.mask, self.mask, self.fins)]
+        self.assertEqual(amounts, [Decimal('56.00'), Decimal('56.00'), Decimal('33.60')])
+        self.assertEqual(sum(amounts), Decimal('145.60'))
+
+    def test_rounding_remainder_goes_to_the_last_refund(self):
+        # US order (shipping not taxed): 3 x 10.00, tax 1.00 -> shares 0.33, 0.33, then 0.34
+        order = make_order(account=self.alice, ship_region='WA', ship_country='US',
+                           subtotal=Decimal('30.00'), shipping_cost=Decimal('12.00'),
+                           tax_amount=Decimal('1.00'), total_amount=Decimal('43.00'))
+        lines = [OrderItem.objects.create(order=order, product=self.mask.product, quantity=1,
+                                          unit_price=Decimal('10.00'), line_total=Decimal('10.00'))
+                 for _ in range(3)]
+        payment = Payment.objects.create(order=order, amount=order.total_amount, method_type='CREDIT_CARD',
+                                         token='tok_ok', last4='4242', status='CAPTURED', gateway_ref='fake_x')
+        Order.objects.filter(pk=order.pk).update(status='DELIVERED', confirmed_payment=payment,
+                                                 delivered_at=timezone.now())
+        order.refresh_from_db()
+        amounts = [request(self.alice, order, [(line.pk, 1)]).amount for line in lines]
+        self.assertEqual(amounts, [Decimal('10.33'), Decimal('10.33'), Decimal('10.34')])
+        self.assertEqual(sum(amounts), Decimal('31.00'))
+
+    def test_cancelled_refund_releases_its_tax(self):
+        r = request(self.alice, self.order, [(self.mask.pk, 2), (self.fins.pk, 1)])
+        services.cancel(r, self.alice)
+        again = request(self.alice, self.order, [(self.mask.pk, 2), (self.fins.pk, 1)])
+        self.assertEqual(again.amount, Decimal('145.60'))
+
+    def test_mark_shipped_records_shipped_at(self):
+        from orders.services import mark_shipped
+        order = make_paid_order(self.alice, status=Order.Status.CONFIRMED)
+        Order.objects.filter(pk=order.pk).update(shipped_at=None, delivered_at=None)
+        shipped = mark_shipped(self.staff, order.pk, None, 'TRACK1')
+        self.assertIsNotNone(shipped.shipped_at)
 
 
 class RiskScoreTests(RefundTestBase):
@@ -381,34 +456,85 @@ class CompleteTests(RefundTestBase):
         payment = Payment.objects.get(pk=r.payment_id)
         self.assertEqual(self.order.status, Order.Status.REFUNDED)
         # items + tax are refunded; shipping (12.00) is kept
-        self.assertEqual(payment.refunded_amount, Decimal('147.04'))
+        self.assertEqual(payment.refunded_amount, Decimal('145.60'))
         self.assertEqual(payment.status, Payment.Status.CAPTURED)
 
-    def test_gateway_failure_rolls_back_everything(self):
+    def assert_nothing_paid(self, r):
+        r.refresh_from_db()
+        self.assertEqual(r.status, 'approved')
+        self.assertEqual(Payment.objects.get(pk=r.payment_id).refunded_amount, Decimal('0.00'))
+        self.mask.product.refresh_from_db()
+        self.assertEqual(self.mask.product.stock_quantity, 3)
+        self.assertFalse(InventoryMovement.objects.filter(reason='REFUND').exists())
+        self.assertFalse(RefundEvent.objects.filter(refund=r, action='refunded').exists())
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.DELIVERED)
+
+    def test_gateway_decline_rolls_back_and_clears_payout_marker(self):
         class Declines(FakeGateway):
             def refund(self, payment, amount, idempotency_key):
                 self._record('refund', idempotency_key)
                 return GatewayResult(ok=False, ref='', error='processing_error')
 
+        r = self.approved()
+        with self.assertRaises(RefundGatewayError):
+            services.complete(r, self.staff, gateway=Declines())
+        self.assert_nothing_paid(r)
+        self.assertIsNone(r.payout_attempted_at)
+        # the provider said no, so the approval may still be undone
+        services.undo_approval(r, self.staff, r.version)
+
+    def test_gateway_timeout_keeps_payout_marker_and_blocks_changes(self):
         class TimesOut(FakeGateway):
             def refund(self, payment, amount, idempotency_key):
                 self._record('refund', idempotency_key)
                 raise GatewayTimeout('refund timed out')
 
         r = self.approved()
-        for gw in (Declines(), TimesOut()):
-            with self.subTest(gw=type(gw).__name__), self.assertRaises(RefundGatewayError):
-                services.complete(r, self.staff, gateway=gw)
-            r.refresh_from_db()
-            self.assertEqual(r.status, 'approved')
-            self.assertEqual(Payment.objects.get(pk=r.payment_id).refunded_amount, Decimal('0.00'))
-            self.mask.product.refresh_from_db()
-            self.assertEqual(self.mask.product.stock_quantity, 3)
-            self.assertFalse(InventoryMovement.objects.filter(reason='REFUND').exists())
-            self.assertFalse(RefundEvent.objects.filter(refund=r, action='refunded').exists())
-        # retrying with the same refund reuses the same gateway key
-        services.complete(r, self.staff, gateway=self.gw)
+        with self.assertRaises(RefundGatewayError) as ctx:
+            services.complete(r, self.staff, gateway=TimesOut())
+        self.assertEqual(str(ctx.exception), 'The refund may have been sent; retry to confirm.')
+        self.assert_nothing_paid(r)
+        self.assertIsNotNone(r.payout_attempted_at)
+        for call in (lambda: services.undo_approval(r, self.staff, r.version),
+                     lambda: services.decline(r, self.staff, 'No', r.version)):
+            with self.assertRaises(services.PayoutPending):
+                call()
+        r.refresh_from_db()
+        self.assertEqual((r.status, r.version), ('approved', 2))
+        # retrying complete uses the same gateway key and finishes the refund
+        r = services.complete(r, self.staff, gateway=self.gw)
+        self.assertEqual(r.status, 'refunded')
         self.assertEqual(self.refund_calls(), [('refund', f'refund-{r.idempotency_key}')])
+
+    def test_customer_cannot_cancel_after_payout_attempt(self):
+        r = request(self.alice, self.order, [(self.mask.pk, 1)])
+        # a requested refund with a payout marker cannot exist through the services; force it
+        Refund.objects.filter(pk=r.pk).update(payout_attempted_at=timezone.now())
+        with self.assertRaises(services.PayoutPending):
+            services.cancel(r, self.alice)
+
+    def test_damaged_items_are_written_off_not_restocked(self):
+        for reason in ('damaged', 'not_as_described'):
+            with self.subTest(reason=reason):
+                order = make_paid_order(self.alice)
+                r = request(self.alice, order, [(order.mask_line.pk, 2)], reason=reason)
+                r = services.approve(r, self.staff, r.version)
+                r = services.complete(r, self.staff, gateway=self.gw)
+                self.assertEqual(r.status, 'refunded')
+                product = Product.objects.get(pk=order.mask_line.product_id)
+                self.assertEqual(product.stock_quantity, 3)
+                self.assertFalse(InventoryMovement.objects.filter(reference_order=order).exists())
+                event = RefundEvent.objects.get(refund=r, action='refunded')
+                self.assertEqual(event.note, 'Written off, not restocked: 2 x Mask')
+
+    def test_other_reasons_restock_with_movement(self):
+        r = self.approved([(self.mask.pk, 1)])  # wrong_size
+        services.complete(r, self.staff, gateway=self.gw)
+        self.mask.product.refresh_from_db()
+        self.assertEqual(self.mask.product.stock_quantity, 4)
+        self.assertEqual(InventoryMovement.objects.get(reference_order=self.order).change_qty, 1)
+        self.assertEqual(RefundEvent.objects.get(refund=r, action='refunded').note, '')
 
 
 class RefundModelTests(RefundTestBase):

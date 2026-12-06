@@ -57,6 +57,9 @@ class Refund(models.Model):
     )
     decided_at = models.DateTimeField(null=True, blank=True)
     refunded_at = models.DateTimeField(null=True, blank=True)
+    # committed before the gateway is called; once set the refund may already have been paid
+    # out, so it can only be completed (retried with the same gateway key), never undone
+    payout_attempted_at = models.DateTimeField(null=True, blank=True)
     gateway_ref = models.CharField(max_length=255, null=True, blank=True)
 
     # optimistic concurrency: every transition increments it; callers pass the version they saw
@@ -118,15 +121,18 @@ class RefundItem(models.Model):
     refund = models.ForeignKey(Refund, on_delete=models.CASCADE, related_name='items')
     order_item = models.ForeignKey('orders.OrderItem', on_delete=models.RESTRICT, related_name='refund_items')
     quantity = models.IntegerField()
-    # this line's share of refund.amount (item price + proportional tax)
+    # this line's share of refund.amount: item price + tax_amount
     amount = models.DecimalField(max_digits=10, decimal_places=2)
+    # the item tax included in amount (never tax on shipping)
+    tax_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0)
 
     class Meta:
         db_table = 'refund_items'
         constraints = [
             models.UniqueConstraint(fields=['refund', 'order_item'], name='refund_item_unique_line'),
             models.CheckConstraint(condition=Q(quantity__gt=0), name='refund_item_quantity_positive'),
-            models.CheckConstraint(condition=Q(amount__gte=0), name='refund_item_amount_nonneg'),
+            models.CheckConstraint(condition=Q(amount__gte=0) & Q(tax_amount__gte=0),
+                                   name='refund_item_amount_nonneg'),
         ]
 
     def __str__(self):

@@ -43,7 +43,7 @@ class RefundConcurrencyTests(TransactionTestCase):
 
     def new_request(self, key=None):
         return services.request_refund(self.alice, self.order, [(self.order.fins_line.pk, 1)],
-                                       'damaged', '', key or uuid.uuid4())
+                                       'wrong_size', '', key or uuid.uuid4())
 
     def test_parallel_requests_with_different_keys_make_one_refund_and_one_flag(self):
         results = self.race(self.new_request, self.new_request)
