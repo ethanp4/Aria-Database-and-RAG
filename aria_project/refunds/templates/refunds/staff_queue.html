@@ -1,63 +1,218 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static humanize %}
 
-{% block title %}Refund requests{% endblock %}
-
-{% block extra_css %}<link rel="stylesheet" href="{% static 'css/backoffice.css' %}">{% endblock %}
+{% block title %}Refund queue{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
 
 {% block content %}
-<div class="aria-page">
-    <div class="prototype-notice" role="note">
-        <img src="{% static 'img/icons/info.svg' %}" width="19.25" height="19" alt="">
-        <div>
-            <strong>Preview: refunds aren't live yet; no action is taken.</strong>
-            The requests below are sample data, not real customers or orders.
-        </div>
-    </div>
-
-    <header class="page-heading">
-        <h1>Refund requests</h1>
-        <p>{{ username }} · Awaiting human review</p>
+{# Figma Data Screen refund queue: 2093:26 typical, 2093:8 empty, 2093:14 filtered-to-nothing, 2093:32 too many, 2093:38 out of date, 2093:62 error, 2093:68 bulk selected, 2093:74 bulk undo bar, 2093:80.. AI suggestion #}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb">{% if is_admin_viewer %}Admin{% else %}Staff{% endif %} / Refunds</p>
+        <h1>Refund queue</h1>
+        <p class="console-muted">Search, filter and decide refund requests. Open a row to see its risk and order history.</p>
     </header>
 
-    <p class="bo-strong mb-0" id="refunds-count">Refund requests · {{ requests|length }} sample requests</p>
-    <div class="bo-table-wrap">
-        <table class="bo-table bo-table--stack" aria-describedby="refunds-count">
-            <caption class="visually-hidden">Sample refund requests with order, customer, amount, reason and risk label</caption>
-            <thead>
-                <tr>
-                    <th scope="col">Request</th>
-                    <th scope="col">Order #</th>
-                    <th scope="col">Customer</th>
-                    <th scope="col">Amount</th>
-                    <th scope="col">Reason</th>
-                    <th scope="col">Risk (sample)</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for item in requests %}
-                <tr>
-                    <th scope="row"><a class="order-ref" href="{% url 'refunds:staff_review' %}?state=review">{{ item.reference }}</a></th>
-                    <td data-label="Order">{{ item.order_ref }}</td>
-                    <td data-label="Customer">{{ item.customer }}</td>
-                    <td data-label="Amount">${{ item.amount }} CAD</td>
-                    <td data-label="Reason">{{ item.reason }}</td>
-                    <td>
-                        <div class="bo-status">
-                            {% if item.risk == 'High' %}
-                            <span class="status-badge status-badge--error"><img src="{% static 'img/icons/triangle-alert.svg' %}" width="19" height="20" alt="">High risk</span>
-                            {% elif item.risk == 'Medium' %}
-                            <span class="status-badge status-badge--warning"><img src="{% static 'img/icons/loader-circle.svg' %}" width="19" height="19" alt="">Medium risk</span>
-                            {% else %}
-                            <span class="status-badge status-badge--success"><img src="{% static 'img/icons/circle-check.svg' %}" width="22" height="24" alt="">Low risk</span>
-                            {% endif %}
-                            <a class="text-action" href="{% url 'refunds:staff_review' %}?state=review">Review refund<span class="visually-hidden"> {{ item.reference }}</span></a>
-                        </div>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+    {% if load_error %}
+    <section class="console-state" aria-labelledby="error-heading">
+        <h2 class="h3" id="error-heading">The refund queue didn't load</h2>
+        <p>Nothing was changed. Try again in a moment; if it keeps happening, tell an admin.</p>
+        <p class="console-state__actions"><a class="btn btn-primary" href="{{ request.get_full_path }}">Try again</a></p>
+    </section>
+    {% else %}
+
+    <section class="console-card" aria-labelledby="queue-reasons-heading">
+        {% include "refunds/_reasons_chart.html" with heading_id="queue-reasons-heading" period=quarter_label %}
+    </section>
+
+    {% if bulk_undo %}
+    <section class="undo-bar" aria-labelledby="undo-bar-heading">
+        <div>
+            <h2 class="h3" id="undo-bar-heading">{{ bulk_undo.count }} refund{{ bulk_undo.count|pluralize }} approved (CAD {{ bulk_undo.amount }}).</h2>
+            <p class="mb-0">Undo is available for about {{ bulk_undo.minutes_left }} more minute{{ bulk_undo.minutes_left|pluralize }}. No money is sent until someone issues each refund; refunds already issued are skipped.</p>
+        </div>
+        <form id="bulk-undo-form" method="post" action="{% url 'refunds:staff_bulk_undo' %}" data-confirm="bulk-undo-dialog">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-secondary">Undo</button>
+        </form>
+    </section>
+    {% include "console/_confirm_dialog.html" with dialog_id="bulk-undo-dialog" form_id="bulk-undo-form" title="Undo these approvals?" text="The refunds go back to Requested. Any refund whose payout has already been attempted is skipped and listed." button="Yes, undo approvals" %}
+    {% endif %}
+
+    {% if assist_on and suggestion %}
+    <section class="console-card assist-card assist-card--{{ suggestion.kind }}" aria-labelledby="queue-assist-heading">
+        <div class="assist-card__head">
+            <p class="console-muted mb-0">Suggestion · {% if suggestion.kind == 'unsure' %}Unsure · {% endif %}{{ suggestion.confidence }}</p>
+            {% include "refunds/_assist_toggle.html" %}
+        </div>
+        <h2 class="h3" id="queue-assist-heading">{{ suggestion.title }}</h2>
+        <p class="console-muted mb-0">{{ suggestion.detail }}</p>
+        <div class="console-actions console-actions--row">
+            {% if suggestion.ids %}
+            <a class="btn btn-primary" href="?{% if refresh_query %}{{ refresh_query }}&amp;{% endif %}select={{ suggestion.ids|join:',' }}">Select {{ suggestion.ids|length }} row{{ suggestion.ids|length|pluralize }}</a>
+            {% endif %}
+            <p class="console-muted mb-0">{% if suggestion.ids %}Selecting only ticks the rows. Nothing changes until you choose an action and confirm it.{% else %}No rows pre-selected. You decide on each refund.{% endif %}</p>
+        </div>
+    </section>
+    {% elif not assist_on %}
+    <section class="console-card assist-card" aria-label="Suggestions">
+        <div class="assist-card__head">
+            <p class="console-muted mb-0">Suggestions are off. Turning them on or off never changes a refund.</p>
+            {% include "refunds/_assist_toggle.html" %}
+        </div>
+    </section>
+    {% endif %}
+
+    <form method="get" class="queue-filters" role="search" aria-label="Filter refunds">
+        <div class="aria-field queue-filters__search">
+            <div class="aria-field__body">
+                <label for="q">Search refund, order, or customer</label>
+                <input id="q" type="search" name="q" value="{{ filters.q }}" placeholder="RF-000123, AR-000123, name or email">
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-status">Status</label>
+                <select id="f-status" name="status">
+                    <option value="">All statuses</option>
+                    {% for value, label in statuses %}<option value="{{ value }}"{% if filters.status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-reason">Reason</label>
+                <select id="f-reason" name="reason">
+                    <option value="">All reasons</option>
+                    {% for value, label in reasons_choices %}<option value="{{ value }}"{% if filters.reason == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-risk">Risk</label>
+                <select id="f-risk" name="risk">
+                    <option value="">Any risk</option>
+                    {% for value, label in risks %}<option value="{{ value }}"{% if filters.risk == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-from">Requested from</label>
+                <input id="f-from" type="date" name="date_from" value="{{ filters.date_from|date:'Y-m-d' }}">
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-to">to</label>
+                <input id="f-to" type="date" name="date_to" value="{{ filters.date_to|date:'Y-m-d' }}">
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-sort">Sort</label>
+                <select id="f-sort" name="sort">
+                    {% for value, label in sorts %}<option value="{{ value }}"{% if filters.sort == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="queue-filters__buttons">
+            <button type="submit" class="btn btn-secondary">Apply</button>
+            {% if filters.active %}<a class="btn btn-link" href="{% url 'refunds:staff_queue' %}">Clear filters</a>{% endif %}
+        </div>
+    </form>
+    {% for error in filters.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+
+    <div class="queue-meta">
+        <p class="mb-0" id="queue-count">
+            {% if rows %}Showing {{ first_row|intcomma }}–{{ last_row|intcomma }} of {{ total|intcomma }}{% if capped %}+{% endif %} refund{{ total|pluralize }}{% else %}Showing 0 refunds{% endif %}
+        </p>
+        <p class="console-muted mb-0">Updated {{ loaded_at|date:"M j, H:i" }} · <a href="?{% if refresh_query %}{{ refresh_query }}&amp;{% endif %}since={{ loaded_at|date:'c'|urlencode }}">Check for updates</a></p>
     </div>
+
+    {% if changed_count %}
+    <div class="alert alert-warning console-banner" role="status">
+        <div><strong class="alert-title">Out of date</strong>{{ changed_count }} refund{{ changed_count|pluralize:" was,s were" }} changed by someone else since you last loaded this page. Changed rows are marked.</div>
+    </div>
+    {% endif %}
+
+    {% if rows %}
+    <form id="bulk-form" method="post" action="{% url 'refunds:staff_bulk' %}" data-confirm-bulk>
+        {% csrf_token %}
+        <input type="hidden" name="action" value="" data-bulk-action>
+        <div class="bulk-bar" data-bulk-bar>
+            <p class="mb-0"><span data-bulk-count>0</span> selected <span class="console-muted">(requested refunds only, up to {{ max_bulk }})</span></p>
+            <button type="submit" name="action" value="approve" class="btn btn-primary" data-bulk-open="bulk-approve-dialog">Approve selected</button>
+            <button type="submit" name="action" value="decline" class="btn btn-danger" data-bulk-open="bulk-decline-dialog">Decline selected</button>
+        </div>
+        <div class="console-table-wrap">
+            <table class="console-table queue-table" aria-describedby="queue-count">
+                <caption class="visually-hidden">Refund requests</caption>
+                <thead>
+                    <tr>
+                        <th scope="col" class="queue-table__check"><input type="checkbox" aria-label="Select all requested refunds on this page" data-select-all hidden></th>
+                        <th scope="col">Refund #</th>
+                        <th scope="col">Order #</th>
+                        <th scope="col">Customer</th>
+                        <th scope="col">Product</th>
+                        <th scope="col" class="num">Amount (CAD)</th>
+                        <th scope="col">Reason</th>
+                        <th scope="col">Risk</th>
+                        <th scope="col">Requested</th>
+                        <th scope="col">Status</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for r in rows %}
+                    <tr{% if r.changed %} class="is-changed"{% endif %}>
+                        <td class="queue-table__check">
+                            {% if r.status == 'requested' %}<input type="checkbox" name="refund" value="{{ r.pk }}:{{ r.version }}" aria-label="Select {{ r.reference }}" data-row-check{% if r.selected %} checked{% endif %}>{% endif %}
+                        </td>
+                        <th scope="row"><a href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }}</a>{% if r.changed %} <span class="queue-table__changed">Changed</span>{% endif %}</th>
+                        <td><a href="{% url 'orders:staff_detail' r.order_id %}">{{ r.order.reference }}</a></td>
+                        <td>{{ r.customer }}</td>
+                        <td>{{ r.product_label }}</td>
+                        <td class="num">{{ r.amount|floatformat:2|intcomma }}</td>
+                        <td>{{ r.get_reason_display }}</td>
+                        <td>{% include "refunds/_risk_pill.html" with level=r.risk_level %}</td>
+                        <td class="console-nowrap">{{ r.created_at|date:"M j, H:i" }}</td>
+                        <td>{% include "refunds/_staff_status.html" with status=r.status label=r.get_status_display %}</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </form>
+    {% include "refunds/_bulk_dialogs.html" %}
+
+    {% if at_page_cap %}
+    <div class="alert alert-info console-banner" role="status">
+        <div><strong class="alert-title">Too many results to page through</strong>This is the last page we show. Narrow the search, status, reason, risk or dates to see the rest.</div>
+    </div>
+    {% endif %}
+    {% if has_prev or has_next %}
+    <nav class="console-pager" aria-label="Refund pages">
+        {% if has_prev %}<a class="btn btn-secondary" href="?{% if page_query %}{{ page_query }}&amp;{% endif %}page={{ filters.page|add:'-1' }}">Previous</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Previous</span>{% endif %}
+        <p class="mb-0 console-muted">Page {{ filters.page }}</p>
+        {% if has_next %}<a class="btn btn-secondary" href="?{% if page_query %}{{ page_query }}&amp;{% endif %}page={{ filters.page|add:'1' }}">Next</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Next</span>{% endif %}
+    </nav>
+    {% endif %}
+
+    {% elif filters.active %}
+    <section class="console-state" aria-labelledby="none-heading">
+        <h2 class="h3" id="none-heading">No refunds match these filters</h2>
+        <p>Try a different search or clear the filters to see every refund.</p>
+        <p class="console-state__actions"><a class="btn btn-secondary" href="{% url 'refunds:staff_queue' %}">Clear filters</a></p>
+    </section>
+    {% else %}
+    <section class="console-state" aria-labelledby="empty-heading">
+        <h2 class="h3" id="empty-heading">No refund requests yet</h2>
+        <p>When a customer asks for a refund it appears here for a decision.</p>
+    </section>
+    {% endif %}
+    {% endif %}
 </div>
 {% endblock %}
+
+{% block extra_js %}<script src="{% static 'js/console.js' %}" defer></script>{% endblock %}

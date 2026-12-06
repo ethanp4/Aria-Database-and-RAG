@@ -17,7 +17,7 @@ from orders.tests.test_views import login
 BASE = Path(settings.BASE_DIR)
 CSS_DIR = BASE / 'static' / 'css'
 ARIA_CSS = CSS_DIR / 'aria.css'
-PAGE_CSS = ('storefront.css', 'checkout.css', 'backoffice.css')
+PAGE_CSS = ('storefront.css', 'checkout.css', 'backoffice.css', 'console.css')
 BASE_HTML = BASE / 'templates' / 'base.html'
 
 TEXT_AA = 4.5   # WCAG 1.4.3 normal text

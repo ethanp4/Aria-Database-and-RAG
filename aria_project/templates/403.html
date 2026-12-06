@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}No permission{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+{% block content %}
+{# Figma Data Screen 2093:50 "No permission" #}
+<div class="console-page">
+    <section class="console-state" aria-labelledby="forbidden-heading">
+        <h1 id="forbidden-heading">You don't have access to this page</h1>
+        <p>You do not have permission to access this page. If you need it for your work, ask an admin to change your access.</p>
+        <p class="console-state__actions">
+            {% if is_staff_viewer %}<a class="btn btn-primary" href="{% url 'console:home' %}">Back to console Home</a>
+            {% else %}<a class="btn btn-primary" href="{% url 'products:browse' %}">Back to the shop</a>{% endif %}
+        </p>
+    </section>
+</div>
+{% endblock %}

@@ -1,0 +1,19 @@
+{# Confirmation <dialog> for a POST form (static/js/console.js). The confirm button belongs to form `form_id` and is the ONLY control that sends confirm=1; without JS the form posts without it and the server shows a confirm page instead. Params: dialog_id, form_id, title, text, button, tone ('danger' or ''), reason (show the decline reason box), max_note. #}
+<dialog id="{{ dialog_id }}" class="console-dialog" aria-labelledby="{{ dialog_id }}-title" aria-describedby="{{ dialog_id }}-text">
+    <h2 class="h3" id="{{ dialog_id }}-title">{{ title }}</h2>
+    <p id="{{ dialog_id }}-text">{{ text }}</p>
+    {% if reason %}
+    <div class="aria-field-group">
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="{{ dialog_id }}-reason">Reason the customer will see</label>
+                <textarea id="{{ dialog_id }}-reason" name="reason" form="{{ form_id }}" rows="3" maxlength="{{ max_note }}" data-required></textarea>
+            </div>
+        </div>
+    </div>
+    {% endif %}
+    <div class="console-dialog__actions">
+        <button type="button" class="btn btn-secondary" data-dialog-cancel>Cancel</button>
+        <button type="submit" form="{{ form_id }}" name="confirm" value="1" class="btn {% if tone == 'danger' %}btn-danger{% else %}btn-primary{% endif %}">{{ button }}</button>
+    </div>
+</dialog>

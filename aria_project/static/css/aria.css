@@ -327,6 +327,60 @@ a { color: var(--color-brand-primary); }
   .aria-topnav__inner { height: 64px; }
   .aria-wordmark { font-size: 28px; }
 }
+/* long category names: each label wraps to at most two lines (full name in title) so every
+   category stays visible instead of pushing search and the icons off the right edge at 1440px.
+   Below 1280px the categories move into the menu button, so none is ever clipped while focusable. */
+.aria-topnav__links { flex: 0 1 auto; min-width: 0; gap: clamp(12px, 1.6vw, 24px); }
+.aria-topnav__links li { flex: 0 1 auto; min-width: 0; display: flex; }
+.aria-topnav__links a { max-width: 12ch; min-width: 0; white-space: normal; line-height: 1.2; }
+.aria-topnav__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.aria-topnav__inner > .aria-wordmark, .aria-topnav__utility { flex: 0 0 auto; }
+@media (max-width: 1279.98px) {
+  .aria-topnav__links { display: none; }
+  .aria-topnav .aria-menu-toggle { display: inline-flex; }
+}
+
+/* ---------- back-office console shell (Figma Data Screen navigation) ---------- */
+.console-nav { position: sticky; top: 0; z-index: 1030; background: var(--color-bg-inverse); color: var(--color-text-inverse); }
+.console-nav__inner {
+  height: 64px; padding: 0 clamp(16px, 2.78vw, 40px);
+  display: flex; align-items: center; gap: 16px;
+}
+.console-nav__wordmark {
+  font-family: var(--font-display); font-weight: 700; font-size: 32px; line-height: 40px; letter-spacing: -0.02em;
+  color: var(--color-text-inverse); text-decoration: none;
+}
+.console-nav__wordmark:hover { color: var(--color-text-inverse); }
+.console-nav__area { color: var(--color-text-on-inverse-muted); font-size: var(--text-label); font-weight: 500; white-space: nowrap; margin-right: auto; }
+.console-nav__tabs { display: flex; align-items: stretch; gap: clamp(16px, 2.5vw, 40px); height: 64px; margin: 0 auto 0 0; padding: 0; list-style: none; }
+.console-nav__tabs a {
+  display: flex; align-items: center; height: 100%; position: relative; white-space: nowrap;
+  color: var(--color-text-on-inverse-muted); font-size: var(--text-label); text-decoration: none;
+}
+.console-nav__tabs a:hover { color: var(--color-text-inverse); }
+.console-nav__tabs a[aria-current="page"] { color: var(--color-text-inverse); font-weight: 500; }
+.console-nav__tabs a[aria-current="page"]::after {
+  content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 4px; background: var(--color-text-inverse);
+}
+.console-nav__utility { display: flex; align-items: center; gap: 8px; }
+.console-nav__role { color: var(--color-text-inverse); font-size: var(--text-caption); white-space: nowrap; margin-right: 8px; }
+.console-nav { --color-focus-ring: var(--color-text-inverse); }
+.console-nav .aria-iconbtn, .console-nav .aria-theme-toggle { color: var(--color-text-inverse); }
+.console-nav .aria-iconbtn:hover { background: var(--color-bg-inverse-raised); }
+.console-nav img[src*="/img/icons/"] { color: var(--color-text-inverse); }
+.console-nav .dropdown-menu { --bs-dropdown-bg: var(--color-bg-surface); --bs-dropdown-color: var(--color-text-primary); --bs-dropdown-link-color: var(--color-text-primary); --bs-dropdown-link-hover-color: var(--color-text-primary); --bs-dropdown-link-hover-bg: var(--color-bg-subtle); --bs-dropdown-divider-bg: var(--color-border-default); font-size: var(--text-body); border-color: var(--color-border-default); border-radius: var(--radius-md); box-shadow: var(--shadow-card); }
+.console-nav .dropdown-item { min-height: var(--tap); display: flex; align-items: center; }
+.console-nav .dropdown-menu { --color-focus-ring: var(--color-brand-primary); }
+.console-nav__mobile { border-top-color: var(--color-bg-inverse-raised); }
+.console-nav__mobile a { color: var(--color-text-inverse); }
+@media (max-width: 991.98px) {
+  .console-nav__tabs, .console-nav__role { display: none; }
+  .console-nav__area { margin-right: auto; }
+}
+@media (min-width: 992px) {
+  .console-nav__area { margin-right: clamp(16px, 4vw, 120px); }
+}
+
 .aria-mobile-menu { border-top: 1px solid var(--color-border-default); padding: 8px 16px 16px; }
 .aria-mobile-menu a, .aria-mobile-menu button {
   display: flex; align-items: center; min-height: var(--tap); width: 100%;

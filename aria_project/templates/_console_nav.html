@@ -1,0 +1,58 @@
+{% load static %}{# Back-office console shell (Figma Data Screen navigation): wordmark, console name, tabs, role label. Staff and admin only. #}
+{% url 'analytics:workload' as workload_url %}
+<header class="console-nav">
+    <nav class="console-nav__inner" aria-label="Console">
+        <a class="console-nav__wordmark" href="{% url 'console:home' %}">aria</a>
+        <span class="console-nav__area">{% if is_admin_viewer %}Admin console{% else %}Staff console{% endif %}</span>
+
+        <ul class="console-nav__tabs">
+            <li><a href="{% url 'console:home' %}"{% if console_tab == 'home' %} aria-current="page"{% endif %}>Home</a></li>
+            <li><a href="{% url 'orders:staff_list' %}"{% if console_tab == 'orders' %} aria-current="page"{% endif %}>Orders</a></li>
+            <li><a href="{% url 'products:staff_list' %}"{% if console_tab == 'products' %} aria-current="page"{% endif %}>Products</a></li>
+            <li><a href="{% url 'refunds:staff_queue' %}"{% if console_tab == 'refunds' %} aria-current="page"{% endif %}>Refunds</a></li>
+            {% if is_admin_viewer %}
+            <li><a href="{% url 'analytics:dashboard' %}"{% if console_tab == 'insights' %} aria-current="page"{% endif %}>Analytics</a></li>
+            {% elif workload_url %}
+            <li><a href="{{ workload_url }}"{% if console_tab == 'insights' %} aria-current="page"{% endif %}>Workload</a></li>
+            {% endif %}
+        </ul>
+
+        <div class="console-nav__utility">
+            <span class="console-nav__role">{{ viewer_name }} · {% if is_admin_viewer %}Admin{% else %}Staff{% endif %}</span>
+            {% include "_theme_menu.html" %}
+            <div class="dropdown">
+                <button class="aria-iconbtn" type="button" data-bs-toggle="dropdown" aria-expanded="false"
+                        aria-label="Account menu for {{ viewer_name }}">
+                    <img src="{% static 'img/icons/user-round.svg' %}" width="24" height="24" alt="">
+                </button>
+                <ul class="dropdown-menu dropdown-menu-end">
+                    <li><span class="dropdown-item-text small text-body-secondary">Signed in as {{ viewer_name }}</span></li>
+                    <li><a class="dropdown-item" href="{% url 'console:support' %}">Customer messages</a></li>
+                    {% if is_admin_viewer %}<li><a class="dropdown-item" href="{% url 'refunds:flags' %}">Duplicate refund flags</a></li>
+                    <li><a class="dropdown-item" href="{% url 'products:dashboard' %}">Catalogue overview</a></li>{% endif %}
+                    <li><hr class="dropdown-divider"></li>
+                    <li>
+                        <form method="post" action="{% url 'accounts:logout' %}">
+                            {% csrf_token %}
+                            <button type="submit" class="dropdown-item">Log out</button>
+                        </form>
+                    </li>
+                </ul>
+            </div>
+            <button class="aria-iconbtn aria-menu-toggle" type="button" data-bs-toggle="collapse" data-bs-target="#console-mobile-menu"
+                    aria-controls="console-mobile-menu" aria-expanded="false" aria-label="Menu">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+            </button>
+        </div>
+    </nav>
+    <div class="collapse" id="console-mobile-menu">
+        <nav class="aria-mobile-menu console-nav__mobile" aria-label="Console mobile">
+            <a href="{% url 'console:home' %}">Home</a>
+            <a href="{% url 'orders:staff_list' %}">Orders</a>
+            <a href="{% url 'products:staff_list' %}">Products</a>
+            <a href="{% url 'refunds:staff_queue' %}">Refunds</a>
+            {% if is_admin_viewer %}<a href="{% url 'analytics:dashboard' %}">Analytics</a>{% elif workload_url %}<a href="{{ workload_url }}">Workload</a>{% endif %}
+            <a href="{% url 'console:support' %}">Customer messages</a>
+        </nav>
+    </div>
+</header>

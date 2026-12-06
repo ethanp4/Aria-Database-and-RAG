@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% load static humanize %}
+
+{% block title %}{{ copy.title }} · {{ refund.reference }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+
+{% block content %}
+{# confirmation step without JS (the same question as the <dialog> on the refund page); nothing has changed yet #}
+<div class="console-page">
+    <section class="console-card console-confirm" aria-labelledby="confirm-heading">
+        <p class="console-crumb"><a href="{% url 'refunds:staff_queue' %}">Refunds</a> / <a href="{% url 'refunds:staff_detail' refund.pk %}">{{ refund.reference }}</a> / Confirm</p>
+        <h1 class="h2" id="confirm-heading">{{ copy.title }} {{ refund.reference }}?</h1>
+        <p>{{ customer }} · CAD {{ refund.amount|floatformat:2|intcomma }} · {{ refund.get_reason_display }}</p>
+        <p class="console-muted">{{ copy.text }}</p>
+        {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+        <form method="post" action="{% if action == 'approve' %}{% url 'refunds:staff_approve' refund.pk %}{% elif action == 'undo' %}{% url 'refunds:staff_undo' refund.pk %}{% elif action == 'decline' %}{% url 'refunds:staff_decline' refund.pk %}{% else %}{% url 'refunds:staff_complete' refund.pk %}{% endif %}" class="console-stack">
+            {% csrf_token %}
+            <input type="hidden" name="expected_version" value="{{ expected_version }}">
+            {% if action == 'decline' %}
+            <div class="aria-field-group">
+                <div class="aria-field{% if error %} is-invalid{% endif %}">
+                    <div class="aria-field__body">
+                        <label for="decline-reason">Reason the customer will see</label>
+                        <textarea id="decline-reason" name="reason" rows="3" maxlength="{{ max_note }}" required>{{ decline_reason }}</textarea>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+            <div class="console-actions console-actions--row">
+                <a class="btn btn-secondary" href="{% url 'refunds:staff_detail' refund.pk %}">Cancel</a>
+                <button type="submit" name="confirm" value="1" class="btn {% if action == 'decline' %}btn-danger{% else %}btn-primary{% endif %}">{{ copy.button }}</button>
+            </div>
+        </form>
+    </section>
+</div>
+{% endblock %}

@@ -49,6 +49,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'django.contrib.humanize',
     'accounts',
     'cart',
     'core',
@@ -59,6 +60,7 @@ INSTALLED_APPS = [
     'analytics',
     'chat',
     'chatbot',
+    'console',
 ]
 
 #translate message tag names to bootstrap classes

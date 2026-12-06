@@ -64,12 +64,26 @@ POLICY = {
     'orders:staff_detail': STAFF,
     'orders:staff_mark_shipped': STAFF,
     # customer refund request/detail/cancel: customer-only (staff/admin 403, another
-    # customer's order or refund 404). Staff queue/review are still GET-only UI stubs.
+    # customer's order or refund 404)
     'refunds:request': LOGIN,
     'refunds:detail': LOGIN,
     'refunds:cancel': LOGIN,
+    # back-office console (Task 4): staff + admin; decisions need confirm=1 (refunds/test_console.py)
+    'console:home': STAFF,
+    'console:support': STAFF,
+    'products:staff_list': STAFF,
     'refunds:staff_queue': STAFF,
-    'refunds:staff_review': STAFF,
+    'refunds:staff_detail': STAFF,
+    'refunds:staff_approve': STAFF,
+    'refunds:staff_undo': STAFF,
+    'refunds:staff_decline': STAFF,
+    'refunds:staff_complete': STAFF,
+    'refunds:staff_bulk': STAFF,
+    'refunds:staff_bulk_undo': STAFF,
+    'refunds:staff_assist': STAFF,
+    # duplicate-refund flags: admin only (CLAUDE.md "Admin: oversee refunds incl. duplicate flags")
+    'refunds:flags': ADMIN,
+    'refunds:flag_review': ADMIN,
     'analytics:dashboard': ADMIN,
     'analytics:data': ADMIN,
     # chatbot: guests, customers and staff may ask questions (CLAUDE.md roles)
@@ -80,7 +94,10 @@ POLICY = {
 
 # views the spec says are POST only; they are probed with POST
 POST_ONLY = {'accounts:logout', 'accounts:address_delete', 'cart:add', 'cart:update',
-             'orders:staff_mark_shipped', 'chatbot:stream', 'refunds:cancel'}
+             'orders:staff_mark_shipped', 'chatbot:stream', 'refunds:cancel',
+             'refunds:staff_approve', 'refunds:staff_undo', 'refunds:staff_decline',
+             'refunds:staff_complete', 'refunds:staff_bulk', 'refunds:staff_bulk_undo',
+             'refunds:staff_assist', 'refunds:flag_review'}
 
 LOGIN_URL = reverse('accounts:login')
 
@@ -157,6 +174,13 @@ class UrlGuardTests(TestCase):
             # no refund with this id: a customer gets 404, never 403/500
             'refunds:detail': [999999],
             'refunds:cancel': [999999],
+            # staff/admin get 404 for a missing refund/flag; customers 403 before any lookup
+            'refunds:staff_detail': [999999],
+            'refunds:staff_approve': [999999],
+            'refunds:staff_undo': [999999],
+            'refunds:staff_decline': [999999],
+            'refunds:staff_complete': [999999],
+            'refunds:flag_review': [999999],
         }.get(name, [])
         return reverse(name, args=args)
 

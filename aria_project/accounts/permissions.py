@@ -3,6 +3,7 @@ from functools import wraps
 from django.contrib import messages
 from django.http import HttpResponseForbidden
 from django.shortcuts import redirect
+from django.template.loader import render_to_string
 
 from .models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account
 
@@ -29,6 +30,11 @@ def current_account(request):
     return request._aria_account
 
 
+# 403 with the "No permission" page (Figma Data Screen 2093:50); same status as before
+def _forbidden(request):
+    return HttpResponseForbidden(render_to_string('403.html', request=request))
+
+
 def _redirect_to_login(request):
     messages.error(request, 'You must be logged in to view that page.')
     return redirect('accounts:login')
@@ -52,7 +58,7 @@ def role_required(*roles):
             if account is None:
                 return _redirect_to_login(request)
             if account.account_type not in roles:
-                return HttpResponseForbidden('You do not have permission to access this page.')
+                return _forbidden(request)
             return view(request, *args, **kwargs)
         return wrapper
     return decorator
@@ -65,6 +71,6 @@ def customer_or_guest(view):
     def wrapper(request, *args, **kwargs):
         account = current_account(request)
         if account is not None and account.account_type != ROLE_CUSTOMER:
-            return HttpResponseForbidden('You do not have permission to access this page.')
+            return _forbidden(request)
         return view(request, *args, **kwargs)
     return wrapper

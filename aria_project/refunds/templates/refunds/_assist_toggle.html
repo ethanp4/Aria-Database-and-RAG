@@ -1,0 +1,7 @@
+{# Suggestion settings (Figma 2093:98): on/off kept in the session; never changes a refund #}
+<form method="post" action="{% url 'refunds:staff_assist' %}">
+    {% csrf_token %}
+    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+    <input type="hidden" name="assist" value="{% if assist_on %}off{% else %}on{% endif %}">
+    <button type="submit" class="btn btn-link">{% if assist_on %}Turn suggestions off{% else %}Turn suggestions on{% endif %}</button>
+</form>

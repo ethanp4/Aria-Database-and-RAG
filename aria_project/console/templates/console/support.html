@@ -1,0 +1,48 @@
+{% extends "base.html" %}
+{% load static humanize %}
+
+{% block title %}Customer messages{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+
+{% block content %}
+{# "Contact our dive staff" messages from customers and guests (core.SupportMessage), newest first #}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb">{% if is_admin_viewer %}Admin{% else %}Staff{% endif %} / <a href="{% url 'console:home' %}">Home</a> / Messages</p>
+        <h1>Customer messages</h1>
+        <p class="console-muted">Questions sent from the shop's contact form. Reply by email from the address shown.</p>
+    </header>
+
+    <nav class="console-chips" aria-label="Message status">
+        {% for value, label in statuses %}
+        <a class="chip" href="?status={{ value }}"{% if status == value %} aria-current="true"{% endif %}>{{ label }}</a>
+        {% endfor %}
+    </nav>
+
+    {% if rows %}
+    <p class="mb-0" id="messages-count">Showing {{ first_row|intcomma }}–{{ last_row|intcomma }}</p>
+    <ul class="message-list" aria-describedby="messages-count">
+        {% for m in rows %}
+        <li class="console-card">
+            <div class="message-list__head">
+                <h2 class="h3">{{ m.reference }} · {{ m.get_subject_display }}</h2>
+                <span class="status-badge {% if m.status == 'new' %}status-badge--warning{% elif m.status == 'closed' %}status-badge--neutral{% else %}status-badge--info{% endif %}">{{ m.get_status_display }}</span>
+            </div>
+            <p class="console-muted mb-0">{{ m.name }} · <a href="mailto:{{ m.email }}">{{ m.email }}</a> · {{ m.created_at|date:"M j, H:i" }}{% if m.account_id %} · Customer account{% else %} · Guest{% endif %}
+                {% if m.order %} · Order <a href="{% url 'orders:staff_detail' m.order_id %}">{{ m.order.reference }}</a>{% elif m.order_reference %} · Typed order number “{{ m.order_reference }}” (not linked){% endif %}</p>
+            <p class="message-list__body mb-0">{{ m.body|linebreaksbr }}</p>
+        </li>
+        {% endfor %}
+    </ul>
+    {% if page > 1 or has_next %}
+    <nav class="console-pager" aria-label="Message pages">
+        {% if page > 1 %}<a class="btn btn-secondary" href="?status={{ status }}&amp;page={{ page|add:'-1' }}">Previous</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Previous</span>{% endif %}
+        <p class="mb-0 console-muted">Page {{ page }}</p>
+        {% if has_next %}<a class="btn btn-secondary" href="?status={{ status }}&amp;page={{ page|add:'1' }}">Next</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Next</span>{% endif %}
+    </nav>
+    {% endif %}
+    {% else %}
+    <section class="console-state"><h2 class="h3">No messages here</h2><p>New messages from the contact form appear here.</p></section>
+    {% endif %}
+</div>
+{% endblock %}

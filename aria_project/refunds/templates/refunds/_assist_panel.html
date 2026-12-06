@@ -1,0 +1,31 @@
+{# AI assist (Figma 2093:80 suggestion, 2093:86 unsure, 2093:92 off, 2093:98 settings). Rule-based from risk factors and history; it never acts. Takes assist_on, suggestion. #}
+<section class="console-card assist-card{% if suggestion %} assist-card--{{ suggestion.kind }}{% endif %}" aria-labelledby="assist-heading">
+    <div class="assist-card__head">
+        <h2 class="h3" id="assist-heading">Suggestion</h2>
+        <form method="post" action="{% url 'refunds:staff_assist' %}">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <input type="hidden" name="assist" value="{% if assist_on %}off{% else %}on{% endif %}">
+            <button type="submit" class="btn btn-link" aria-pressed="{% if assist_on %}true{% else %}false{% endif %}">
+                {% if assist_on %}Turn suggestions off{% else %}Turn suggestions on{% endif %}
+            </button>
+        </form>
+    </div>
+    {% if not assist_on %}
+    <p class="console-muted mb-0">Suggestions are off. Turning them on or off never changes a refund.</p>
+    {% elif suggestion %}
+    <p class="assist-card__confidence">{% if suggestion.kind == 'unsure' %}Unsure · {% endif %}{{ suggestion.confidence }}</p>
+    <p class="assist-card__title">{{ suggestion.title }}</p>
+    {% if suggestion.against %}
+    <p class="console-muted mb-0">Points against:</p>
+    <ul>{% for line in suggestion.against %}<li>{{ line }}</li>{% endfor %}</ul>
+    {% endif %}
+    {% if suggestion.in_favour %}
+    <p class="console-muted mb-0">Points for:</p>
+    <ul>{% for line in suggestion.in_favour %}<li>{{ line }}</li>{% endfor %}</ul>
+    {% endif %}
+    <p class="console-muted mb-0">Rule-based, from the risk signals and history above. Nothing changes until you choose Approve or Decline.</p>
+    {% else %}
+    <p class="console-muted mb-0">No suggestion: this refund already has a decision.</p>
+    {% endif %}
+</section>

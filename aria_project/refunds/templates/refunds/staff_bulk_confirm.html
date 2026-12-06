@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% load static humanize %}
+
+{% block title %}Confirm bulk {{ action }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+
+{% block content %}
+{# bulk confirmation without JS (Figma 2093:68 bulk selected); nothing has changed yet #}
+<div class="console-page">
+    <section class="console-card console-confirm" aria-labelledby="confirm-heading">
+        <p class="console-crumb"><a href="{% url 'refunds:staff_queue' %}">Refunds</a> / Confirm</p>
+        <h1 class="h2" id="confirm-heading">
+            {% if action == 'approve' %}Approve {{ refunds|length }} refund{{ refunds|length|pluralize }}?
+            {% elif action == 'decline' %}Decline {{ refunds|length }} refund{{ refunds|length|pluralize }}?
+            {% else %}Undo {{ refunds|length }} approval{{ refunds|length|pluralize }}?{% endif %}
+        </h1>
+        <p class="console-muted">
+            {% if action == 'approve' %}No money is sent yet. For {{ undo_minutes|default:10 }} minutes you can undo these approvals together from the queue.
+            {% elif action == 'decline' %}Each customer sees the reason you give. Declines cannot be undone.
+            {% else %}The refunds go back to "Requested". Any refund whose payout has already been attempted is skipped and listed.{% endif %}
+        </p>
+        <ul class="console-linklist">
+            {% for r in refunds %}<li>{{ r.reference }} · {{ r.customer }} · CAD {{ r.amount|floatformat:2|intcomma }}</li>{% endfor %}
+        </ul>
+        <p class="console-strong">Total CAD {{ total|floatformat:2|intcomma }}</p>
+        {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+        <form method="post" action="{% if action == 'undo' %}{% url 'refunds:staff_bulk_undo' %}{% else %}{% url 'refunds:staff_bulk' %}{% endif %}" class="console-stack">
+            {% csrf_token %}
+            {% if action != 'undo' %}
+            <input type="hidden" name="action" value="{{ action }}">
+            {% for r in refunds %}<input type="hidden" name="refund" value="{{ r.pk }}:{{ r.picked_version }}">{% endfor %}
+            {% endif %}
+            {% if action == 'decline' %}
+            <div class="aria-field-group">
+                <div class="aria-field{% if error %} is-invalid{% endif %}">
+                    <div class="aria-field__body">
+                        <label for="bulk-reason">Reason every customer will see</label>
+                        <textarea id="bulk-reason" name="reason" rows="3" maxlength="{{ max_note }}" required>{{ reason }}</textarea>
+                    </div>
+                </div>
+            </div>
+            {% endif %}
+            <div class="console-actions console-actions--row">
+                <a class="btn btn-secondary" href="{% url 'refunds:staff_queue' %}">Cancel</a>
+                <button type="submit" name="confirm" value="1" class="btn {% if action == 'decline' %}btn-danger{% else %}btn-primary{% endif %}">
+                    {% if action == 'approve' %}Yes, approve {{ refunds|length }}{% elif action == 'decline' %}Yes, decline {{ refunds|length }}{% else %}Yes, undo {{ refunds|length }}{% endif %}
+                </button>
+            </div>
+        </form>
+    </section>
+</div>
+{% endblock %}

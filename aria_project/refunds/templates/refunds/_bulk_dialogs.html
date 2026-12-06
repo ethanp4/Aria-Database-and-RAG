@@ -1,0 +1,25 @@
+{# Bulk confirmations for #bulk-form (static/js/console.js sets the action and the counts). Only these buttons send confirm=1. #}
+<dialog id="bulk-approve-dialog" class="console-dialog" aria-labelledby="bulk-approve-title" aria-describedby="bulk-approve-text">
+    <h2 class="h3" id="bulk-approve-title">Approve <span data-bulk-count>0</span> selected refunds?</h2>
+    <p id="bulk-approve-text">No money is sent yet. For 10 minutes you can undo these approvals together from the bar at the top of the queue.</p>
+    <div class="console-dialog__actions">
+        <button type="button" class="btn btn-secondary" data-dialog-cancel>Cancel</button>
+        <button type="submit" form="bulk-form" name="confirm" value="1" class="btn btn-primary">Yes, approve <span data-bulk-count>0</span></button>
+    </div>
+</dialog>
+<dialog id="bulk-decline-dialog" class="console-dialog" aria-labelledby="bulk-decline-title" aria-describedby="bulk-decline-text">
+    <h2 class="h3" id="bulk-decline-title">Decline <span data-bulk-count>0</span> selected refunds?</h2>
+    <p id="bulk-decline-text">Each customer sees the reason you give. Declines cannot be undone.</p>
+    <div class="aria-field-group">
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="bulk-decline-reason">Reason every customer will see</label>
+                <textarea id="bulk-decline-reason" name="reason" form="bulk-form" rows="3" maxlength="1000" data-required></textarea>
+            </div>
+        </div>
+    </div>
+    <div class="console-dialog__actions">
+        <button type="button" class="btn btn-secondary" data-dialog-cancel>Cancel</button>
+        <button type="submit" form="bulk-form" name="confirm" value="1" class="btn btn-danger">Yes, decline <span data-bulk-count>0</span></button>
+    </div>
+</dialog>

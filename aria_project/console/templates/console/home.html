@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% load static humanize %}
+
+{% block title %}Console Home{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+
+{% block content %}
+{# Figma Data Screen 2141:190 Home #}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb">{% if is_admin_viewer %}Admin{% else %}Staff{% endif %} / Home</p>
+        <h1>Refunds today</h1>
+        <p class="console-muted">{{ today|date:"l, M j" }} · What needs your decision and how long shoppers have waited</p>
+    </header>
+
+    <section class="kpi-row" aria-label="Refund overview">
+        <a class="kpi-card" href="{% url 'refunds:staff_queue' %}?status=requested&amp;sort=oldest">
+            <span class="kpi-card__label">Awaiting review</span>
+            <span class="kpi-card__value">{{ awaiting|intcomma }}</span>
+            <span class="kpi-card__note">Requests ready for your decision</span>
+        </a>
+        <a class="kpi-card" href="{% url 'refunds:staff_queue' %}?status=requested&amp;risk=high&amp;sort=oldest">
+            <span class="kpi-card__label">High risk still open</span>
+            <span class="kpi-card__value">{{ high_risk|intcomma }}</span>
+            <span class="kpi-card__note">Check the order history first</span>
+        </a>
+        <a class="kpi-card" href="{% url 'refunds:staff_queue' %}?status=approved">
+            <span class="kpi-card__label">Decided today</span>
+            <span class="kpi-card__value">{{ decided_today|intcomma }}</span>
+            <span class="kpi-card__note">Approvals and declines today</span>
+        </a>
+        <a class="kpi-card" href="{% url 'refunds:staff_queue' %}?status=refunded">
+            <span class="kpi-card__label">Refunded this quarter</span>
+            <span class="kpi-card__value">CAD {{ refunded_quarter|floatformat:2|intcomma }}</span>
+            <span class="kpi-card__note">{{ quarter_label }} · All refund reasons</span>
+        </a>
+    </section>
+
+    <section class="console-card wait-card" aria-labelledby="wait-heading">
+        <div class="wait-card__main">
+            <div class="wait-card__head">
+                <h2 class="h3" id="wait-heading">How long have refunds been waiting?</h2>
+                <p class="console-muted">{{ awaiting|intcomma }} open · decide within {{ promise_hours }} h</p>
+            </div>
+            {% if awaiting %}
+            <div class="wait-bar" aria-hidden="true">
+                {% for b in buckets %}{% if b.count %}<span class="wait-bar__seg wait-bar__seg--{{ b.level }}" style="width: {{ b.pct|floatformat:2 }}%"></span>{% endif %}{% endfor %}
+            </div>
+            {% endif %}
+            <ul class="wait-legend">
+                {% for b in buckets %}
+                <li><span class="wait-legend__swatch wait-bar__seg--{{ b.level }}" aria-hidden="true"></span>{{ b.label }} <strong class="{% if b.level >= 2 and b.count %}is-late{% endif %}">{{ b.count|intcomma }}</strong></li>
+                {% endfor %}
+            </ul>
+        </div>
+        <div class="wait-card__oldest">
+            <p class="console-muted">Oldest waiting</p>
+            {% if oldest %}
+            <p class="wait-card__ref">{{ oldest.refund.reference }} · {{ oldest.hours }} h</p>
+            <div class="depth-gauge" aria-hidden="true">
+                <span class="depth-gauge__elapsed{% if oldest.overdue %} is-overdue{% endif %}" style="width: {{ oldest.gauge_pct|floatformat:2 }}%"></span>
+                <span class="depth-gauge__labels"><span>0</span><span>24 h</span><span>48 h</span></span>
+            </div>
+            <p class="wait-card__left{% if oldest.overdue %} is-overdue{% endif %}">
+                {% if oldest.overdue %}{{ oldest.over }} h past the {{ promise_hours }} h promise{% else %}{{ oldest.left }} h left before the {{ promise_hours }} h promise{% endif %}
+            </p>
+            <a class="btn btn-primary" href="{% url 'refunds:staff_detail' oldest.refund.pk %}">Review oldest</a>
+            {% else %}
+            <p class="wait-card__ref">Nothing waiting</p>
+            <p class="console-muted">Every refund request has a decision.</p>
+            {% endif %}
+        </div>
+    </section>
+
+    <div class="console-split">
+        <section class="console-card" aria-labelledby="attention-heading">
+            <h2 class="h3" id="attention-heading">Needs your attention</h2>
+            <p class="console-muted">Highest-risk open requests · Review before you approve</p>
+            {% if attention %}
+            <ul class="attention-list">
+                {% for r in attention %}
+                <li>
+                    <div class="attention-list__text">
+                        <a href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }} · {{ r.customer }}</a>
+                        <span class="console-muted">CAD {{ r.amount|floatformat:2|intcomma }} · {{ r.get_reason_display }}</span>
+                    </div>
+                    {% include "refunds/_risk_pill.html" with level=r.risk_level %}
+                    <a class="btn btn-secondary" href="{% url 'refunds:staff_detail' r.pk %}">Review<span class="visually-hidden"> {{ r.reference }}</span></a>
+                </li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="console-empty">No open refund requests. New requests appear here by risk.</p>
+            {% endif %}
+            <div class="console-card__actions">
+                <a class="btn btn-secondary" href="{% url 'refunds:staff_queue' %}">Open refund queue</a>
+                <a class="btn btn-link" href="{% url 'console:support' %}">Customer messages{% if new_messages %} · {{ new_messages|intcomma }}{% if messages_capped %}+{% endif %} new{% endif %}</a>
+                {% if is_admin_viewer %}<a class="btn btn-link" href="{% url 'refunds:flags' %}">Duplicate refund flags{% if open_flags %} · {{ open_flags|intcomma }}{% if flags_capped %}+{% endif %} to review{% endif %}</a>{% endif %}
+            </div>
+        </section>
+
+        <section class="console-card" aria-labelledby="reasons-heading">
+            {% include "refunds/_reasons_chart.html" with heading_id="reasons-heading" period=quarter_label %}
+        </section>
+    </div>
+</div>
+{% endblock %}

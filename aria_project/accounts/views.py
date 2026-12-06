@@ -5,7 +5,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.http import require_POST
 
 from .forms import AddressForm, LoginForm, ProfileEditForm, RegisterForm
-from .models import Account, Address, Profile
+from .models import ROLE_ADMIN, ROLE_STAFF, Account, Address, Profile
 from .permissions import current_account, login_required
 
 def register_view(request):
@@ -47,6 +47,9 @@ def login_view(request):
                 request.session['account_id'] = account.account_id
                 request.session['username'] = account.username
                 messages.success(request, f'Welcome back, {account.username}.')
+                # staff and admin land on the back-office console; customers keep shopping
+                if account.account_type in (ROLE_STAFF, ROLE_ADMIN):
+                    return redirect('console:home')
                 return redirect('products:browse')
             else:
                 messages.error(request, 'Invalid username or password.')

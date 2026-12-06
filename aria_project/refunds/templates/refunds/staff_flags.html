@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% load static humanize %}
+
+{% block title %}Duplicate refund flags{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+
+{% block content %}
+{# admin only: refund attempts rejected as duplicates (CLAUDE.md invariant 3), for review #}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb">Admin / <a href="{% url 'refunds:staff_queue' %}">Refunds</a> / Duplicate flags</p>
+        <h1>Duplicate refund flags</h1>
+        <p class="console-muted">Refund attempts for items that already had a refund. They were rejected automatically; check each one and mark it reviewed.</p>
+    </header>
+
+    <nav class="console-chips" aria-label="Flag status">
+        <a class="chip" href="?show=open"{% if show != 'reviewed' %} aria-current="true"{% endif %}>To review · {{ open_count|intcomma }}{% if open_capped %}+{% endif %}</a>
+        <a class="chip" href="?show=reviewed"{% if show == 'reviewed' %} aria-current="true"{% endif %}>Reviewed</a>
+    </nav>
+
+    {% if rows %}
+    <div class="console-table-wrap">
+        <table class="console-table">
+            <caption class="visually-hidden">Duplicate refund attempts</caption>
+            <thead>
+                <tr><th scope="col">Flagged</th><th scope="col">Order</th><th scope="col">Customer</th><th scope="col">Matched refund</th><th scope="col" class="num">Units tried</th><th scope="col">{% if show == 'reviewed' %}Reviewed{% else %}Action{% endif %}</th></tr>
+            </thead>
+            <tbody>
+                {% for flag in rows %}
+                <tr>
+                    <td class="console-nowrap">{{ flag.created_at|date:"M j, H:i" }}</td>
+                    <th scope="row"><a href="{% url 'orders:staff_detail' flag.order_id %}">{{ flag.order.reference }}</a></th>
+                    <td>{{ flag.customer }}</td>
+                    <td>{% if flag.matched_refund %}<a href="{% url 'refunds:staff_detail' flag.matched_refund_id %}">{{ flag.matched_refund.reference }}</a> · {{ flag.matched_refund.get_status_display }}{% else %}-{% endif %}</td>
+                    <td class="num">{{ flag.units }}</td>
+                    <td>
+                        {% if flag.reviewed %}
+                        <span class="console-muted">{{ flag.reviewed_by.username }} · {{ flag.reviewed_at|date:"M j, H:i" }}</span>
+                        {% else %}
+                        <form method="post" action="{% url 'refunds:flag_review' flag.pk %}">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-secondary">Mark reviewed<span class="visually-hidden"> flag on {{ flag.order.reference }}</span></button>
+                        </form>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% if page > 1 or has_next %}
+    <nav class="console-pager" aria-label="Flag pages">
+        {% if page > 1 %}<a class="btn btn-secondary" href="?show={{ show }}&amp;page={{ page|add:'-1' }}">Previous</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Previous</span>{% endif %}
+        <p class="mb-0 console-muted">Page {{ page }}</p>
+        {% if has_next %}<a class="btn btn-secondary" href="?show={{ show }}&amp;page={{ page|add:'1' }}">Next</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Next</span>{% endif %}
+    </nav>
+    {% endif %}
+    {% else %}
+    <section class="console-state"><h2 class="h3">{% if show == 'reviewed' %}No reviewed flags yet{% else %}Nothing to review{% endif %}</h2><p>Duplicate refund attempts appear here automatically.</p></section>
+    {% endif %}
+</div>
+{% endblock %}

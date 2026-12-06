@@ -8,8 +8,7 @@ already created and a second, different submission for the same items is rejecte
 flagged by the service (invariant 3). Every
 POST redirects (POST-redirect-GET). Customers never see risk data (customer_refund_view).
 
-Staff (UI stubs until Task 4): the queue/review screens still show invented sample data,
-GET only, and never write.
+Staff/admin screens live in refunds/staff_views.py.
 """
 import uuid
 
@@ -19,7 +18,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF
+from accounts.models import ROLE_CUSTOMER
 from accounts.permissions import current_account, role_required
 from orders.models import Order
 from payments.masking import mask_payment
@@ -262,64 +261,3 @@ def cancel_view(request, refund_id):
         except Refund.DoesNotExist:
             raise Http404
     return redirect('refunds:detail', refund_id=refund.pk)
-
-
-# --- staff stubs (Task 4 replaces these) -----------------------------------------------------
-# Everything below is invented placeholder data: no real order, customer or payment is read.
-SAMPLE_REFUND = {
-    'reference': 'RF-SAMPLE-1',
-    'order_ref': 'AR-SAMPLE-1',
-    'order_date': 'Sample order date',
-    'customer': 'Sample customer',
-    'customer_email': 'customer@example.com',
-    'item_name': 'Sample open-heel fins',
-    'item_detail': 'Sample size · Qty 1',
-    'amount': '189.99',
-    'payment_display': 'Visa •••• 4242',
-    'reason': 'Size not suitable',
-    'reason_text': 'Sample text: the item is unopened and the fit is wrong.',
-    'submitted': 'Sample submission time',
-    'decline_reason': 'Sample text: the item was opened and used, so it is not eligible under the returns policy.',
-    'history': [
-        {'order_ref': 'AR-SAMPLE-2', 'amount': '79.00', 'decision': 'Approved'},
-        {'order_ref': 'AR-SAMPLE-3', 'amount': '99.00', 'decision': 'Declined'},
-    ],
-}
-
-SAMPLE_QUEUE = [
-    {'reference': 'RF-SAMPLE-1', 'order_ref': 'AR-SAMPLE-1', 'customer': 'Sample customer A',
-     'amount': '189.99', 'reason': 'Size not suitable', 'risk': 'Low'},
-    {'reference': 'RF-SAMPLE-2', 'order_ref': 'AR-SAMPLE-4', 'customer': 'Sample customer B',
-     'amount': '89.95', 'reason': 'Arrived damaged', 'risk': 'Medium'},
-    {'reference': 'RF-SAMPLE-3', 'order_ref': 'AR-SAMPLE-5', 'customer': 'Sample customer C',
-     'amount': '249.00', 'reason': 'Duplicate request', 'risk': 'High'},
-]
-
-STAFF_STATES = ('review', 'processing', 'approved', 'decline-reason', 'declined')
-STAFF_STATE_LABELS = {
-    'review': 'Refund review',
-    'processing': 'Processing refund',
-    'approved': 'Refund approved',
-    'decline-reason': 'Decline reason',
-    'declined': 'Refund declined',
-}
-
-
-@role_required(ROLE_STAFF, ROLE_ADMIN)
-@require_GET
-def staff_queue_view(request):
-    return render(request, 'refunds/staff_queue.html', {'requests': SAMPLE_QUEUE})
-
-
-@role_required(ROLE_STAFF, ROLE_ADMIN)
-@require_GET
-def staff_review_view(request):
-    state = request.GET.get('state', 'review')
-    if state not in STAFF_STATES:
-        state = 'review'
-    return render(request, 'refunds/staff_review.html', {
-        'state': state,
-        'state_label': STAFF_STATE_LABELS[state],
-        'states': STAFF_STATE_LABELS.items(),
-        'refund': SAMPLE_REFUND,
-    })

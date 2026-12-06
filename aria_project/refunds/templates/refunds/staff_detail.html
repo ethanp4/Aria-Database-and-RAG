@@ -1,0 +1,182 @@
+{% extends "base.html" %}
+{% load static humanize %}
+
+{% block title %}{{ refund.reference }} · Refund{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+
+{% block content %}
+{# Figma Data Screen 2141:412 refund detail (full page instead of the side sheet, so it works without JS); 2141:902 toast; 2093:56 someone else changed it #}
+<div class="console-page">
+    <header class="console-heading console-heading--row">
+        <div>
+            <p class="console-crumb"><a href="{% url 'refunds:staff_queue' %}">Refunds</a> / {{ refund.reference }}</p>
+            <h1>{{ refund.reference }}</h1>
+            <p class="console-muted">Order <a href="{% url 'orders:staff_detail' order.pk %}">{{ order.reference }}</a> · Requested {{ refund.created_at|date:"M j, H:i" }} · {{ customer }}</p>
+            <p class="console-badges">
+                {% include "refunds/_staff_status.html" with status=refund.status label=refund.get_status_display %}
+                {% include "refunds/_risk_pill.html" with level=refund.risk_level %}
+            </p>
+        </div>
+        <a class="btn btn-secondary" href="{% url 'refunds:staff_queue' %}"><span aria-hidden="true">&larr;&nbsp;</span>Refund queue</a>
+    </header>
+
+    {% if changed %}
+    <div class="alert alert-warning console-banner" role="alert">
+        <div>
+            <strong class="alert-title">Someone else changed it</strong>
+            {{ changed.who }} {{ changed.event.get_action_display|lower }} this refund {{ changed.event.at|naturaltime }}. Nothing you sent was saved. Review the latest version below before you decide.
+        </div>
+        <a class="btn btn-secondary" href="{% url 'refunds:staff_detail' refund.pk %}">Review change</a>
+    </div>
+    {% endif %}
+
+    {% if payout_pending %}
+    <div class="alert alert-warning console-banner" role="alert">
+        <div><strong class="alert-title">Payout already attempted</strong>The refund may have been sent; retry to confirm. It can no longer be undone or declined.</div>
+    </div>
+    {% endif %}
+
+    <div class="console-split console-split--detail">
+        <div class="console-stack">
+            <section class="console-card" aria-labelledby="amount-heading">
+                <p class="console-muted" id="amount-heading">Refund amount</p>
+                <p class="console-amount">CAD {{ refund.amount|floatformat:2|intcomma }}</p>
+                <dl class="console-facts">
+                    <div><dt>Customer</dt><dd>{{ customer }}{% if email %} · {{ email }}{% endif %}</dd></div>
+                    <div><dt>Reason</dt><dd>{{ refund.get_reason_display }}</dd></div>
+                    {% if refund.customer_note %}<div><dt>Customer note</dt><dd>{{ refund.customer_note }}</dd></div>{% endif %}
+                    <div><dt>Paid with</dt><dd>{{ payment_display }}</dd></div>
+                    {% if refund.decided_by %}<div><dt>Decided by</dt><dd>{{ refund.decided_by.username }} · {{ refund.decided_at|date:"M j, H:i" }}</dd></div>{% endif %}
+                    {% if refund.decline_reason %}<div><dt>Decline reason</dt><dd>{{ refund.decline_reason }}</dd></div>{% endif %}
+                </dl>
+            </section>
+
+            <section class="console-card" aria-labelledby="items-heading">
+                <h2 class="h3" id="items-heading">Items</h2>
+                <div class="console-table-wrap">
+                    <table class="console-table">
+                        <caption class="visually-hidden">Items in this refund</caption>
+                        <thead><tr><th scope="col">Product</th><th scope="col" class="num">Qty</th><th scope="col" class="num">Tax</th><th scope="col" class="num">Amount</th></tr></thead>
+                        <tbody>
+                            {% for item in items %}
+                            <tr>
+                                <th scope="row">{{ item.order_item.product.name }} <span class="console-muted">· {{ item.order_item.product.sku }}</span></th>
+                                <td class="num">{{ item.quantity }}</td>
+                                <td class="num">{{ item.tax_amount|floatformat:2 }}</td>
+                                <td class="num">CAD {{ item.amount|floatformat:2|intcomma }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="console-card" aria-labelledby="timeline-heading">
+                <h2 class="h3" id="timeline-heading">What happened</h2>
+                <ol class="console-timeline">
+                    {% for event in events %}
+                    <li>
+                        <span class="console-timeline__what">{{ event.get_action_display }}{% if event.actor %} by {{ event.actor.username }}{% endif %}</span>
+                        <time datetime="{{ event.at|date:'c' }}" class="console-muted">{{ event.at|date:"M j, H:i" }}</time>
+                        {% if event.note %}<span class="console-muted console-timeline__note">{{ event.note }}</span>{% endif %}
+                    </li>
+                    {% empty %}
+                    <li>No events recorded.</li>
+                    {% endfor %}
+                </ol>
+            </section>
+        </div>
+
+        <div class="console-stack">
+            <section class="console-card risk-card risk-card--{{ refund.risk_level }}" aria-labelledby="risk-heading">
+                <h2 class="h3" id="risk-heading">Risk signals <span class="console-muted">· staff only</span></h2>
+                <p>Score {{ refund.risk_score }} of 100 · {{ refund.get_risk_level_display }} risk</p>
+                {% if refund.risk_factors %}
+                <ul class="risk-card__factors">
+                    {% for f in refund.risk_factors %}<li>{{ f.label }} <span class="console-muted">(+{{ f.points }})</span></li>{% endfor %}
+                </ul>
+                {% else %}
+                <p class="console-muted">No risk signals on this order or account.</p>
+                {% endif %}
+                <p class="console-muted">Risk scores support review; they never decide on their own.</p>
+            </section>
+
+            {% include "refunds/_assist_panel.html" %}
+
+            {% if history %}
+            <section class="console-card" aria-labelledby="history-heading">
+                <h2 class="h3" id="history-heading">Customer history</h2>
+                <dl class="console-facts">
+                    <div><dt>Orders</dt><dd>{{ history.orders }} order{{ history.orders|pluralize }} · CAD {{ history.total|floatformat:2|intcomma }} total</dd></div>
+                    <div><dt>Other refunds</dt><dd>{{ history.refunds }} ({{ history.approved }} approved or paid, {{ history.declined }} declined)</dd></div>
+                    <div><dt>Account</dt><dd>Customer since {{ history.since|date:"M j, Y" }}</dd></div>
+                </dl>
+                <ul class="console-linklist">
+                    {% for o in history.recent %}
+                    <li><a href="{% url 'orders:staff_detail' o.pk %}">{{ o.reference }}</a> <span class="console-muted">· {{ o.created_at|date:"M j" }} · CAD {{ o.total_amount|floatformat:2|intcomma }}</span></li>
+                    {% endfor %}
+                </ul>
+            </section>
+            {% endif %}
+
+            <section class="console-card" aria-labelledby="decide-heading">
+                <h2 class="h3" id="decide-heading">Decision</h2>
+                {% if can_approve or can_undo or can_complete %}
+                <p class="console-muted">
+                    {% if can_approve %}Approving does not send money yet: you can undo it until the refund is issued.
+                    {% elif can_undo %}Approved. Issue the refund to send the money, or undo the approval.
+                    {% else %}Retry issuing the refund to confirm the payout.{% endif %}
+                </p>
+                <div class="console-actions">
+                    {% if can_approve %}
+                    <form id="approve-form" method="post" action="{% url 'refunds:staff_approve' refund.pk %}" data-confirm="approve-dialog">
+                        {% csrf_token %}
+                        <input type="hidden" name="expected_version" value="{{ refund.version }}">
+                        <button type="submit" class="btn btn-primary">Approve refund</button>
+                    </form>
+                    {% endif %}
+                    {% if can_decline %}
+                    <form id="decline-form" method="post" action="{% url 'refunds:staff_decline' refund.pk %}" data-confirm="decline-dialog">
+                        {% csrf_token %}
+                        <input type="hidden" name="expected_version" value="{{ refund.version }}">
+                        <button type="submit" class="btn btn-danger">Decline refund</button>
+                    </form>
+                    {% endif %}
+                    {% if can_complete %}
+                    <form id="complete-form" method="post" action="{% url 'refunds:staff_complete' refund.pk %}" data-confirm="complete-dialog">
+                        {% csrf_token %}
+                        <input type="hidden" name="expected_version" value="{{ refund.version }}">
+                        <button type="submit" class="btn btn-primary">{% if payout_pending %}Retry issuing refund{% else %}Issue refund{% endif %}</button>
+                    </form>
+                    {% endif %}
+                    {% if can_undo %}
+                    <form id="undo-form" method="post" action="{% url 'refunds:staff_undo' refund.pk %}" data-confirm="undo-dialog">
+                        {% csrf_token %}
+                        <input type="hidden" name="expected_version" value="{{ refund.version }}">
+                        <button type="submit" class="btn btn-secondary" data-undo-trigger>Undo approval</button>
+                    </form>
+                    {% endif %}
+                </div>
+                {% else %}
+                <p class="console-muted mb-0">No decision needed: this refund is {{ refund.get_status_display|lower }}.</p>
+                {% endif %}
+            </section>
+        </div>
+    </div>
+</div>
+
+{% if can_approve %}{% include "console/_confirm_dialog.html" with dialog_id="approve-dialog" form_id="approve-form" title="Approve "|add:refund.reference|add:"?" text=actions.approve.text button=actions.approve.button %}{% endif %}
+{% if can_decline %}{% include "console/_confirm_dialog.html" with dialog_id="decline-dialog" form_id="decline-form" title="Decline "|add:refund.reference|add:"?" text=actions.decline.text button=actions.decline.button tone="danger" reason=True %}{% endif %}
+{% if can_complete %}{% include "console/_confirm_dialog.html" with dialog_id="complete-dialog" form_id="complete-form" title="Issue refund "|add:refund.reference|add:"?" text=actions.complete.text button=actions.complete.button %}{% endif %}
+{% if can_undo %}{% include "console/_confirm_dialog.html" with dialog_id="undo-dialog" form_id="undo-form" title="Undo the approval of "|add:refund.reference|add:"?" text=actions.undo.text button=actions.undo.button %}{% endif %}
+
+{% if toast %}
+<div class="console-toast" role="status" aria-live="polite" data-toast>
+    <p>{{ toast.text }}</p>
+    {% if toast.undo and can_undo %}<button type="submit" form="undo-form" class="btn btn-secondary">Undo</button>{% endif %}
+    <a class="btn btn-secondary" href="{% url 'refunds:staff_queue' %}" data-toast-done>Done</a>
+</div>
+{% endif %}
+{% endblock %}
+
+{% block extra_js %}<script src="{% static 'js/console.js' %}" defer></script>{% endblock %}
