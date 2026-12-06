@@ -1,3 +1,5 @@
+from decimal import Decimal
+
 from django.db import models
 
 
@@ -30,6 +32,8 @@ class Payment(models.Model):
     card_brand = models.CharField(max_length=20, blank=True)
     status = models.CharField(max_length=20, choices=Status.choices)
     gateway_ref = models.CharField(max_length=255, blank=True, null=True)
+    # running total of completed refunds (refunds.services.complete); never above amount
+    refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -51,6 +55,11 @@ class Payment(models.Model):
             models.CheckConstraint(
                 condition=models.Q(last4__isnull=True) | models.Q(last4__regex=r'^[0-9]{4}$'),
                 name='payment_last4_digits',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(refunded_amount__gte=0)
+                & models.Q(refunded_amount__lte=models.F('amount')),
+                name='payment_refunded_within_amount',
             ),
         ]
 

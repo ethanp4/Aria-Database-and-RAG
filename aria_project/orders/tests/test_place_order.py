@@ -360,7 +360,7 @@ class PlaceOrderTests(TestCase):
         self.assertEqual(
             {f.name for f in Payment._meta.concrete_fields},
             {'payment_id', 'order', 'amount', 'method_type', 'token', 'last4', 'card_brand',
-             'status', 'gateway_ref', 'created_at'},
+             'status', 'gateway_ref', 'refunded_amount', 'created_at'},
         )
 
 

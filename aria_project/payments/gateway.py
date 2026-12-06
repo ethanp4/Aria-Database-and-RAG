@@ -2,6 +2,7 @@
 import threading
 import uuid
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Protocol
 
 from django.conf import settings
@@ -24,9 +25,19 @@ class PaymentGateway(Protocol):
     def capture(self, ref: str) -> GatewayResult: ...
     def void(self, ref: str) -> GatewayResult: ...
 
+    # refund part or all of a captured payment. must be idempotent on idempotency_key:
+    # a repeated key returns the first result and never moves money twice.
+    def refund(self, payment, amount, idempotency_key: str) -> GatewayResult: ...
 
-# outcomes depend only on the token, which is embedded in the ref
+
+# outcomes depend only on the token, which is embedded in the ref.
+# refunds are remembered per idempotency key across instances (get_gateway() builds a new
+# instance per call), like a real provider's server-side idempotency.
 class FakeGateway:
+    _refunds: dict[str, tuple[str, object, GatewayResult]] = {}
+    _refunded: dict[str, object] = {}
+    _refund_lock = threading.Lock()
+
     def __init__(self):
         self.calls: list[tuple[str, str]] = []
         self._lock = threading.Lock()
@@ -58,6 +69,28 @@ class FakeGateway:
     def void(self, ref):
         self._record('void', ref)
         return GatewayResult(ok=True, ref=ref, error=None)
+
+    # same key -> same result, no second refund. the key may not be reused for another
+    # payment or amount, and refunds on one capture never exceed the captured amount.
+    def refund(self, payment, amount, idempotency_key):
+        self._record('refund', idempotency_key)
+        amount = Decimal(amount)
+        charge = payment.gateway_ref or ''
+        with FakeGateway._refund_lock:
+            seen = FakeGateway._refunds.get(idempotency_key)
+            if seen is not None:
+                seen_charge, seen_amount, result = seen
+                if (seen_charge, seen_amount) != (charge, amount):
+                    return GatewayResult(ok=False, ref='', error='idempotency_key_reused')
+                return result
+            already = FakeGateway._refunded.get(charge, Decimal('0.00'))
+            if not charge or amount <= 0 or already + amount > Decimal(payment.amount):
+                result = GatewayResult(ok=False, ref='', error='invalid_refund_amount')
+            else:
+                FakeGateway._refunded[charge] = already + amount
+                result = GatewayResult(ok=True, ref=f're_{uuid.uuid4().hex}', error=None)
+            FakeGateway._refunds[idempotency_key] = (charge, amount, result)
+            return result
 
 
 def get_gateway() -> PaymentGateway:

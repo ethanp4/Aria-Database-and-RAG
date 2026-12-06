@@ -1,4 +1,6 @@
 import re
+import uuid
+from decimal import Decimal
 from types import SimpleNamespace
 
 from django.test import SimpleTestCase, override_settings
@@ -54,3 +56,42 @@ class TestCardsTests(SimpleTestCase):
             self.assertRegex(card.last4, r'^\d{4}$')
             for value in vars(card).values():
                 self.assertFalse(re.fullmatch(r'\d{5,}', str(value)))
+
+
+class FakeGatewayRefundTests(SimpleTestCase):
+    # the fake remembers keys across instances, so keys are unique per test
+    def setUp(self):
+        self.prefix = uuid.uuid4().hex
+
+    def key(self, name):
+        return f'{self.prefix}-{name}'
+
+    def payment(self, amount='50.00'):
+        gw = FakeGateway()
+        ref = gw.authorize('tok_ok', amount).ref
+        return SimpleNamespace(gateway_ref=ref, amount=Decimal(amount))
+
+    def test_same_key_returns_same_result_and_refunds_once(self):
+        p = self.payment()
+        gw = FakeGateway()
+        first = gw.refund(p, '20.00', self.key('a'))
+        again = FakeGateway().refund(p, '20.00', self.key('a'))  # a new instance, like get_gateway()
+        self.assertTrue(first.ok)
+        self.assertEqual(first, again)
+        # only 20 of 50 is used, so 30 more is still allowed
+        self.assertTrue(gw.refund(p, '30.00', self.key('b')).ok)
+        self.assertEqual(gw.refund(p, '0.01', self.key('c')).error, 'invalid_refund_amount')
+
+    def test_refunds_never_exceed_captured_amount(self):
+        p = self.payment('10.00')
+        r = FakeGateway().refund(p, '10.01', self.key('over'))
+        self.assertFalse(r.ok)
+        self.assertEqual(r.error, 'invalid_refund_amount')
+
+    def test_key_reused_for_another_amount_is_rejected(self):
+        p = self.payment()
+        gw = FakeGateway()
+        self.assertTrue(gw.refund(p, '5.00', self.key('x')).ok)
+        self.assertEqual(gw.refund(p, '6.00', self.key('x')).error, 'idempotency_key_reused')
+        self.assertEqual([c for c in gw.calls if c[0] == 'refund'],
+                         [('refund', self.key('x')), ('refund', self.key('x'))])
