@@ -1,0 +1,56 @@
+{% extends "base.html" %}
+{% load static analytics_tags humanize %}
+{% block title %}Set price · {{ product.name }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}"><link rel="stylesheet" href="{% static 'css/analytics.css' %}">{% endblock %}
+{% block content %}
+{# Figma Data Screen 2215:1003 Set price (as a page; the confirm step is a <dialog>, with a server-rendered fallback) #}
+<div class="console-page">
+    <p class="console-crumb"><a href="{% url 'analytics:pricing' %}">Admin / Pricing &amp; promotions</a> / Set price</p>
+    <section class="console-card analytics-price-card" aria-labelledby="price-heading">
+        <p class="console-muted">Set price</p>
+        <h1 class="h2" id="price-heading">{{ product.name }}</h1>
+        <p class="console-muted">{{ product.sku }} · sells {{ facts.per_week|floatformat:1 }} a week · {{ facts.on_hand|intcomma }} on hand</p>
+        <dl class="analytics-mini-kpis">
+            <div><dt>Cost</dt><dd>{% if facts.cost %}{{ facts.cost|money }}{% else %}Not set{% endif %}</dd></div>
+            <div><dt>Current price</dt><dd>{{ facts.price|money }}</dd></div>
+            <div><dt>Current margin</dt><dd>{% if facts.margin is not None %}{{ facts.margin|floatformat:0 }}%{% else %}—{% endif %}</dd></div>
+        </dl>
+
+        {% if preview %}
+        <div class="alert {% if preview.margin is not None and preview.margin < facts.floor %}alert-warning{% else %}alert-info{% endif %}" role="status">
+            <strong class="alert-title">Confirm the new price</strong>
+            {{ facts.price|money }} → {{ preview.new_price|money }}{% if preview.margin is not None %} · new margin {{ preview.margin|floatformat:0 }}%{% if preview.margin < facts.floor %} (below the {{ facts.floor }}% floor){% endif %}{% endif %}.
+            Shoppers see the new price as soon as you confirm. The change is logged with your name.
+        </div>
+        {% endif %}
+
+        <form id="price-form" method="post" action="{% url 'analytics:set_price' product.pk %}" data-confirm="price-dialog" novalidate>
+            {% csrf_token %}
+            {{ form.expected_price }}
+            {% for error in form.non_field_errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+            <div class="aria-field-group">
+                <div class="aria-field{% if form.new_price.errors %} is-invalid{% endif %}">
+                    <div class="aria-field__body">
+                        <label for="{{ form.new_price.id_for_label }}">New price (CAD)</label>
+                        <input id="{{ form.new_price.id_for_label }}" name="new_price" type="number" min="0" step="0.01" inputmode="decimal"
+                               value="{{ form.new_price.value|default_if_none:'' }}" aria-describedby="price-margin{% if form.new_price.errors %} price-error{% endif %}"
+                               data-cost="{{ facts.cost }}" data-floor="{{ facts.floor }}" data-current-margin="{{ facts.margin|default_if_none:'' }}" required>
+                    </div>
+                </div>
+                {% for error in form.new_price.errors %}<p class="field-error" id="price-error" role="alert">{{ error }}</p>{% endfor %}
+            </div>
+            <p class="analytics-margin-preview" id="price-margin" aria-live="polite">{% if facts.cost %}Margin at this price is shown here as you type. Floor {{ facts.floor }}%.{% else %}This product has no cost, so the margin can’t be worked out.{% endif %}</p>
+            <div class="console-dialog__actions">
+                <a class="btn btn-secondary" href="{% url 'analytics:pricing' %}">Cancel</a>
+                {% if preview %}
+                <button type="submit" name="confirm" value="1" class="btn btn-primary">Yes, update price</button>
+                {% else %}
+                <button type="submit" class="btn btn-primary">Update price</button>
+                {% endif %}
+            </div>
+        </form>
+    </section>
+</div>
+{% include "console/_confirm_dialog.html" with dialog_id="price-dialog" form_id="price-form" title="Update this price?" text="Shoppers see the new price as soon as you confirm. The old and new price, your name and the time are logged." button="Yes, update price" %}
+{% endblock %}
+{% block extra_js %}<script src="{% static 'js/console.js' %}" defer></script><script src="{% static 'js/pricing.js' %}" defer></script>{% endblock %}

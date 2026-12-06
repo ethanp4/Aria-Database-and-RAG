@@ -1,0 +1,84 @@
+{% extends "analytics/_base.html" %}
+{% load analytics_tags humanize %}
+{% block tab %}
+{# Figma Data Screen 2179:403 Sales #}
+{% url 'analytics:data' as data_url %}
+{% include "analytics/_kpis.html" with label="Sales figures" compare_short=filters.compare_short %}
+
+<div class="console-split">
+    <section class="console-card" aria-labelledby="weekly-heading">
+        <h2 class="h3" id="weekly-heading">How many orders are we taking each week?</h2>
+        <p class="console-muted">Paid orders per week · {{ filters.period_label }}{% if peak is not None %} · busiest week highlighted{% endif %}</p>
+        {% include "analytics/_chart.html" with spec=charts.weekly chart_id="chart-weekly" table_href=data_url|add:"?tab=sales&"|add:query|add:"#table-weekly" %}
+    </section>
+
+    <section class="console-card" aria-labelledby="funnel-heading">
+        <h2 class="h3" id="funnel-heading">Are checkouts turning into paid orders?</h2>
+        <p class="console-muted">{{ attempts|intcomma }} checkout attempt{{ attempts|pluralize }} that reached payment</p>
+        {% if attempts %}
+        <div class="analytics-segbar" role="img" aria-label="{% for r in funnel %}{{ r.label }} {{ r.pct|default:0 }}%{% if not forloop.last %}, {% endif %}{% endfor %}">
+            {% for r in funnel %}{% if r.n %}<span class="analytics-segbar__part analytics-segbar__part--{{ r.tone }}" style="width: {{ r.pct }}%"></span>{% endif %}{% endfor %}
+        </div>
+        {% endif %}
+        <ul class="analytics-outcomes">
+            {% for r in funnel %}
+            <li>
+                <div><span class="analytics-swatch analytics-swatch--{{ r.tone }}" aria-hidden="true"></span><strong>{{ r.label }}</strong><span class="console-muted">{{ r.detail }}</span></div>
+                <span class="num">{{ r.n|intcomma }} · {% if r.pct is not None %}{{ r.pct|floatformat:1 }}%{% else %}—{% endif %}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="console-muted">Every attempt ends as paid, declined or voided: an order is never confirmed without a successful payment.</p>
+    </section>
+</div>
+
+<section class="console-card" aria-labelledby="best-heading">
+    <div class="console-heading--row">
+        <div>
+            <h2 class="h3" id="best-heading">Which products sell best?</h2>
+            <p class="console-muted">Top {{ top|length }} by net revenue · {{ filters.period_label }}</p>
+        </div>
+        <a class="btn btn-link" href="{% url 'products:staff_list' %}">View all products</a>
+    </div>
+    {% if top %}
+    <div class="console-table-wrap">
+        <table class="console-table">
+            <caption class="visually-hidden">Best-selling products by net revenue</caption>
+            <thead><tr><th scope="col">Product</th><th scope="col">Category</th><th scope="col" class="num">Units</th><th scope="col" class="num">Net revenue</th>{% if filters.comparison %}<th scope="col" class="num">vs {{ filters.compare_short }}</th>{% endif %}<th scope="col">Stock</th></tr></thead>
+            <tbody>
+                {% for p in top %}
+                <tr>
+                    <th scope="row">{{ p.name }}</th>
+                    <td>{{ p.category }}</td>
+                    <td class="num">{{ p.units|intcomma }}</td>
+                    <td class="num">{{ p.revenue|money }}</td>
+                    {% if filters.comparison %}<td class="num">{% if p.change %}<span class="analytics-delta analytics-delta--{{ p.change.tone }}">{{ p.change|delta_text }}</span>{% else %}new{% endif %}</td>{% endif %}
+                    <td>{% include "analytics/_stock_badge.html" with status=p.stock label=p.stock_label %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p class="console-empty">No paid orders in this period yet.</p>{% endif %}
+</section>
+
+<div class="console-two">
+    {% for code, c in country_totals.items %}{% if c.shown %}
+    <section class="console-card" aria-labelledby="country-{{ code }}">
+        <h2 class="h3" id="country-{{ code }}">{{ c.name }} · {{ c.total|money_short }}</h2>
+        <p class="console-muted">Top {% if code == 'CA' %}provinces{% else %}states{% endif %} by net revenue</p>
+        {% if c.lines %}
+        <ul class="analytics-meters">
+            {% for ln in c.lines %}
+            <li>
+                <span class="analytics-meters__label">{{ ln.name }}</span>
+                <span class="analytics-meters__value">{{ ln.revenue|amount }} · {{ ln.pct|floatformat:0 }}%</span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ ln.bar }}%"></span></span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}<p class="console-empty">No paid orders shipped to {{ c.name }} in this period.</p>{% endif %}
+    </section>
+    {% endif %}{% endfor %}
+</div>
+{% endblock %}

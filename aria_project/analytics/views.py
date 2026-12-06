@@ -1,160 +1,310 @@
-"""Admin analytics screens from the Figma prototype (read-only).
+"""Analytics screens (Figma Data Screen): admin business tabs, their accessible data tables
+and CSV export, the admin pricing writes (Create sale, Set price) and the staff refund
+workload pages.
 
-Every figure is a bounded, DB-side aggregate over existing tables (orders,
-order_items, products); nothing is invented and nothing is written. Refund
-figures are shown as unavailable until the refunds table exists.
-No payment details are read here.
+Admin tabs are admin-only (@role_required(ROLE_ADMIN)); workload is for staff (and admins
+overseeing refunds). Tab figures are cached per tab + filters for
+settings.ANALYTICS_CACHE_SECONDS (no invalidation; the page says how fresh it is).
+No payment details (token, last 4) are read anywhere here.
 """
-from datetime import datetime, time, timedelta
+import csv
+from datetime import date, datetime
+from decimal import Decimal
 
-from django.db.models import Count, F, Sum
-from django.db.models.functions import TruncDate, TruncMonth
-from django.shortcuts import render
+from django.conf import settings
+from django.contrib import messages
+from django.core.cache import cache
+from django.http import Http404, HttpResponse
+from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_http_methods
 
-from accounts.models import ROLE_ADMIN
-from accounts.permissions import role_required
-from orders.models import Order, OrderItem
-from products.models import Product
+from accounts.models import ROLE_ADMIN, ROLE_STAFF
+from accounts.permissions import current_account, role_required
+from products.models import Category, Product
+from products.services import PricingError, SaleInput, StalePrice, create_sale, set_price
+from refunds.models import Refund
 
-# orders whose payment succeeded and that still count as sales
-# (REFUNDED is excluded so refunded money is not reported as revenue)
-PAID_STATUSES = (Order.Status.CONFIRMED, Order.Status.SHIPPED, Order.Status.DELIVERED)
-MONTHS = 12
-DAYS = 30
-TOP_PRODUCTS = 5
-LOW_STOCK_LIMIT = 10
+from . import business, pricing, workload
+from .filters import COMPARES, COUNTRIES, PERIODS, Filters
+from .forms import SaleForm, SetPriceForm
 
-
-def _month_starts(this_month, count):
-    months = [this_month]
-    for _ in range(count - 1):
-        months.append((months[-1] - timedelta(days=1)).replace(day=1))
-    return list(reversed(months))
-
-
-def _pct(value, peak):
-    return round(float(value) / float(peak) * 100, 1) if peak else 0
-
-
-def _line_points(values, peak):
-    """SVG path on a 0-100 viewBox: x spread evenly, y from the top."""
-    if not values:
-        return '', []
-    step = 100 / (len(values) - 1) if len(values) > 1 else 0
-    points = [(round(i * step, 2), round(100 - _pct(v, peak), 2)) for i, v in enumerate(values)]
-    path = 'M' + ' L'.join(f'{x} {y}' for x, y in points)
-    return path, points
+TABS = (
+    ('overview', 'Overview', 'analytics:dashboard', business.overview),
+    ('sales', 'Sales', 'analytics:sales', business.sales),
+    ('refunds', 'Refunds & risk', 'analytics:refunds', business.refunds),
+    ('products', 'Products & inventory', 'analytics:products', business.products),
+    ('pricing', 'Pricing & promotions', 'analytics:pricing', pricing.pricing),
+    ('operations', 'Operations', 'analytics:operations', business.operations),
+)
+TAB_INFO = {slug: (label, url_name, build) for slug, label, url_name, build in TABS}
+TAB_INTRO = {
+    'overview': ('Business overview', 'How the whole business is doing: sales, profit, products and customers.'),
+    'sales': ('Sales', 'Orders, revenue and checkout health by week.'),
+    'refunds': ('Refunds & risk', 'What refunds cost, how fast they are decided and which ones look risky.'),
+    'products': ('Products & inventory', 'What to restock first, what sells and what sits on the shelf. Stock is live.'),
+    'pricing': ('Pricing & promotions', 'Set prices and run sales with the margin impact in view before anything goes live.'),
+    'operations': ('Operations', 'Where orders are, whether they ship on time and how each carrier is doing.'),
+}
+SALE_KEYS_SESSION = 'analytics_used_sale_keys'
+SALE_PICK_LIMIT = 100
 
 
-def build_analytics():
-    now = timezone.localtime()
-    today = now.date()
-    this_month = today.replace(day=1)
-    months = _month_starts(this_month, MONTHS)
-    tz = timezone.get_current_timezone()
-    window_start = timezone.make_aware(
-        datetime.combine(months[0], time.min), tz)
-    day_start_date = today - timedelta(days=DAYS - 1)
-    day_start = timezone.make_aware(
-        datetime.combine(day_start_date, time.min), tz)
+def cached(key, build, seconds):
+    data = cache.get(key)
+    if data is None:
+        data = build()
+        data['generated_at'] = timezone.now()
+        cache.set(key, data, seconds)
+    return data
 
-    paid = Order.objects.filter(status__in=PAID_STATUSES)
 
-    # 1 query: revenue + order count per month for the last 12 months (current month is MTD)
-    by_month = {
-        row['month'].date(): row
-        for row in paid.filter(created_at__gte=window_start)
-        .annotate(month=TruncMonth('created_at')).values('month')
-        .annotate(revenue=Sum('total_amount'), orders=Count('pk')).order_by()
-    }
-    monthly = [{
-        'month': m,
-        'revenue': by_month.get(m, {}).get('revenue') or 0,
-        'orders': by_month.get(m, {}).get('orders') or 0,
-        'is_current': m == this_month,
-    } for m in months]
-    peak_revenue = max((m['revenue'] for m in monthly), default=0)
-    for m in monthly:
-        m['pct'] = _pct(m['revenue'], peak_revenue)
-        m['is_peak'] = bool(peak_revenue) and m['revenue'] == peak_revenue
-    peak_month = next((m for m in monthly if m['is_peak']), None)
+def _filters(request, tab):
+    return Filters.from_query(request.GET, default_period='ytd' if tab == 'overview' else 'qtd')
 
-    # 1 query: paid orders per day for the last 30 days
-    by_day = {
-        row['day']: row['orders']
-        for row in paid.filter(created_at__gte=day_start)
-        .annotate(day=TruncDate('created_at')).values('day')
-        .annotate(orders=Count('pk')).order_by()
-    }
-    daily = [{'day': day_start_date + timedelta(days=i),
-              'orders': by_day.get(day_start_date + timedelta(days=i), 0)} for i in range(DAYS)]
-    peak_orders = max((d['orders'] for d in daily), default=0)
-    peak_day = max(daily, key=lambda d: d['orders']) if peak_orders else None
-    line_path, line_points = _line_points([d['orders'] for d in daily], peak_orders)
 
-    # 1 query: every order status in the last 30 days (not only paid ones)
-    status_labels = dict(Order.Status.choices)
-    status_rows = (Order.objects.filter(created_at__gte=day_start)
-                   .values('status').annotate(orders=Count('pk')).order_by('-orders', 'status'))
-    by_status = [{'label': status_labels.get(r['status'], r['status']), 'orders': r['orders']}
-                 for r in status_rows]
-    peak_status = max((s['orders'] for s in by_status), default=0)
-    for s in by_status:
-        s['pct'] = _pct(s['orders'], peak_status)
+def tab_data(tab, f):
+    return cached(f.cache_key(tab), lambda: TAB_INFO[tab][2](f), settings.ANALYTICS_CACHE_SECONDS)
 
-    # 1 query: best sellers by units on paid orders in the last 30 days
-    top_products = list(
-        OrderItem.objects.filter(order__status__in=PAID_STATUSES, order__created_at__gte=day_start)
-        .values('product_id', 'product__name', 'product__sku')
-        .annotate(units=Sum('quantity'), revenue=Sum('line_total'))
-        .order_by('-units', 'product__name')[:TOP_PRODUCTS]
-    )
-    peak_units = top_products[0]['units'] if top_products else 0
-    for p in top_products:
-        p['pct'] = _pct(p['units'], peak_units)
 
-    # 1 query: active products at or below their reorder level
-    low_stock = list(
-        Product.objects.filter(is_active=True, stock_quantity__lte=F('reorder_level'))
-        .order_by('stock_quantity', 'name')
-        .values('product_id', 'name', 'sku', 'stock_quantity', 'reorder_level')[:LOW_STOCK_LIMIT]
-    )
-
-    current = monthly[-1]
+def _shell(tab, f, data):
+    title, intro = TAB_INTRO[tab]
     return {
-        'generated_at': now,
-        'this_month': this_month,
-        'today': today,
-        'kpi_revenue': current['revenue'],
-        'kpi_orders': current['orders'],
-        'monthly': monthly,
-        'peak_month': peak_month,
-        'daily': daily,
-        'day_start': day_start_date,
-        'daily_total': sum(d['orders'] for d in daily),
-        'peak_orders': peak_orders,
-        'peak_day': peak_day,
-        'latest_day': daily[-1],
-        'line_path': line_path,
-        'line_points': line_points,
-        'by_status': by_status,
-        'top_products': top_products,
-        'low_stock': low_stock,
-        'low_stock_limit': LOW_STOCK_LIMIT,
-        'days': DAYS,
+        **data, 'tab': tab, 'tab_title': title, 'tab_intro': intro, 'filters': f,
+        'query': f.querystring(),
+        'tabs': [(slug, label, url_name) for slug, label, url_name, _ in TABS],
+        'periods': PERIODS.items(), 'compares': COMPARES.items(), 'countries': COUNTRIES.items(),
+        'cache_minutes': settings.ANALYTICS_CACHE_SECONDS // 60,
     }
 
 
-@role_required(ROLE_ADMIN)
-@require_GET
-def dashboard_view(request):
-    return render(request, 'analytics/dashboard.html', build_analytics())
+def _tab_view(tab):
+    @role_required(ROLE_ADMIN)
+    @require_GET
+    def view(request):
+        f = _filters(request, tab)
+        return render(request, f'analytics/{tab}.html', _shell(tab, f, tab_data(tab, f)))
+    view.__name__ = f'{tab}_view'
+    return view
 
 
-# the same figures as an accessible table (Figma: "Accessible analytics data")
+dashboard_view = _tab_view('overview')
+sales_view = _tab_view('sales')
+refunds_view = _tab_view('refunds')
+products_view = _tab_view('products')
+pricing_view = _tab_view('pricing')
+operations_view = _tab_view('operations')
+
+
+def _tab_or_404(value):
+    tab = value or 'overview'
+    if tab not in TAB_INFO:
+        raise Http404('No such analytics tab.')
+    return tab
+
+
+# every chart and table of a tab as plain tables (Figma "Accessible analytics data")
 @role_required(ROLE_ADMIN)
 @require_GET
 def data_view(request):
-    return render(request, 'analytics/data.html', build_analytics())
+    tab = _tab_or_404(request.GET.get('tab'))
+    f = _filters(request, tab)
+    return render(request, 'analytics/data.html', _shell(tab, f, tab_data(tab, f)))
+
+
+# --- CSV ----------------------------------------------------------------------------------
+
+_FORMULA_START = ('=', '+', '-', '@', '\t', '\r')
+
+
+def csv_cell(value):
+    """Raw value for CSV; text that a spreadsheet would run as a formula is prefixed with '."""
+    if value is None:
+        return ''
+    if isinstance(value, bool):
+        return 'yes' if value else 'no'
+    if isinstance(value, Decimal):
+        return f'{value:.2f}'
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, datetime):
+        return timezone.localtime(value).strftime('%Y-%m-%d %H:%M')
+    if isinstance(value, date):
+        return value.isoformat()
+    text = str(value)
+    return "'" + text if text.startswith(_FORMULA_START) else text
+
+
+@role_required(ROLE_ADMIN)
+@require_GET
+def export_view(request, tab):
+    tab = _tab_or_404(tab)
+    f = _filters(request, tab)
+    data = tab_data(tab, f)
+    response = HttpResponse(content_type='text/csv; charset=utf-8')
+    name = f'aria-{tab}-{f.current.first_day:%Y%m%d}-{f.current.last_day:%Y%m%d}-{f.country}.csv'
+    response['Content-Disposition'] = f'attachment; filename="{name}"'
+    response['Cache-Control'] = 'no-store'
+    writer = csv.writer(response)
+    writer.writerow([csv_cell(f'Aria analytics · {TAB_INFO[tab][0]}')])
+    writer.writerow([csv_cell(f'{f.period_label} · {f.current.label()} · {f.compare_label} · '
+                              f'{f.country_label} · amounts in CAD')])
+    for table in data['tables']:
+        writer.writerow([])
+        writer.writerow([csv_cell(table.title)])
+        writer.writerow([csv_cell(c.label) for c in table.columns])
+        for row in table.rows:
+            writer.writerow([csv_cell(v) for v in row])
+        if table.note:
+            writer.writerow([csv_cell(table.note)])
+    return response
+
+
+# --- Set price / Create sale (admin) --------------------------------------------------------
+
+def _set_price_context(product, form, preview=None):
+    return {'product': product, 'form': form, 'facts': pricing.product_facts(product), 'preview': preview}
+
+
+@role_required(ROLE_ADMIN)
+@require_http_methods(['GET', 'POST'])
+def set_price_view(request, product_id):
+    product = get_object_or_404(Product, pk=product_id)
+    if request.method == 'GET':
+        form = SetPriceForm(initial={'new_price': product.unit_price, 'expected_price': product.unit_price})
+        return render(request, 'analytics/set_price.html', _set_price_context(product, form))
+    form = SetPriceForm(request.POST)
+    if not form.is_valid():
+        return render(request, 'analytics/set_price.html', _set_price_context(product, form), status=400)
+    new_price = form.cleaned_data['new_price']
+    if request.POST.get('confirm') != '1':
+        # without JS (or if the dialog was skipped): show what will change and ask again
+        preview = {'new_price': new_price, 'margin': pricing.margin_pct(new_price, product.cost)}
+        return render(request, 'analytics/set_price.html', _set_price_context(product, form, preview))
+    try:
+        change = set_price(current_account(request), product.pk, new_price, form.cleaned_data['expected_price'])
+    except StalePrice as exc:
+        messages.error(request, f'The price was changed to CAD {exc.current} by someone else while you were '
+                                'editing. Nothing was saved; check the new price and try again.')
+        return redirect('analytics:set_price', product_id=product.pk)
+    except PricingError as exc:
+        form.add_error('new_price', str(exc))
+        return render(request, 'analytics/set_price.html', _set_price_context(product, form), status=400)
+    messages.success(request, f'{product.name}: price changed from CAD {change.old_price} to '
+                              f'CAD {change.new_price}. The change is logged with your name.')
+    return redirect('analytics:pricing')
+
+
+def _pick_products(request, selected):
+    from analytics.queries import slow_movers
+    pick = request.GET.get('pick') or request.POST.get('pick') or 'slow'
+    category = request.GET.get('category') or ''
+    if pick == 'category' and category.isdigit():
+        rows = list(Product.objects.filter(is_active=True, category_id=int(category))
+                    .order_by('name', 'pk')[:SALE_PICK_LIMIT])
+    elif pick == 'all':
+        rows = list(Product.objects.filter(is_active=True).order_by('name', 'pk')[:SALE_PICK_LIMIT])
+    else:
+        pick = 'slow'
+        ids = [r['product_id'] for r in slow_movers(timezone.now(), SALE_PICK_LIMIT)['rows']]
+        found = {p.pk: p for p in Product.objects.filter(pk__in=ids)}
+        rows = [found[i] for i in ids if i in found]
+    seen = {p.pk for p in rows}
+    extra = [p for p in selected if p.pk not in seen]
+    return pick, category, extra + rows
+
+
+def _when(moment):
+    local = timezone.localtime(moment)
+    return f'{local:%b} {local.day}, {local:%H:%M}'
+
+
+@role_required(ROLE_ADMIN)
+@require_http_methods(['GET', 'POST'])
+def sale_create_view(request):
+    preview = None
+    if request.method == 'POST':
+        form = SaleForm(request.POST)
+        selected = []
+        if form.is_valid():
+            data = form.cleaned_data
+            selected = list(data['products']) if data['scope'] == 'products' else []
+            key = str(data['submission_key'])
+            used = request.session.get(SALE_KEYS_SESSION, [])
+            if key in used:
+                messages.info(request, 'That sale was already saved. It was not created twice.')
+                return redirect('analytics:pricing')
+            if request.POST.get('confirm') == '1':
+                try:
+                    promo = create_sale(current_account(request), SaleInput(
+                        name=data['name'], percent_off=data['percent_off'], starts_at=data['starts_at'],
+                        ends_at=data['ends_at'], product_ids=[p.pk for p in selected],
+                        category_id=data['category'].pk if data['scope'] == 'category' else None))
+                except PricingError as exc:
+                    form.add_error(None, str(exc))
+                else:
+                    request.session[SALE_KEYS_SESSION] = (used + [key])[-20:]
+                    messages.success(request, f'“{promo.name}” saved: {promo.percent_off}% off from '
+                                              f'{_when(promo.starts_at)} to {_when(promo.ends_at)}.')
+                    return redirect('analytics:pricing')
+            else:
+                if data['scope'] == 'category':
+                    items = list(Product.objects.filter(is_active=True, category=data['category'])
+                                 .order_by('name', 'pk')[:SALE_PICK_LIMIT])
+                else:
+                    items = selected
+                rows = pricing.sale_preview(items, data['percent_off'])
+                preview = {'rows': rows, 'below_floor': [r for r in rows if r['below_floor']],
+                           'capped': data['scope'] == 'category' and len(items) >= SALE_PICK_LIMIT}
+        else:
+            selected = list(Product.objects.filter(pk__in=[v for v in request.POST.getlist('products')
+                                                           if v.isdigit()][:200], is_active=True))
+        status = 400 if form.errors else 200
+    else:
+        form = SaleForm()
+        selected, status = [], 200
+    pick, category, choices = _pick_products(request, selected)
+    selected_ids = {str(p.pk) for p in selected} if request.method == 'POST' else set()
+    return render(request, 'analytics/sale_form.html', {
+        'form': form, 'preview': preview, 'pick': pick, 'pick_category': category,
+        'choices': choices, 'selected_ids': selected_ids,
+        'categories': Category.objects.order_by('name'),
+        'floor': settings.ANALYTICS_MARGIN_FLOOR_PCT,
+    }, status=status)
+
+
+# --- staff workload ------------------------------------------------------------------------
+
+def _reason(request):
+    value = request.GET.get('reason') or ''
+    return value if value in Refund.Reason.values else ''
+
+
+@role_required(ROLE_STAFF, ROLE_ADMIN)
+@require_GET
+def workload_view(request):
+    account = current_account(request)
+    reason = _reason(request)
+    now = timezone.now()
+    data = cached(f'analytics:v1:mine:{account.pk}:{reason}',
+                  lambda: workload.my_queue(account, reason, now), settings.ANALYTICS_WORKLOAD_CACHE_SECONDS)
+    return render(request, 'analytics/workload.html', {
+        **data, 'view': 'mine', 'reason': reason, 'reasons_choices': Refund.Reason.choices,
+        'today': now, 'cache_seconds': settings.ANALYTICS_WORKLOAD_CACHE_SECONDS,
+    })
+
+
+@role_required(ROLE_STAFF, ROLE_ADMIN)
+@require_GET
+def team_workload_view(request):
+    reason = _reason(request)
+    period = request.GET.get('period') if request.GET.get('period') in workload.TEAM_PERIODS else '7d'
+    now = timezone.now()
+    data = cached(f'analytics:v1:team:{period}:{reason}:{timezone.localdate(now):%Y%m%d}',
+                  lambda: workload.team(period, reason, now), settings.ANALYTICS_WORKLOAD_CACHE_SECONDS)
+    return render(request, 'analytics/team_workload.html', {
+        **data, 'view': 'team', 'reason': reason, 'period': period,
+        'periods': [(k, v[0]) for k, v in workload.TEAM_PERIODS.items()],
+        'reasons_choices': Refund.Reason.choices, 'today': now,
+        'cache_seconds': settings.ANALYTICS_WORKLOAD_CACHE_SECONDS,
+    })

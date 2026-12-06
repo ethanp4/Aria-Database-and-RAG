@@ -1,0 +1,67 @@
+{% extends "analytics/_base.html" %}
+{% load analytics_tags humanize %}
+{% block scope_line %}{{ block.super }} · shipping counted on the date shipped{% endblock %}
+{% block tab %}
+{# Figma Data Screen 2182:548 Operations #}
+{% url 'analytics:data' as data_url %}
+{% include "analytics/_kpis.html" with label="Operations figures" compare_short=filters.compare_short %}
+
+<section class="console-card" aria-labelledby="pipe-heading">
+    <h2 class="h3" id="pipe-heading">Where are this period’s orders now?</h2>
+    <p class="console-muted">Orders placed {{ filters.period_label }}, by current status · each order is in exactly one stage</p>
+    <ol class="analytics-pipeline">
+        {% for p in pipeline %}
+        <li><a href="{% url 'orders:staff_list' %}?status={{ p.status }}"><span>{{ p.label }}</span><strong>{{ p.n|intcomma }}</strong><span class="console-muted">{{ p.detail }}</span></a></li>
+        {% endfor %}
+    </ol>
+    <p class="console-muted">Did not complete: {% for e in exits %}{{ e.label }} {{ e.n|intcomma }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+</section>
+
+<div class="console-split">
+    <section class="console-card" aria-labelledby="ship-heading">
+        <h2 class="h3" id="ship-heading">Are we shipping on time?</h2>
+        <p class="console-muted">Orders shipped per week · late = more than {{ target_hours }} h from payment to shipping</p>
+        {% include "analytics/_chart.html" with spec=charts.weekly chart_id="chart-shipping" table_href=data_url|add:"?tab=operations&"|add:query|add:"#table-weekly" %}
+    </section>
+
+    <section class="console-card" aria-labelledby="time-heading">
+        <h2 class="h3" id="time-heading">How long does shipping take?</h2>
+        <p class="console-muted">Time from payment to shipping · orders shipped this period</p>
+        <ul class="analytics-meters">
+            {% for b in buckets %}
+            <li>
+                <span class="analytics-meters__label">{{ b.label }}</span>
+                <span class="analytics-meters__value">{{ b.n|intcomma }}{% if b.pct is not None %} · {{ b.pct|floatformat:0 }}%{% endif %}</span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if b.late %} analytics-meters__fill--late{% endif %}" style="width: {{ b.bar }}%"></span></span>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="console-card__actions"><a href="{% url 'orders:staff_list' %}?status=CONFIRMED">Orders waiting to ship</a></p>
+    </section>
+</div>
+
+<section class="console-card" aria-labelledby="carrier-heading">
+    <h2 class="h3" id="carrier-heading">How is each carrier doing?</h2>
+    <p class="console-muted">Orders shipped {{ filters.period_label }} · delivery is counted once it is recorded</p>
+    {% if carriers %}
+    <div class="console-table-wrap">
+        <table class="console-table">
+            <caption class="visually-hidden">Shipping by carrier</caption>
+            <thead><tr><th scope="col">Carrier</th><th scope="col" class="num">Shipped</th><th scope="col" class="num">On time</th><th scope="col" class="num">Median time to ship</th><th scope="col" class="num">Delivered</th><th scope="col" class="num">Median transit</th></tr></thead>
+            <tbody>
+                {% for c in carriers %}
+                <tr>
+                    <th scope="row">{{ c.name }}</th>
+                    <td class="num">{{ c.n|intcomma }}</td>
+                    <td class="num">{% if c.on_time is not None %}{{ c.on_time|floatformat:1 }}%{% else %}—{% endif %}</td>
+                    <td class="num">{% if c.median is not None %}{{ c.median }} h{% else %}—{% endif %}</td>
+                    <td class="num">{{ c.delivered|intcomma }}</td>
+                    <td class="num">{% if c.transit is not None %}{{ c.transit }} h{% else %}not recorded{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p class="console-empty">Nothing shipped in this period.</p>{% endif %}
+</section>
+{% endblock %}

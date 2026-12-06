@@ -1,0 +1,28 @@
+{% extends "analytics/_base.html" %}
+{% load analytics_tags %}
+{% block title %}{{ tab_title }} data · Analytics{% endblock %}
+{% block toolbar %}{% endblock %}
+{% block tab %}
+{# Accessible data: every chart and list of the tab as a plain table, same filters and cache as the tab. #}
+<p><a class="btn btn-link" href="{% for slug, label, url_name in tabs %}{% if slug == tab %}{% url url_name %}{% endif %}{% endfor %}?{{ query }}">Back to the {{ tab_title }} charts</a></p>
+{% for table in tables %}
+<section class="console-card" aria-labelledby="table-{{ table.id }}-heading" id="table-{{ table.id }}">
+    <h2 class="h3" id="table-{{ table.id }}-heading">{{ table.title }}</h2>
+    {% if table.rows %}
+    <div class="console-table-wrap">
+        <table class="console-table">
+            <caption class="visually-hidden">{{ table.title }}, amounts in CAD</caption>
+            <thead><tr>{% for c in table.columns %}<th scope="col"{% if c.kind != 'text' and c.kind != 'date' %} class="num"{% endif %}>{{ c.label }}</th>{% endfor %}</tr></thead>
+            <tbody>
+                {% for row in table.rows %}
+                <tr>{% for value in row %}{% with c=table.columns|slice:forloop.counter|last %}{% if forloop.first %}<th scope="row">{{ value|cell:c.kind }}</th>{% else %}<td{% if c.kind != 'text' and c.kind != 'date' %} class="num"{% endif %}>{{ value|cell:c.kind }}</td>{% endif %}{% endwith %}{% endfor %}</tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p class="console-empty">No rows for these filters.</p>{% endif %}
+    {% if table.note %}<p class="console-muted">{{ table.note }}</p>{% endif %}
+</section>
+{% endfor %}
+{% endblock %}
+{% block extra_js %}{% endblock %}

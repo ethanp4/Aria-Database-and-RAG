@@ -181,3 +181,23 @@ DEFAULT_FROM_EMAIL = 'orders@aria.example'
 
 # Payments (TEMPORARY fake gateway until Stripe; see docs/follow-ups.md)
 ARIA_PAYMENT_GATEWAY = env('ARIA_PAYMENT_GATEWAY', default='payments.gateway.FakeGateway')
+
+# --- Analytics dashboards (analytics/) ---
+# Results are cached per tab + filters; there is no invalidation, the TTL bounds staleness.
+ANALYTICS_CACHE_SECONDS = env.int('ANALYTICS_CACHE_SECONDS', default=600)
+ANALYTICS_WORKLOAD_CACHE_SECONDS = env.int('ANALYTICS_WORKLOAD_CACHE_SECONDS', default=60)
+# ESTIMATES, not accounting data (an accounting system is out of scope). Shown with an
+# "Estimate" label wherever they are used. Percentages are of net revenue unless noted.
+from decimal import Decimal  # noqa: E402
+ANALYTICS_ESTIMATES = {
+    'fulfilment_per_order': Decimal(env('ANALYTICS_EST_FULFILMENT_PER_ORDER', default='9.00')),
+    'payment_fee_pct': Decimal(env('ANALYTICS_EST_PAYMENT_FEE_PCT', default='2.9')),   # of amount collected
+    'payment_fee_fixed': Decimal(env('ANALYTICS_EST_PAYMENT_FEE_FIXED', default='0.30')),  # per order
+    'overhead_pct': Decimal(env('ANALYTICS_EST_OVERHEAD_PCT', default='17')),
+    'marketing_pct': Decimal(env('ANALYTICS_EST_MARKETING_PCT', default='6')),
+}
+ANALYTICS_SHIP_TARGET_HOURS = env.int('ANALYTICS_SHIP_TARGET_HOURS', default=48)
+ANALYTICS_REFUND_PROMISE_HOURS = 48
+ANALYTICS_TARGET_MARGIN_PCT = env.int('ANALYTICS_TARGET_MARGIN_PCT', default=30)
+ANALYTICS_MARGIN_FLOOR_PCT = env.int('ANALYTICS_MARGIN_FLOOR_PCT', default=15)
+ANALYTICS_DECLINE_ALERT_PCT = env.float('ANALYTICS_DECLINE_ALERT_PCT', default=5.0)

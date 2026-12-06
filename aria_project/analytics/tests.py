@@ -1,108 +1,431 @@
+"""Analytics: access per role, aggregate correctness on a small fixture built through the real
+services (place_order, mark_shipped, refunds), query-count bounds per tab, caching, CSV export,
+and the admin pricing writes (Set price with its audit row, Create sale).
+"""
+import csv
+import io
+import uuid
+from dataclasses import dataclass
+from datetime import timedelta
 from decimal import Decimal
+from unittest import mock
 
+from django.core.cache import cache
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import Account
-from orders.models import Order, OrderItem
-from orders.tests.test_models import make_order
-from orders.tests.test_views import confirm, login
-from products.models import Product
+from orders.models import Carrier, Order
+from orders.services import AddressData, CheckoutError, Contact, mark_shipped, place_order
+from orders.tests.test_views import login
+from products.models import Category, PriceChange, Product, Promotion
+from products.services import PricingError, SaleInput, StalePrice, create_sale, set_price
+from refunds import services as refund_services
+from refunds.models import Refund
+
+from . import business, pricing, workload
+from .filters import Filters
+from .views import csv_cell
+
+ADMIN_TABS = ('analytics:dashboard', 'analytics:sales', 'analytics:refunds', 'analytics:products',
+              'analytics:pricing', 'analytics:operations', 'analytics:data', 'analytics:sale_create')
+WORKLOAD = ('analytics:workload', 'analytics:team_workload')
 
 
 def make_account(username, role):
     return Account.objects.create(username=username, password_hash='x', account_type=role)
 
 
-def paid_order(total, status='CONFIRMED', items=()):
-    order = confirm(make_order(total_amount=Decimal(total)))
-    if status != 'CONFIRMED':
-        Order.objects.filter(pk=order.pk).update(status=status)
-    for product, qty in items:
-        OrderItem.objects.create(order=order, product=product, quantity=qty,
-                                 unit_price=product.unit_price, line_total=product.unit_price * qty)
-    return order
+@dataclass
+class Line:
+    product: Product
+    quantity: int
 
 
-class AnalyticsAccessTests(TestCase):
-    def test_admin_sees_both_pages(self):
-        login(self.client, make_account('boss', 'admin'))
-        for name in ('analytics:dashboard', 'analytics:data'):
+CA = AddressData('10 Harbour St', None, 'Victoria', 'BC', 'V8W 1P6', 'CA')
+US = AddressData('20 Pier Rd', None, 'Seattle', 'WA', '98101', 'US')
+
+
+def at(moment):
+    return mock.patch('django.utils.timezone.now', return_value=moment)
+
+
+def buy(account, lines, ship, moment, token='tok_ok'):
+    with at(moment):
+        return place_order(account, lines, contact=Contact('Test Diver', None if account else 'guest@example.com'),
+                           shipping=ship, billing=ship, shipping_method='STANDARD', payment_token=token,
+                           last4='4242', method_type='CREDIT_CARD', card_brand='Visa',
+                           checkout_token=uuid.uuid4())
+
+
+def kpi(data, label):
+    return next(k for k in data['kpis'] if k['label'] == label)
+
+
+class Fixture(TestCase):
+    """Last 30 days: two paid orders (CA fins x2 shipped after 10 h and refunded; US mask x1
+    waiting), one declined checkout. The 30 days before: one paid CA order (fins x1)."""
+
+    @classmethod
+    def setUpTestData(cls):
+        cls.now = timezone.now()
+        cls.admin = make_account('boss', 'admin')
+        cls.staff = make_account('clerk', 'staff')
+        cls.alice = make_account('alice', 'user')
+        cls.bob = make_account('bob', 'user')
+        cls.carrier = Carrier.objects.first() or Carrier.objects.create(name='Test Post')
+        fins_cat = Category.objects.create(name='Test fins')
+        mask_cat = Category.objects.create(name='Test masks')
+        cls.fins = Product.objects.create(sku='T-FIN', name='Test fins', category=fins_cat,
+                                          unit_price=Decimal('100.00'), cost=Decimal('60.00'),
+                                          stock_quantity=50, reorder_level=5)
+        cls.mask = Product.objects.create(sku='T-MASK', name='Test mask', category=mask_cat,
+                                          unit_price=Decimal('40.00'), cost=Decimal('10.00'),
+                                          stock_quantity=3, reorder_level=5)
+        cls.snorkel = Product.objects.create(sku='T-SNK', name='=cmd|snorkel', category=mask_cat,
+                                             unit_price=Decimal('20.00'), cost=Decimal('5.00'),
+                                             stock_quantity=0, reorder_level=5)
+        now = cls.now
+        cls.o_old = buy(cls.alice, [Line(cls.fins, 1)], CA, now - timedelta(days=40))
+        cls.o_ca = buy(cls.alice, [Line(cls.fins, 2)], CA, now - timedelta(days=3))
+        cls.o_us = buy(cls.bob, [Line(cls.mask, 1)], US, now - timedelta(days=2))
+        try:
+            buy(None, [Line(cls.fins, 1)], CA, now - timedelta(days=2), token='tok_decline')
+        except CheckoutError:
+            pass
+        with at(now - timedelta(days=3) + timedelta(hours=10)):
+            mark_shipped(cls.staff, cls.o_ca.pk, cls.carrier.pk, 'TRK1')
+        item = cls.o_ca.items.first()
+        with at(now - timedelta(days=1)):
+            refund = refund_services.request_refund(cls.alice, cls.o_ca, [(item.pk, 1)], 'wrong_size', '',
+                                                    uuid.uuid4())
+        with at(now - timedelta(days=1) + timedelta(hours=5)):
+            refund.refresh_from_db()
+            refund_services.approve(refund, cls.staff, refund.version)
+            refund.refresh_from_db()
+            refund_services.complete(refund, cls.staff)
+        cls.refund = Refund.objects.get(pk=refund.pk)
+
+    def setUp(self):
+        cache.clear()
+
+    def filters(self, **params):
+        return Filters.from_query({'period': '30d', 'compare': 'prev', **params}, now=self.now)
+
+
+class AccessTests(Fixture):
+    def test_admin_gets_every_page(self):
+        login(self.client, self.admin)
+        for name in ADMIN_TABS + WORKLOAD:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+        self.assertEqual(self.client.get(reverse('analytics:export', args=['sales'])).status_code, 200)
+        self.assertEqual(self.client.get(reverse('analytics:set_price', args=[self.fins.pk])).status_code, 200)
+
+    def test_staff_gets_workload_only(self):
+        login(self.client, self.staff)
+        for name in WORKLOAD:
             self.assertEqual(self.client.get(reverse(name)).status_code, 200)
+        for name in ADMIN_TABS:
+            with self.subTest(name=name):
+                self.assertEqual(self.client.get(reverse(name)).status_code, 403)
+        self.assertEqual(self.client.get(reverse('analytics:export', args=['overview'])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('analytics:set_price', args=[self.fins.pk]),
+                                          {'new_price': '1.00', 'expected_price': '100.00',
+                                           'confirm': '1'}).status_code, 403)
 
-    def test_staff_and_customer_forbidden(self):
-        for account in (make_account('staff1', 'staff'), make_account('cust', 'user')):
-            login(self.client, account)
-            for name in ('analytics:dashboard', 'analytics:data'):
+    def test_customer_gets_nothing(self):
+        login(self.client, self.alice)
+        for name in ADMIN_TABS + WORKLOAD:
+            with self.subTest(name=name):
                 self.assertEqual(self.client.get(reverse(name)).status_code, 403)
 
     def test_anonymous_redirected_to_login(self):
-        for name in ('analytics:dashboard', 'analytics:data'):
-            self.assertRedirects(self.client.get(reverse(name)), reverse('accounts:login'))
+        for name in ADMIN_TABS + WORKLOAD:
+            with self.subTest(name=name):
+                response = self.client.get(reverse(name))
+                self.assertEqual(response.status_code, 302)
+                self.assertIn(reverse('accounts:login'), response.url)
 
-    def test_post_not_allowed(self):
-        login(self.client, make_account('boss', 'admin'))
+    def test_unknown_tab_is_404(self):
+        login(self.client, self.admin)
+        self.assertEqual(self.client.get(reverse('analytics:export', args=['nope'])).status_code, 404)
+        self.assertEqual(self.client.get(reverse('analytics:data') + '?tab=nope').status_code, 404)
+
+    def test_tabs_are_get_only(self):
+        login(self.client, self.admin)
         self.assertEqual(self.client.post(reverse('analytics:dashboard')).status_code, 405)
 
+    def test_no_payment_details_on_any_page(self):
+        login(self.client, self.admin)
+        for name in ADMIN_TABS + WORKLOAD:
+            body = self.client.get(reverse(name)).content.decode()
+            self.assertNotIn('4242', body)
+            self.assertNotIn('tok_ok', body)
 
-class AnalyticsFigureTests(TestCase):
+
+class AggregateTests(Fixture):
+    def test_overview_figures(self):
+        data = business.overview(self.filters())
+        paid = [self.o_ca, self.o_us]
+        revenue = sum(o.subtotal + o.shipping_cost for o in paid)
+        self.assertEqual(kpi(data, 'Net revenue')['value'], revenue)
+        self.assertEqual(kpi(data, 'Orders')['value'], 2)
+        cogs = Decimal('60.00') * 2 + Decimal('10.00')
+        self.assertEqual(kpi(data, 'Gross profit')['value'], revenue - cogs)
+        # prior 30 days: one order -> +100 %
+        self.assertEqual(kpi(data, 'Orders')['delta'], {'value': 100.0, 'dir': 'up', 'tone': 'good', 'kind': 'pct'})
+        # net profit = gross - refunds (excl. tax) - estimates; the refund is one fins line excl. tax
+        refunded = sum(i.amount - i.tax_amount for i in self.refund.items.all())
+        self.assertLess(kpi(data, 'Net profit (estimate)')['value'], revenue - cogs - refunded)
+
+    def test_country_filter_uses_shipping_country(self):
+        ca = business.overview(self.filters(country='CA'))
+        us = business.overview(self.filters(country='US'))
+        self.assertEqual(kpi(ca, 'Orders')['value'], 1)
+        self.assertEqual(kpi(ca, 'Net revenue')['value'], self.o_ca.subtotal + self.o_ca.shipping_cost)
+        self.assertEqual(kpi(us, 'Net revenue')['value'], self.o_us.subtotal + self.o_us.shipping_cost)
+
+    def test_sales_payment_success_counts_declines(self):
+        data = business.sales(self.filters())
+        self.assertEqual(kpi(data, 'Orders')['value'], 2)
+        self.assertEqual(kpi(data, 'Payment success')['value'], 66.7)   # 2 paid of 3 attempts
+
+    def test_refunds_figures(self):
+        data = business.refunds(self.filters())
+        self.assertEqual(kpi(data, 'Refunds requested')['value'], 1)
+        self.assertEqual(kpi(data, 'Amount refunded')['value'], self.refund.amount)
+        self.assertEqual(kpi(data, 'Median time to decide')['value'], 5.0)
+        self.assertEqual(kpi(data, 'Refund rate')['value'], 50.0)       # 1 refund / 2 paid orders
+
+    def test_products_figures(self):
+        data = business.products(self.filters())
+        self.assertEqual(kpi(data, 'Out of stock')['value'], 1)        # snorkel
+        self.assertEqual(kpi(data, 'Below reorder point')['value'], 1)  # mask: 2 left, reorder at 5
+        value = sum(p.stock_quantity * p.cost for p in Product.objects.filter(is_active=True))
+        self.assertEqual(kpi(data, 'Inventory value')['value'], value)
+
+    def test_operations_figures(self):
+        data = business.operations(self.filters())
+        self.assertEqual(kpi(data, 'Shipped')['value'], 1)
+        self.assertEqual(kpi(data, 'Median time to ship')['value'], 10.0)
+        self.assertEqual(kpi(data, 'Shipped on time')['value'], 100.0)
+        self.assertEqual(kpi(data, 'Waiting to ship')['value'], 2)      # the US order and the old one
+
+    def test_pricing_margin_and_suggestions(self):
+        self.assertEqual(pricing.margin_pct(Decimal('100.00'), Decimal('60.00')), 40.0)
+        self.assertIsNone(pricing.margin_pct(Decimal('0.00'), Decimal('1.00')))
+        data = pricing.pricing(self.filters())
+        self.assertEqual(kpi(data, 'Live promotions')['value'], 0)
+
+    def test_workload_queue_and_team(self):
+        mine = workload.my_queue(self.staff, '', self.now)
+        self.assertEqual(kpi(mine, 'Awaiting review')['value'], 0)
+        self.assertEqual(kpi(mine, 'My median time to decide')['value'], 5.0)
+        team = workload.team('7d', '', self.now)
+        self.assertEqual(kpi(team, 'Requests received')['value'], 1)
+        self.assertEqual(kpi(team, 'Team decisions')['value'], 1)
+
+
+class QueryBoundTests(Fixture):
+    """Each tab is a fixed number of aggregate queries, whatever the data size."""
+
+    def test_builders_use_a_fixed_number_of_queries(self):
+        f = self.filters()
+        for build, n in ((business.overview, 7), (business.sales, 4), (business.refunds, 5),
+                         (business.products, 4), (business.operations, 5), (pricing.pricing, 5)):
+            with self.subTest(build=build.__name__), self.assertNumQueries(n):
+                build(f)
+        # promotion results are one more query, only when there are promotions to report on
+        start = self.now - timedelta(days=1)
+        create_sale(self.admin, SaleInput('Live', 10, start, start + timedelta(days=5), [self.fins.pk], None))
+        with self.assertNumQueries(6):
+            pricing.pricing(f)
+        with self.assertNumQueries(5):
+            workload.my_queue(self.staff, '', self.now)
+        with self.assertNumQueries(4):
+            workload.team('30d', '', self.now)
+
+    def test_query_count_does_not_grow_with_orders(self):
+        f = self.filters()
+        with CaptureQueriesContext(connection) as before:
+            business.overview(f)
+        for _ in range(3):
+            buy(self.bob, [Line(self.fins, 1)], US, self.now - timedelta(hours=5))
+        with CaptureQueriesContext(connection) as after:
+            business.overview(f)
+        self.assertEqual(len(before), len(after))
+
+    def test_second_request_is_served_from_cache(self):
+        login(self.client, self.admin)
+        url = reverse('analytics:sales') + '?period=30d'
+        with CaptureQueriesContext(connection) as first:
+            self.client.get(url)
+        with CaptureQueriesContext(connection) as second:
+            response = self.client.get(url)
+        self.assertEqual(len(first) - len(second), 4)
+        self.assertContains(response, 'refreshes every 10 min')
+
+    def test_cache_key_differs_per_filter(self):
+        self.assertNotEqual(self.filters(country='CA').cache_key('sales'),
+                            self.filters(country='US').cache_key('sales'))
+        self.assertNotEqual(self.filters().cache_key('sales'), self.filters().cache_key('refunds'))
+
+
+class CsvTests(Fixture):
+    def test_export_has_every_table_and_is_attachment(self):
+        login(self.client, self.admin)
+        response = self.client.get(reverse('analytics:export', args=['sales']) + '?period=30d')
+        self.assertEqual(response['Content-Type'], 'text/csv; charset=utf-8')
+        self.assertIn('attachment; filename="aria-sales-', response['Content-Disposition'])
+        rows = list(csv.reader(io.StringIO(response.content.decode())))
+        self.assertIn('Sales', rows[0][0])
+        flat = [c for r in rows for c in r]
+        self.assertIn('Test fins', flat)
+
+    def test_formula_like_text_is_neutralised(self):
+        self.assertEqual(csv_cell('=cmd|snorkel'), "'=cmd|snorkel")
+        self.assertEqual(csv_cell('-1+2'), "'-1+2")
+        self.assertEqual(csv_cell(Decimal('-5.5')), '-5.50')   # numbers stay numbers
+        self.assertEqual(csv_cell(None), '')
+
+    def test_product_name_with_formula_is_escaped_in_export(self):
+        login(self.client, self.admin)
+        body = self.client.get(reverse('analytics:export', args=['products'])).content.decode()
+        self.assertIn("'=cmd|snorkel", body)
+        self.assertNotIn(',=cmd|snorkel', body)
+
+
+class SetPriceTests(Fixture):
+    def url(self):
+        return reverse('analytics:set_price', args=[self.fins.pk])
+
+    def post(self, new, expected='100.00', confirm=True):
+        data = {'new_price': new, 'expected_price': expected}
+        if confirm:
+            data['confirm'] = '1'
+        return self.client.post(self.url(), data)
+
     def setUp(self):
-        login(self.client, make_account('boss', 'admin'))
-        self.fins = Product.objects.create(sku='FIN-1', name='Test fins', unit_price=Decimal('50.00'),
-                                           stock_quantity=2, reorder_level=5)
-        self.mask = Product.objects.create(sku='MASK-1', name='Test mask', unit_price=Decimal('20.00'),
-                                           stock_quantity=40, reorder_level=5)
-        Product.objects.create(sku='OLD-1', name='Hidden low item', unit_price=Decimal('1.00'),
-                               stock_quantity=0, reorder_level=5, is_active=False)
-        paid_order('100.00', items=[(self.fins, 2)])
-        paid_order('60.00', status='SHIPPED', items=[(self.mask, 3)])
-        paid_order('40.00', status='DELIVERED', items=[(self.fins, 1)])
-        # not revenue: refunded, failed and unpaid orders
-        paid_order('999.00', status='REFUNDED', items=[(self.mask, 50)])
-        make_order(total_amount=Decimal('500.00'), status='PAYMENT_FAILED')
-        make_order(total_amount=Decimal('700.00'))
+        super().setUp()
+        login(self.client, self.admin)
 
-    def test_figures_match_fixture(self):
-        context = self.client.get(reverse('analytics:dashboard')).context
-        self.assertEqual(context['kpi_revenue'], Decimal('200.00'))
-        self.assertEqual(context['kpi_orders'], 3)
-        self.assertEqual(context['monthly'][-1]['revenue'], Decimal('200.00'))
-        self.assertEqual(len(context['monthly']), 12)
-        self.assertEqual(context['daily_total'], 3)
-        self.assertEqual(context['latest_day']['orders'], 3)
-        by_status = {s['label']: s['orders'] for s in context['by_status']}
-        self.assertEqual(by_status, {'Confirmed': 1, 'Shipped': 1, 'Delivered': 1, 'Refunded': 1,
-                                     'Payment failed': 1, 'Processing': 1})
-        top = [(p['product__name'], p['units']) for p in context['top_products']]
-        self.assertEqual(top, [('Test fins', 3), ('Test mask', 3)])
-        self.assertEqual([p['sku'] for p in context['low_stock']], ['FIN-1'])
+    def test_without_confirmation_nothing_is_saved(self):
+        response = self.post('120.00', confirm=False)
+        self.assertEqual(response.status_code, 200)
+        self.fins.refresh_from_db()
+        self.assertEqual(self.fins.unit_price, Decimal('100.00'))
+        self.assertFalse(PriceChange.objects.exists())
 
-    def test_data_page_shows_the_same_figures(self):
-        response = self.client.get(reverse('analytics:data'))
-        self.assertContains(response, '$200.00 CAD')
-        self.assertContains(response, 'Total · 3 paid orders')
-        self.assertContains(response, 'Test fins')
+    def test_confirmed_change_saves_price_and_audit_row(self):
+        response = self.post('120.00')
+        self.assertRedirects(response, reverse('analytics:pricing'))
+        self.fins.refresh_from_db()
+        self.assertEqual(self.fins.unit_price, Decimal('120.00'))
+        change = PriceChange.objects.get()
+        self.assertEqual((change.old_price, change.new_price, change.changed_by_id, change.source),
+                         (Decimal('100.00'), Decimal('120.00'), self.admin.pk, PriceChange.Source.SET_PRICE))
 
-    def test_refund_figures_are_unavailable_not_invented(self):
-        response = self.client.get(reverse('analytics:dashboard'))
-        self.assertContains(response, 'Unavailable', count=2)
-        self.assertContains(response, 'No refund data yet.')
+    def test_stale_price_is_rejected(self):
+        response = self.post('120.00', expected='95.00')
+        self.assertRedirects(response, self.url())
+        self.fins.refresh_from_db()
+        self.assertEqual(self.fins.unit_price, Decimal('100.00'))
+        self.assertFalse(PriceChange.objects.exists())
 
-    def test_no_payment_data_on_page(self):
-        response = self.client.get(reverse('analytics:dashboard'))
-        self.assertNotContains(response, 'tok_test')
-        self.assertNotContains(response, '4242')
+    def test_negative_price_is_rejected(self):
+        response = self.post('-1.00')
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(PriceChange.objects.exists())
 
-    # aggregates run in the DB: more orders must not add queries (no N+1)
-    def test_query_count_is_bounded(self):
-        url = reverse('analytics:dashboard')
-        with CaptureQueriesContext(connection) as small:
-            self.client.get(url)
-        for _ in range(10):
-            paid_order('10.00', items=[(self.mask, 1)])
-        with CaptureQueriesContext(connection) as large:
-            self.client.get(url)
-        self.assertEqual(len(small), len(large))
-        self.assertLessEqual(len(large), 12)
+    def test_service_rules(self):
+        with self.assertRaises(PricingError):
+            set_price(self.staff, self.fins.pk, Decimal('1.00'), Decimal('100.00'))   # not admin
+        with self.assertRaises(PricingError):
+            set_price(self.admin, self.fins.pk, Decimal('100.00'), Decimal('100.00'))  # unchanged
+        with self.assertRaises(StalePrice):
+            set_price(self.admin, self.fins.pk, Decimal('90.00'), Decimal('99.00'))
+
+
+class CreateSaleTests(Fixture):
+    def setUp(self):
+        super().setUp()
+        login(self.client, self.admin)
+
+    def data(self, **overrides):
+        start = timezone.localtime(self.now) + timedelta(days=1)
+        data = {'name': 'Test sale', 'percent_off': '20', 'starts_at': f'{start:%Y-%m-%dT%H:%M}',
+                'ends_at': f'{start + timedelta(days=7):%Y-%m-%dT%H:%M}', 'scope': 'products',
+                'products': [str(self.fins.pk), str(self.mask.pk)], 'category': '',
+                'submission_key': str(uuid.uuid4()), 'confirm': '1'}
+        data.update(overrides)
+        return data
+
+    def post(self, **overrides):
+        return self.client.post(reverse('analytics:sale_create'), self.data(**overrides))
+
+    def test_percent_must_be_1_to_90(self):
+        for value in ('0', '91'):
+            with self.subTest(percent=value):
+                response = self.post(percent_off=value)
+                self.assertEqual(response.status_code, 400)
+                self.assertContains(response, 'Use 1–90% off.', status_code=400)
+        self.assertFalse(Promotion.objects.exists())
+
+    def test_end_must_be_after_start(self):
+        start = timezone.localtime(self.now) + timedelta(days=2)
+        response = self.post(starts_at=f'{start:%Y-%m-%dT%H:%M}',
+                             ends_at=f'{start - timedelta(days=1):%Y-%m-%dT%H:%M}')
+        self.assertEqual(response.status_code, 400)
+        self.assertFalse(Promotion.objects.exists())
+
+    def test_preview_first_then_confirm_creates_one(self):
+        data = self.data()
+        del data['confirm']
+        response = self.client.post(reverse('analytics:sale_create'), data)
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(response.context['preview'])
+        self.assertFalse(Promotion.objects.exists())
+        response = self.client.post(reverse('analytics:sale_create'), {**data, 'confirm': '1'})
+        self.assertRedirects(response, reverse('analytics:pricing'))
+        promo = Promotion.objects.get()
+        self.assertEqual(promo.percent_off, 20)
+        self.assertEqual(set(promo.products.values_list('pk', flat=True)), {self.fins.pk, self.mask.pk})
+        self.assertEqual(promo.created_by_id, self.admin.pk)
+
+    def test_double_submit_creates_one_sale(self):
+        data = self.data()
+        self.client.post(reverse('analytics:sale_create'), data)
+        self.client.post(reverse('analytics:sale_create'), data)
+        self.assertEqual(Promotion.objects.count(), 1)
+
+    def test_category_scope(self):
+        self.post(scope='category', products=[], category=str(self.fins.category_id))
+        self.assertEqual(Promotion.objects.get().category_id, self.fins.category_id)
+
+    def test_service_rejects_non_admin(self):
+        start = self.now + timedelta(days=1)
+        with self.assertRaises(PricingError):
+            create_sale(self.staff, SaleInput('x', 10, start, start + timedelta(days=1), [self.fins.pk], None))
+
+
+class WorkloadPageTests(Fixture):
+    def test_queue_lists_open_refund_with_risk_for_staff(self):
+        item = self.o_us.items.first()
+        Order.objects.filter(pk=self.o_us.pk).update(status=Order.Status.DELIVERED)
+        refund_services.request_refund(self.bob, Order.objects.get(pk=self.o_us.pk), [(item.pk, 1)],
+                                       'damaged', '', uuid.uuid4())
+        login(self.client, self.staff)
+        response = self.client.get(reverse('analytics:workload'))
+        self.assertContains(response, 'Decide these next')
+        self.assertContains(response, 'RF-')
+
+    def test_unknown_reason_filter_is_ignored(self):
+        login(self.client, self.staff)
+        response = self.client.get(reverse('analytics:team_workload') + '?reason=<script>&period=bogus')
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.context['period'], '7d')
+        self.assertEqual(response.context['reason'], '')

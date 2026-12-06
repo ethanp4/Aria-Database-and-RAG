@@ -1,0 +1,75 @@
+{% extends "analytics/_workload_base.html" %}
+{% load analytics_tags humanize %}
+{% block scope_line %}Today, {{ today|date:"l M j" }} · {{ viewer_name }} · open queue {% if reason %}for one reason{% else %}all reasons{% endif %}{% endblock %}
+{% block body %}
+{# Figma Data Screen 2183:593 My queue #}
+{% include "analytics/_kpis.html" with label="My queue figures" %}
+
+<div class="console-split">
+    <section class="console-card" aria-labelledby="wait-heading">
+        <h2 class="h3" id="wait-heading">How long have open refunds been waiting?</h2>
+        <p class="console-muted">{{ open|intcomma }} open refund{{ open|pluralize }} by time since request · decide within {{ promise }} h</p>
+        {% include "analytics/_chart.html" with spec=charts.waiting chart_id="chart-waiting" table_href="#table-waiting" %}
+        {% if late %}<p class="console-muted">{{ late|intcomma }} refund{{ late|pluralize:" is,s are" }} past 24 h. Decide those first to stay inside the {{ promise }} h promise.</p>{% endif %}
+    </section>
+
+    <section class="console-card" aria-labelledby="next-heading">
+        <h2 class="h3" id="next-heading">Decide these next</h2>
+        <p class="console-muted">Highest risk first, then oldest</p>
+        {% if next %}
+        <ul class="attention-list">
+            {% for n in next %}
+            <li>
+                <div class="attention-list__text">
+                    <a href="{% url 'refunds:staff_detail' n.refund.pk %}">{{ n.refund.reference }} · {{ n.customer }}</a>
+                    <span class="console-muted">{{ n.refund.amount|money }} · {{ n.reason }} · {{ n.hours|floatformat:0 }} h</span>
+                </div>
+                {% include "refunds/_risk_pill.html" with level=n.risk %}
+                <a class="btn btn-secondary" href="{% url 'refunds:staff_detail' n.refund.pk %}">Review<span class="visually-hidden"> {{ n.refund.reference }}</span></a>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}<p class="console-empty">Nothing waiting. Every refund request has a decision.</p>{% endif %}
+        <p class="console-card__actions"><a class="btn btn-primary" href="{% url 'refunds:staff_queue' %}?status=requested&amp;sort=oldest">Open refund queue</a></p>
+    </section>
+</div>
+
+<div class="analytics-three">
+    <section class="console-card" aria-labelledby="why-heading">
+        <h2 class="h3" id="why-heading">Why are shoppers asking?</h2>
+        <p class="console-muted">Open refunds by reason</p>
+        {% if reasons %}
+        <ul class="analytics-meters">
+            {% for r in reasons %}
+            <li><span class="analytics-meters__label">{{ r.label }}</span><span class="analytics-meters__value">{{ r.n|intcomma }}</span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ r.bar }}%"></span></span></li>
+            {% endfor %}
+        </ul>
+        {% else %}<p class="console-empty">No open refunds.</p>{% endif %}
+    </section>
+
+    <section class="console-card" aria-labelledby="risk-heading">
+        <h2 class="h3" id="risk-heading">How risky is the open queue?</h2>
+        <p class="console-muted">Risk score at request</p>
+        <ul class="analytics-meters">
+            {% for r in risk %}
+            <li><span class="analytics-meters__label">{% include "refunds/_risk_pill.html" with level=r.level %}</span><span class="analytics-meters__value">{{ r.n|intcomma }}</span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill analytics-meters__fill--risk-{{ r.level }}" style="width: {{ r.bar }}%"></span></span></li>
+            {% endfor %}
+        </ul>
+        <p class="console-muted">High risk means things like a new account, repeat refunds or an unusual amount. Check order history before approving.</p>
+    </section>
+
+    <section class="console-card" aria-labelledby="mine-heading">
+        <h2 class="h3" id="mine-heading">My decisions this week</h2>
+        <p class="console-muted">{{ week_start|date:"D M j" }} – today</p>
+        <ul class="analytics-outcomes">
+            <li><div><span class="status-badge status-badge--success">Approved</span></div><span class="num">{{ mine.approved_week|intcomma }}</span></li>
+            <li><div><span class="status-badge status-badge--error">Declined</span></div><span class="num">{{ mine.declined_week|intcomma }}</span></li>
+            <li><div><span class="status-badge status-badge--neutral">Approval undone</span></div><span class="num">{{ mine.undone_week|intcomma }}</span></li>
+            <li><div><span class="status-badge status-badge--info">Refund issued</span></div><span class="num">{{ mine.issued_week|intcomma }}</span></li>
+        </ul>
+        <p class="console-muted">Decisions are logged with your name and reason.</p>
+    </section>
+</div>
+{% endblock %}

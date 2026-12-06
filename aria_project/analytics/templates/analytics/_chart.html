@@ -1,0 +1,10 @@
+{# One Plotly chart (static/js/charts.js). The spec travels in json_script (no inline JS). The plot is aria-hidden: screen readers get the summary and the table link. Takes `spec`, `chart_id`, `table_href`. #}
+{{ spec|json_script:chart_id }}
+<figure class="analytics-chart">
+    <div class="analytics-chart__plot" data-chart="{{ chart_id }}" aria-hidden="true"></div>
+    <figcaption>
+        <span class="visually-hidden">{{ spec.summary }} </span>
+        <noscript>Charts need JavaScript. </noscript>
+        <a href="{{ table_href }}">View this chart as a table</a>
+    </figcaption>
+</figure>

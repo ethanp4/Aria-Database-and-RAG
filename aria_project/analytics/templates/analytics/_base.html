@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% load static analytics_tags %}
+{# Admin analytics shell (Figma Data Screen 2178:344 and siblings): heading, section tabs, filters, freshness, CSV export. #}
+{% block title %}{{ tab_title }} · Analytics{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}"><link rel="stylesheet" href="{% static 'css/analytics.css' %}">{% endblock %}
+
+{% block content %}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb">Admin / Analytics</p>
+        <h1>{{ tab_title }}</h1>
+        <p class="console-muted">{{ tab_intro }} All amounts in CAD.</p>
+    </header>
+
+    <nav class="analytics-tabs" aria-label="Analytics sections">
+        <ul>
+            {% for slug, label, url_name in tabs %}
+            <li><a href="{% url url_name %}?{{ query }}"{% if slug == tab %} aria-current="page"{% endif %}>{{ label }}</a></li>
+            {% endfor %}
+        </ul>
+    </nav>
+
+    {% block toolbar %}
+    <form method="get" class="analytics-filters" aria-label="Filter {{ tab_title }}">
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-period">Dates</label>
+                <select id="f-period" name="period">
+                    {% for value, label in periods %}<option value="{{ value }}"{% if filters.period == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="aria-field analytics-filters__date">
+            <div class="aria-field__body">
+                <label for="f-from">From <span class="console-muted">(custom)</span></label>
+                <input id="f-from" type="date" name="from" value="{% if filters.period == 'custom' %}{{ filters.date_from|date:'Y-m-d' }}{% endif %}">
+            </div>
+        </div>
+        <div class="aria-field analytics-filters__date">
+            <div class="aria-field__body">
+                <label for="f-to">To <span class="console-muted">(custom)</span></label>
+                <input id="f-to" type="date" name="to" value="{% if filters.period == 'custom' %}{{ filters.date_to|date:'Y-m-d' }}{% endif %}">
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-compare">Compare with</label>
+                <select id="f-compare" name="compare">
+                    {% for value, label in compares %}<option value="{{ value }}"{% if filters.compare == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="f-country">Shipping country</label>
+                <select id="f-country" name="country">
+                    {% for value, label in countries %}<option value="{{ value }}"{% if filters.country == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="analytics-filters__buttons">
+            <button type="submit" class="btn btn-secondary">Apply</button>
+        </div>
+    </form>
+    {% for error in filters.errors %}<p class="field-error" role="alert">{{ error }}</p>{% endfor %}
+    {% endblock %}
+
+    <div class="analytics-meta">
+        <p class="console-muted mb-0">{% block scope_line %}{{ filters.period_label }} · {{ filters.current.label }} · {{ filters.compare_label }} · {{ filters.country_label }}{% endblock %}</p>
+        <div class="analytics-meta__actions">
+            <p class="console-muted mb-0">Updated {{ generated_at|date:"M j, H:i" }} · refreshes every {{ cache_minutes }} min</p>
+            <a class="btn btn-secondary" href="{% url 'analytics:export' tab %}?{{ query }}">Export CSV<span class="visually-hidden"> of {{ tab_title }}</span></a>
+            <a class="btn btn-link" href="{% url 'analytics:data' %}?tab={{ tab }}&amp;{{ query }}">All charts as tables</a>
+        </div>
+    </div>
+
+    {% block tab %}{% endblock %}
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-basic-dist-min@3.7.0/plotly-basic.min.js" integrity="sha384-XPf/yZU+7YHOOK1zu0qFyjETky28iDlzWu1QBMXPoONR5S4zywnrXdgSClQyPcYb" crossorigin="anonymous" defer></script>
+<script src="{% static 'js/charts.js' %}" defer></script>
+{% endblock %}

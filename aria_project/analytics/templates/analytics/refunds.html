@@ -1,0 +1,100 @@
+{% extends "analytics/_base.html" %}
+{% load analytics_tags humanize %}
+{% block scope_line %}{{ block.super }} · refunds counted on the date requested; money on the date refunded{% endblock %}
+{% block tab %}
+{# Figma Data Screen 2180:441 Refunds & risk #}
+{% url 'analytics:data' as data_url %}
+{% include "analytics/_kpis.html" with label="Refund figures" compare_short=filters.compare_short %}
+
+<div class="console-split">
+    <section class="console-card" aria-labelledby="reasons-heading">
+        <h2 class="h3" id="reasons-heading">Which refund reasons cost Aria the most?</h2>
+        <p class="console-muted">CAD refunded (incl. tax) and number of refunds · {{ filters.period_label }}</p>
+        {% if reasons %}
+        <ul class="analytics-meters">
+            {% for r in reasons %}
+            <li>
+                <span class="analytics-meters__label">{{ r.label }}</span>
+                <span class="analytics-meters__value">{{ r.total|money }} · {{ r.count }} refund{{ r.count|pluralize }}</span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ r.bar }}%"></span></span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}<p class="console-empty">No refunds were paid out in this period.</p>{% endif %}
+    </section>
+
+    <section class="console-card" aria-labelledby="decided-heading">
+        <h2 class="h3" id="decided-heading">How are refunds being decided?</h2>
+        <p class="console-muted">All {{ requested|intcomma }} refund{{ requested|pluralize }} requested · {{ filters.period_label }}</p>
+        <ul class="analytics-outcomes">
+            {% for d in decisions %}
+            <li><div><span class="status-badge status-badge--{{ d.tone }}">{{ d.label }}</span></div><span class="num">{{ d.n|intcomma }} · {% if d.pct is not None %}{{ d.pct|floatformat:0 }}%{% else %}—{% endif %}</span></li>
+            {% endfor %}
+        </ul>
+        <h3 class="analytics-subhead">Risk level at request</h3>
+        <ul class="analytics-outcomes">
+            {% for r in risk %}
+            <li>
+                <div>{% include "refunds/_risk_pill.html" with level=r.level label=r.label %}</div>
+                <span class="num">{{ r.n|intcomma }} · declined {% if r.declined_pct is not None %}{{ r.declined_pct|floatformat:0 }}%{% else %}—{% endif %}</span>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="console-muted">Risk is staff/admin only and never shown to customers.</p>
+    </section>
+</div>
+
+<section class="console-card" aria-labelledby="flags-heading">
+    <div class="console-heading--row">
+        <div>
+            <h2 class="h3" id="flags-heading">Possible duplicate refunds</h2>
+            <p class="console-muted">A refund attempt for items already under a refund · payout held until an admin reviews</p>
+        </div>
+        {% if flags_total %}<span class="status-badge status-badge--warning">{{ flags_total|intcomma }} need{{ flags_total|pluralize:"s," }} review</span>{% endif %}
+    </div>
+    {% if flags %}
+    <div class="console-table-wrap">
+        <table class="console-table">
+            <caption class="visually-hidden">Unreviewed duplicate refund flags, newest first</caption>
+            <thead><tr><th scope="col">Order</th><th scope="col">Customer</th><th scope="col">Matches</th><th scope="col" class="num">Matched amount</th><th scope="col">Why it was flagged</th><th scope="col">Flagged</th></tr></thead>
+            <tbody>
+                {% for fl in flags %}
+                <tr>
+                    <th scope="row"><a href="{% url 'orders:staff_detail' fl.order.pk %}">{{ fl.order.reference }}</a></th>
+                    <td>{{ fl.customer }}</td>
+                    <td>{% if fl.matched %}<a href="{% url 'refunds:staff_detail' fl.matched.pk %}">{{ fl.matched.reference }}</a>{% else %}—{% endif %}</td>
+                    <td class="num">{% if fl.matched %}{{ fl.matched.amount|money }}{% else %}—{% endif %}</td>
+                    <td>{{ fl.reason }}</td>
+                    <td>{{ fl.created_at|date:"M j, H:i" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="console-card__actions"><a class="btn btn-secondary" href="{% url 'refunds:flags' %}">Review duplicate flags</a></p>
+    {% else %}<p class="console-empty">No duplicate refund attempts are waiting for review.</p>{% endif %}
+</section>
+
+<div class="console-split">
+    <section class="console-card" aria-labelledby="rweekly-heading">
+        <h2 class="h3" id="rweekly-heading">Are refund requests rising?</h2>
+        <p class="console-muted">Refunds requested per week · {{ filters.period_label }}</p>
+        {% include "analytics/_chart.html" with spec=charts.weekly chart_id="chart-refunds-weekly" table_href=data_url|add:"?tab=refunds&"|add:query|add:"#table-weekly" %}
+    </section>
+
+    <section class="console-card" aria-labelledby="speed-heading">
+        <h2 class="h3" id="speed-heading">How fast are decisions made?</h2>
+        <p class="console-muted">Time from request to decision · median {% if median is not None %}{{ median }} h{% else %}—{% endif %} · promise {{ promise }} h</p>
+        <ul class="analytics-meters">
+            {% for b in buckets %}
+            <li>
+                <span class="analytics-meters__label">{{ b.label }}</span>
+                <span class="analytics-meters__value">{{ b.n|intcomma }} · {% if b.pct is not None %}{{ b.pct|floatformat:0 }}%{% else %}—{% endif %}</span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if b.late %} analytics-meters__fill--late{% endif %}" style="width: {{ b.pct|default:0 }}%"></span></span>
+            </li>
+            {% endfor %}
+        </ul>
+        <p class="console-card__actions"><a href="{% url 'analytics:team_workload' %}">Team refund workload</a></p>
+    </section>
+</div>
+{% endblock %}

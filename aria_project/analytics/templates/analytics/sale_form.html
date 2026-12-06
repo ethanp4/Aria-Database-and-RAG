@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% load static analytics_tags humanize %}
+{% block title %}Create a sale · Analytics{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}"><link rel="stylesheet" href="{% static 'css/analytics.css' %}">{% endblock %}
+{% block content %}
+{# Figma Data Screen 2210:898 Create a sale. Step 1 checks and previews the margin impact; step 2 (confirm=1) saves the Promotion. #}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb"><a href="{% url 'analytics:pricing' %}">Admin / Pricing &amp; promotions</a> / New sale</p>
+        <h1>Create a sale</h1>
+        <p class="console-muted">Choose what’s discounted and for how long. You’ll see the margin impact before it’s saved.</p>
+    </header>
+
+    <div class="console-split">
+    <form method="post" action="{% url 'analytics:sale_create' %}" class="console-stack" novalidate>
+        {% csrf_token %}
+        {{ form.submission_key }}
+        <input type="hidden" name="pick" value="{{ pick }}">
+        {% if form.non_field_errors %}<div class="alert alert-danger" role="alert">{% for e in form.non_field_errors %}{{ e }} {% endfor %}</div>{% endif %}
+
+        <section class="console-card" aria-labelledby="s1">
+            <h2 class="h3" id="s1">1 · Sale details</h2>
+            <div class="aria-field-group">
+                <div class="aria-field"><div class="aria-field__body">
+                    <label for="{{ form.name.id_for_label }}">{{ form.name.label }}</label>
+                    <input id="{{ form.name.id_for_label }}" name="name" maxlength="120" value="{{ form.name.value|default_if_none:'' }}" required>
+                </div></div>
+                {% for e in form.name.errors %}<p class="field-error" role="alert">{{ e }}</p>{% endfor %}
+            </div>
+            <div class="aria-field-group">
+                <div class="aria-field"><div class="aria-field__body">
+                    <label for="{{ form.percent_off.id_for_label }}">{{ form.percent_off.label }}</label>
+                    <input id="{{ form.percent_off.id_for_label }}" name="percent_off" type="number" min="1" max="90" step="1" inputmode="numeric" value="{{ form.percent_off.value|default_if_none:'' }}" aria-describedby="pct-help" required>
+                </div></div>
+                <p class="form-text" id="pct-help">1–90% off. When several sales cover a product, the biggest discount wins; they never stack.</p>
+                {% for e in form.percent_off.errors %}<p class="field-error" role="alert">{{ e }}</p>{% endfor %}
+            </div>
+        </section>
+
+        <section class="console-card" aria-labelledby="s2">
+            <h2 class="h3" id="s2">2 · What’s on sale</h2>
+            <fieldset>
+                <legend class="visually-hidden">Apply the sale to</legend>
+                <div class="analytics-radios">
+                    {% for radio in form.scope %}<label class="analytics-radio">{{ radio.tag }} {{ radio.choice_label }}</label>{% endfor %}
+                </div>
+            </fieldset>
+            <div class="aria-field-group">
+                <div class="aria-field"><div class="aria-field__body">
+                    <label for="{{ form.category.id_for_label }}">Category <span class="console-muted">(for “A whole category”)</span></label>
+                    {{ form.category }}
+                </div></div>
+                {% for e in form.category.errors %}<p class="field-error" role="alert">{{ e }}</p>{% endfor %}
+            </div>
+            <fieldset aria-describedby="pick-help">
+                <legend class="analytics-legend">Products <span class="console-muted">(for “Chosen products”)</span></legend>
+                <p class="console-muted" id="pick-help">Showing {% if pick == 'slow' %}products with no sale in 60 days{% elif pick == 'all' %}the first {{ choices|length }} products A–Z{% else %}one category{% endif %} · max 100 listed.
+                    Show: <a href="?pick=slow"{% if pick == 'slow' %} aria-current="true"{% endif %}>Not selling</a> ·
+                    <a href="?pick=all"{% if pick == 'all' %} aria-current="true"{% endif %}>All A–Z</a>
+                    {% for c in categories %} · <a href="?pick=category&amp;category={{ c.pk }}"{% if pick == 'category' and pick_category == c.pk|stringformat:'s' %} aria-current="true"{% endif %}>{{ c.name }}</a>{% endfor %}
+                    <br>Switching the list starts the form again.</p>
+                {% if choices %}
+                <ul class="analytics-checklist">
+                    {% for p in choices %}
+                    <li><label><input type="checkbox" name="products" value="{{ p.pk }}"{% if p.pk|stringformat:'s' in selected_ids %} checked{% endif %}> {{ p.name }}</label><span class="console-muted">{{ p.unit_price|money }}{% if p.cost %} · cost {{ p.cost|money }}{% endif %}</span></li>
+                    {% endfor %}
+                </ul>
+                {% else %}<p class="console-empty">No products in this list.</p>{% endif %}
+                {% for e in form.products.errors %}<p class="field-error" role="alert">{{ e }}</p>{% endfor %}
+            </fieldset>
+        </section>
+
+        <section class="console-card" aria-labelledby="s3">
+            <h2 class="h3" id="s3">3 · When</h2>
+            <div class="console-two">
+                <div class="aria-field-group">
+                    <div class="aria-field"><div class="aria-field__body">
+                        <label for="{{ form.starts_at.id_for_label }}">Starts</label>
+                        {{ form.starts_at }}
+                    </div></div>
+                    {% for e in form.starts_at.errors %}<p class="field-error" role="alert">{{ e }}</p>{% endfor %}
+                </div>
+                <div class="aria-field-group">
+                    <div class="aria-field"><div class="aria-field__body">
+                        <label for="{{ form.ends_at.id_for_label }}">Ends</label>
+                        {{ form.ends_at }}
+                    </div></div>
+                    {% for e in form.ends_at.errors %}<p class="field-error" role="alert">{{ e }}</p>{% endfor %}
+                </div>
+            </div>
+            <p class="form-text">Times are in {% now "T" %}.</p>
+        </section>
+
+        <div class="console-actions console-actions--row">
+            <a class="btn btn-secondary" href="{% url 'analytics:pricing' %}">Cancel</a>
+            <button type="submit" class="btn {% if preview %}btn-secondary{% else %}btn-primary{% endif %}">{% if preview %}Check again{% else %}Check margin impact{% endif %}</button>
+            {% if preview %}<button type="submit" name="confirm" value="1" class="btn btn-primary">Save sale</button>{% endif %}
+        </div>
+    </form>
+
+    <aside class="console-stack" aria-label="Expected impact">
+        <section class="console-card" aria-labelledby="impact-heading">
+            <h2 class="h3" id="impact-heading">Margin impact</h2>
+            {% if preview %}
+            <p class="console-muted">At {{ form.cleaned_data.percent_off }}% off · uses each product’s current cost{% if preview.capped %} · first 100 products of the category{% endif %}</p>
+            <ul class="analytics-list">
+                {% for r in preview.rows %}
+                <li><strong>{{ r.product.name }}</strong><span class="console-muted"><s>{{ r.product.unit_price|money }}</s> {{ r.sale_price|money }} · {% if r.margin is not None %}margin {{ r.margin|floatformat:0 }}%{% if r.below_floor %} — below {{ floor }}% floor{% endif %}{% else %}no cost set{% endif %}</span></li>
+                {% endfor %}
+            </ul>
+            {% else %}
+            <p class="console-muted">Fill in the sale and choose “Check margin impact” to see each product’s sale price and margin. Nothing is saved until you choose “Save sale”.</p>
+            {% endif %}
+        </section>
+        {% if preview.below_floor %}
+        <section class="alert alert-warning" role="status">
+            <strong class="alert-title">{{ preview.below_floor|length }} product{{ preview.below_floor|pluralize }} drop{{ preview.below_floor|pluralize:"s," }} below the {{ floor }}% margin floor</strong>
+            Lower the discount or untick {{ preview.below_floor|pluralize:"it,them" }} before you save. You can still save if you mean it.
+        </section>
+        {% endif %}
+    </aside>
+    </div>
+</div>
+{% endblock %}

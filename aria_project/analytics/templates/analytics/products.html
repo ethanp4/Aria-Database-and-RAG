@@ -1,0 +1,77 @@
+{% extends "analytics/_base.html" %}
+{% load analytics_tags humanize %}
+{% block scope_line %}Stock is live · sales velocity uses the last {{ velocity_days }} days · sell-through uses {{ filters.period_label }} ({{ filters.country_label }}){% endblock %}
+{% block tab %}
+{# Figma Data Screen 2181:493 Products & inventory #}
+{% include "analytics/_kpis.html" with label="Product and inventory figures" %}
+
+<section class="console-card" aria-labelledby="restock-heading">
+    <div class="console-heading--row">
+        <div>
+            <h2 class="h3" id="restock-heading">What do we need to restock first?</h2>
+            <p class="console-muted">Products at or below their reorder point, fewest days of cover first</p>
+        </div>
+        <a class="btn btn-secondary" href="{% url 'analytics:export' 'products' %}?{{ query }}">Download reorder list</a>
+    </div>
+    {% if restock %}
+    <div class="console-table-wrap">
+        <table class="console-table">
+            <caption class="visually-hidden">Products to restock, fewest days of cover first</caption>
+            <thead><tr><th scope="col">Product</th><th scope="col">SKU</th><th scope="col">Category</th><th scope="col" class="num">On hand</th><th scope="col" class="num">Sold / week</th><th scope="col" class="num">Days of cover</th><th scope="col">Status</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
+            <tbody>
+                {% for r in restock %}
+                <tr>
+                    <th scope="row">{{ r.name }}</th>
+                    <td>{{ r.sku }}</td>
+                    <td>{{ r.category__name|default:"Uncategorised" }}</td>
+                    <td class="num">{{ r.stock_quantity|intcomma }}</td>
+                    <td class="num">{{ r.per_week|floatformat:1 }}</td>
+                    <td class="num">{% if r.cover is not None %}{{ r.cover|floatformat:1 }}{% else %}no recent sales{% endif %}</td>
+                    <td>{% include "analytics/_stock_badge.html" with status=r.status label=r.status_label %}</td>
+                    <td class="console-nowrap"><a href="{% url 'products:product_edit' r.product_id %}">Edit product<span class="visually-hidden"> {{ r.name }}</span></a></td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="console-muted">Showing {{ restock|length }} of {{ restock_total|intcomma }}{% if restock_capped %}+{% endif %} product{{ restock_total|pluralize }} that need attention · {{ stock.out|intcomma }} out of stock, {{ stock.low|intcomma }} below reorder point</p>
+    {% else %}<p class="console-empty">Every active product is above its reorder point.</p>{% endif %}
+</section>
+
+<div class="console-split">
+    <section class="console-card" aria-labelledby="fast-heading">
+        <h2 class="h3" id="fast-heading">What is selling fastest?</h2>
+        <p class="console-muted">Units sold, last {{ velocity_days }} days</p>
+        {% if fastest %}
+        <ul class="analytics-meters">
+            {% for r in fastest %}
+            <li>
+                <span class="analytics-meters__label">{{ r.name }}</span>
+                <span class="analytics-meters__value">{{ r.units_28|intcomma }} unit{{ r.units_28|pluralize }}</span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ r.bar }}%"></span></span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}<p class="console-empty">Nothing sold in the last {{ velocity_days }} days.</p>{% endif %}
+    </section>
+
+    <section class="console-card" aria-labelledby="shelf-heading">
+        <h2 class="h3" id="shelf-heading">What is sitting on the shelf?</h2>
+        <p class="console-muted">No sale in 60+ days · {{ slow.count|intcomma }} product{{ slow.count|pluralize }} · {{ slow.tied|money_short }} tied up at cost</p>
+        {% if slow.rows %}
+        <div class="console-table-wrap">
+            <table class="console-table">
+                <caption class="visually-hidden">Products with no sale in 60 days, most money tied up first</caption>
+                <thead><tr><th scope="col">Product</th><th scope="col" class="num">On hand</th><th scope="col" class="num">At cost</th><th scope="col" class="num">Last sold</th></tr></thead>
+                <tbody>
+                    {% for r in slow.rows %}
+                    <tr><th scope="row">{{ r.name }}</th><td class="num">{{ r.stock_quantity|intcomma }}</td><td class="num">{{ r.tied|amount }}</td><td class="num">{% if r.last_sold %}{{ r.last_sold|date:"M j, Y" }}{% else %}never{% endif %}</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <p class="console-card__actions"><a class="btn btn-link" href="{% url 'analytics:sale_create' %}?pick=slow">Plan a clearance sale</a></p>
+        {% else %}<p class="console-empty">Every in-stock product sold in the last 60 days.</p>{% endif %}
+    </section>
+</div>
+{% endblock %}

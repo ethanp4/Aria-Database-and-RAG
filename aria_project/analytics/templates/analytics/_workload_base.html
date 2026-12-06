@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% load static analytics_tags %}
+{# Staff refund workload shell (Figma 2183:593 / 2184:635). Tables for every chart are on the page (no admin data page for staff). #}
+{% block title %}Refund workload{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}"><link rel="stylesheet" href="{% static 'css/analytics.css' %}">{% endblock %}
+{% block content %}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb">{% if is_admin_viewer %}Admin{% else %}Staff{% endif %} / Workload</p>
+        <h1>Refund workload</h1>
+        <p class="console-muted">What needs a decision next and how the queue is moving.{% if not is_admin_viewer %} Sales and product analytics are admin-only.{% endif %}</p>
+    </header>
+    <nav class="analytics-tabs" aria-label="Workload views">
+        <ul>
+            <li><a href="{% url 'analytics:workload' %}"{% if view == 'mine' %} aria-current="page"{% endif %}>My queue</a></li>
+            <li><a href="{% url 'analytics:team_workload' %}"{% if view == 'team' %} aria-current="page"{% endif %}>Team workload</a></li>
+        </ul>
+    </nav>
+    <form method="get" class="analytics-filters" aria-label="Filter workload">
+        {% block filters %}{% endblock %}
+        <div class="aria-field">
+            <div class="aria-field__body">
+                <label for="w-reason">Reason</label>
+                <select id="w-reason" name="reason">
+                    <option value="">All reasons</option>
+                    {% for value, label in reasons_choices %}<option value="{{ value }}"{% if reason == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            </div>
+        </div>
+        <div class="analytics-filters__buttons"><button type="submit" class="btn btn-secondary">Apply</button></div>
+    </form>
+    <div class="analytics-meta">
+        <p class="console-muted mb-0">{% block scope_line %}{% endblock %}</p>
+        <p class="console-muted mb-0">Updated {{ generated_at|date:"M j, H:i" }} · refreshes every minute</p>
+    </div>
+    {% block body %}{% endblock %}
+
+    <section class="console-card" aria-labelledby="numbers-heading">
+        <h2 class="h3" id="numbers-heading">The numbers behind the charts</h2>
+        {% for table in tables %}
+        <div class="analytics-inline-table" id="table-{{ table.id }}">
+            <table class="console-mini-table">
+                <caption>{{ table.title }}</caption>
+                <thead><tr>{% for c in table.columns %}<th scope="col"{% if c.kind != 'text' %} class="num"{% endif %}>{{ c.label }}</th>{% endfor %}</tr></thead>
+                <tbody>
+                    {% for row in table.rows %}
+                    <tr>{% for value in row %}{% if forloop.first %}<th scope="row">{{ value }}</th>{% else %}<td class="num">{{ value|cell:'int' }}</td>{% endif %}{% endfor %}</tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endfor %}
+    </section>
+</div>
+{% endblock %}
+{% block extra_js %}
+<script src="https://cdn.jsdelivr.net/npm/plotly.js-basic-dist-min@3.7.0/plotly-basic.min.js" integrity="sha384-XPf/yZU+7YHOOK1zu0qFyjETky28iDlzWu1QBMXPoONR5S4zywnrXdgSClQyPcYb" crossorigin="anonymous" defer></script>
+<script src="{% static 'js/charts.js' %}" defer></script>
+{% endblock %}

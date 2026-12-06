@@ -1,0 +1,75 @@
+{% extends "analytics/_base.html" %}
+{% load analytics_tags humanize %}
+{% block scope_line %}Prices and promotions live in the shop now · margins use each product’s current cost · promotion results: {{ filters.country_label }}{% endblock %}
+{% block tab %}
+{# Figma Data Screen 2209:843 Pricing & promotions #}
+<p class="analytics-primary-actions"><a class="btn btn-primary" href="{% url 'analytics:sale_create' %}">Create sale</a></p>
+{% include "analytics/_kpis.html" with label="Pricing figures" %}
+
+<section class="console-card" aria-labelledby="promo-heading">
+    <h2 class="h3" id="promo-heading">Sales and promotions</h2>
+    <p class="console-muted">Promotions running or ending after the start of {{ filters.period_label }} · results are paid sales of the promoted products during the sale</p>
+    {% if promotions %}
+    <div class="console-table-wrap">
+        <table class="console-table">
+            <caption class="visually-hidden">Promotions and their results</caption>
+            <thead><tr><th scope="col">Promotion</th><th scope="col" class="num">Discount</th><th scope="col">Dates</th><th scope="col">Status</th><th scope="col" class="num">Units</th><th scope="col" class="num">Revenue</th><th scope="col" class="num">Margin</th></tr></thead>
+            <tbody>
+                {% for p in promotions %}
+                <tr>
+                    <th scope="row">{{ p.name }}<span class="analytics-cell-sub">{{ p.scope }}</span></th>
+                    <td class="num">{{ p.percent_off }}% off</td>
+                    <td class="console-nowrap">{{ p.starts_at|date:"M j" }} – {{ p.ends_at|date:"M j, Y" }}</td>
+                    <td>{% if p.status == 'live' %}<span class="status-badge status-badge--success">Live</span>{% elif p.status == 'scheduled' %}<span class="status-badge status-badge--info">Scheduled</span>{% else %}<span class="status-badge status-badge--neutral">{{ p.status_label }}</span>{% endif %}</td>
+                    <td class="num">{% if p.units is not None %}{{ p.units|intcomma }}{% else %}—{% endif %}</td>
+                    <td class="num">{{ p.revenue|money }}</td>
+                    <td class="num">{% if p.margin is not None %}{{ p.margin|floatformat:0 }}%{% else %}—{% endif %}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}<p class="console-empty">No promotions in this period. <a href="{% url 'analytics:sale_create' %}">Create a sale</a>.</p>{% endif %}
+</section>
+
+<div class="console-stack">
+    <section class="console-card" aria-labelledby="prices-heading">
+        <h2 class="h3" id="prices-heading">Set prices</h2>
+        <p class="console-muted">Cost, price and margin per product · lowest margin first · target {{ target }}%, floor {{ floor }}%</p>
+        {% if prices %}
+        <div class="console-table-wrap">
+            <table class="console-table">
+                <caption class="visually-hidden">Products by margin, lowest first</caption>
+                <thead><tr><th scope="col">Product</th><th scope="col" class="num">Cost</th><th scope="col" class="num">Price</th><th scope="col" class="num">Margin</th><th scope="col" class="num">Sells / wk</th><th scope="col">Suggestion</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
+                <tbody>
+                    {% for r in prices %}
+                    <tr>
+                        <th scope="row">{{ r.name }}<span class="analytics-cell-sub">{{ r.sku }}</span></th>
+                        <td class="num">{{ r.cost|amount }}</td>
+                        <td class="num">{{ r.unit_price|amount }}</td>
+                        <td class="num">{% if r.margin is not None %}{{ r.margin|floatformat:0 }}%{% else %}—{% endif %}</td>
+                        <td class="num">{{ r.per_week|floatformat:1 }}</td>
+                        <td><span class="status-badge status-badge--{{ r.tone }}">{{ r.suggestion }}</span></td>
+                        <td class="console-nowrap"><a href="{% url 'analytics:set_price' r.product_id %}">Set price<span class="visually-hidden"> for {{ r.name }}</span></a></td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}<p class="console-empty">No products have a cost yet, so margins can’t be shown. Add costs on the product edit page.</p>{% endif %}
+        {% if counts.no_cost %}<p class="console-muted">{{ counts.no_cost|intcomma }} product{{ counts.no_cost|pluralize }} without a cost {{ counts.no_cost|pluralize:"is,are" }} left out.</p>{% endif %}
+    </section>
+
+    <section class="console-card" aria-labelledby="rules-heading">
+        <h2 class="h3" id="rules-heading">How suggestions are made</h2>
+        <p class="console-muted">Simple rules, no forecasting. You always decide.</p>
+        <ul class="analytics-list analytics-list--cols">
+            <li><strong>Below {{ floor }}% floor</strong><span class="console-muted">Margin under the floor: raise the price or check the cost.</span></li>
+            <li><strong>Raise price</strong><span class="console-muted">Margin under the {{ target }}% target.</span></li>
+            <li><strong>Put on sale</strong><span class="console-muted">Healthy margin but no sale in 28 days and stock on hand.</span></li>
+            <li><strong>Hold</strong><span class="console-muted">Margin at or above target and selling.</span></li>
+        </ul>
+        <p class="console-muted">Every price change is logged with who made it, the old and new price, and when.</p>
+    </section>
+</div>
+{% endblock %}

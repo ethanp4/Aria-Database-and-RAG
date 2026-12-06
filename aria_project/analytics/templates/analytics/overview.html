@@ -1,0 +1,122 @@
+{% extends "analytics/_base.html" %}
+{% load analytics_tags humanize %}
+{% block tab %}
+{# Figma Data Screen 2178:344 Overview #}
+{% url 'analytics:data' as data_url %}
+{% include "analytics/_kpis.html" with label="Business overview figures" compare_short=filters.compare_short %}
+<p class="console-muted analytics-footnote">Net revenue = items + shipping charged, excluding tax, before refunds. Net profit is an <strong>estimate</strong>: it subtracts configured rates for fulfilment, payment fees, staff &amp; overhead and marketing.</p>
+
+<div class="console-split">
+    <section class="console-card" aria-labelledby="monthly-heading">
+        <h2 class="h3" id="monthly-heading">Are we growing year over year?</h2>
+        <p class="console-muted">Net revenue by month, CAD · bars this period, line the same month last year</p>
+        {% include "analytics/_chart.html" with spec=charts.monthly chart_id="chart-monthly" table_href=data_url|add:"?tab=overview&"|add:query|add:"#table-monthly" %}
+        <div class="analytics-callouts">
+            <div><span class="console-muted">Best month</span><strong>{% if best_month %}{{ best_month.label }} · {{ best_month.this_year|money_short }}{% else %}No sales yet{% endif %}</strong></div>
+            <div><span class="console-muted">Ahead of last year</span><strong>{{ ahead }} of {{ month_count }} month{{ month_count|pluralize }}</strong></div>
+        </div>
+    </section>
+
+    <section class="console-card" aria-labelledby="pnl-heading">
+        <h2 class="h3" id="pnl-heading">Where does each dollar go?</h2>
+        <p class="console-muted">Profit and loss, {{ filters.period_label }} · rows marked Estimate use configured rates</p>
+        <table class="analytics-pnl">
+            <caption class="visually-hidden">Profit and loss for the period, CAD</caption>
+            <thead class="visually-hidden"><tr><th scope="col">Line</th><th scope="col">Share of revenue</th><th scope="col">Amount, CAD</th></tr></thead>
+            <tbody>
+                {% for row in pnl %}
+                <tr class="{% if row.total %}is-total{% endif %}{% if forloop.last %} is-net{% endif %}">
+                    <th scope="row">{{ row.label }}{% if row.estimate %} <span class="analytics-estimate">Estimate</span>{% endif %}</th>
+                    <td class="num">{% if row.pct is not None %}{{ row.pct|floatformat:1 }}%{% else %}—{% endif %}</td>
+                    <td class="num">{{ row.amount|amount }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </section>
+</div>
+
+<div class="console-split">
+    <section class="console-card" aria-labelledby="top-heading">
+        <h2 class="h3" id="top-heading">What are customers ordering most?</h2>
+        <p class="console-muted">Top {{ top_products|length }} by units · {{ filters.period_label }}</p>
+        {% if top_products %}
+        <div class="console-table-wrap">
+            <table class="console-table">
+                <caption class="visually-hidden">Top products by units sold</caption>
+                <thead><tr><th scope="col">Product</th><th scope="col" class="num">Units</th><th scope="col" class="num">Revenue</th><th scope="col" class="num">Margin</th>{% if filters.comparison %}<th scope="col" class="num">Units vs {{ filters.compare_short }}</th>{% endif %}</tr></thead>
+                <tbody>
+                    {% for p in top_products %}
+                    <tr>
+                        <th scope="row">{{ p.name }}</th>
+                        <td class="num">{{ p.units|intcomma }}</td>
+                        <td class="num">{{ p.revenue|money }}</td>
+                        <td class="num">{% if p.margin is not None %}{{ p.margin|floatformat:0 }}%{% else %}—{% endif %}</td>
+                        {% if filters.comparison %}<td class="num">{% if p.change %}<span class="analytics-delta analytics-delta--{{ p.change.tone }}">{{ p.change|delta_text }}</span>{% else %}new{% endif %}</td>{% endif %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}<p class="console-empty">No paid orders in this period yet.</p>{% endif %}
+    </section>
+
+    <section class="console-card" aria-labelledby="slow-heading">
+        <h2 class="h3" id="slow-heading">What isn’t selling?</h2>
+        <p class="console-muted">No sale in 60+ days · {{ slow.count|intcomma }} product{{ slow.count|pluralize }} · {{ slow.tied|money_short }} tied up at cost</p>
+        {% if slow.rows %}
+        <ul class="analytics-list">
+            {% for r in slow.rows %}
+            <li><strong>{{ r.name }}</strong><span class="console-muted">{{ r.stock_quantity|intcomma }} on hand · {% if r.last_sold %}last sold {{ r.last_sold|date:"M j, Y" }}{% else %}never sold{% endif %}</span></li>
+            {% endfor %}
+        </ul>
+        <p class="console-card__actions"><a class="btn btn-secondary" href="{% url 'analytics:sale_create' %}?pick=slow">Put slow movers on sale</a></p>
+        {% else %}<p class="console-empty">Every in-stock product sold in the last 60 days.</p>{% endif %}
+    </section>
+</div>
+
+<div class="analytics-three">
+    <section class="console-card" aria-labelledby="cat-heading">
+        <h2 class="h3" id="cat-heading">Which categories make the most profit?</h2>
+        <p class="console-muted">Gross profit and margin · {{ filters.period_label }}</p>
+        {% if categories %}
+        <ul class="analytics-meters">
+            {% for c in categories %}
+            <li>
+                <span class="analytics-meters__label">{{ c.name }}</span>
+                <span class="analytics-meters__value">{{ c.profit|money_short }} · {% if c.margin is not None %}{{ c.margin|floatformat:0 }}%{% else %}—{% endif %}</span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ c.bar }}%"></span></span>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}<p class="console-empty">No sales in this period yet.</p>{% endif %}
+    </section>
+
+    <section class="console-card" aria-labelledby="who-heading">
+        <h2 class="h3" id="who-heading">Who is buying?</h2>
+        <p class="console-muted">Signed-in customers with a paid order · guests not counted</p>
+        <dl class="analytics-mini-kpis">
+            <div><dt>Active</dt><dd>{{ who.active|intcomma }}</dd></div>
+            <div><dt>New accounts</dt><dd>{{ who.new|intcomma }}</dd></div>
+            <div><dt>Repeat rate</dt><dd>{% if who.repeat_rate is not None %}{{ who.repeat_rate|floatformat:0 }}%{% else %}—{% endif %}</dd></div>
+        </dl>
+        <p class="console-muted">{{ who.repeat|intcomma }} customer{{ who.repeat|pluralize }} ordered twice or more this period.</p>
+    </section>
+
+    <section class="console-card" aria-labelledby="attention-heading">
+        <h2 class="h3" id="attention-heading">Needs your attention</h2>
+        <p class="console-muted">Admin oversight · live</p>
+        {% if attention %}
+        <ul class="analytics-attention">
+            {% for a in attention %}
+            <li>
+                <div><strong>{{ a.title }}</strong><span class="console-muted">{{ a.detail }}</span></div>
+                <span class="status-badge status-badge--neutral">{{ a.tag }}</span>
+                <a href="{{ a.url }}">Review<span class="visually-hidden">: {{ a.title }}</span></a>
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}<p class="console-empty">Nothing needs attention right now.</p>{% endif %}
+    </section>
+</div>
+{% endblock %}

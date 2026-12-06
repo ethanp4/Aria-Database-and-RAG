@@ -84,8 +84,20 @@ POLICY = {
     # duplicate-refund flags: admin only (CLAUDE.md "Admin: oversee refunds incl. duplicate flags")
     'refunds:flags': ADMIN,
     'refunds:flag_review': ADMIN,
+    # analytics (Task 5): business tabs, their data tables/CSV and pricing writes are admin only
     'analytics:dashboard': ADMIN,
+    'analytics:sales': ADMIN,
+    'analytics:refunds': ADMIN,
+    'analytics:products': ADMIN,
+    'analytics:pricing': ADMIN,
+    'analytics:operations': ADMIN,
     'analytics:data': ADMIN,
+    'analytics:export': ADMIN,
+    'analytics:sale_create': ADMIN,
+    'analytics:set_price': ADMIN,
+    # refund workload: staff (and admins overseeing refunds); customers 403
+    'analytics:workload': STAFF,
+    'analytics:team_workload': STAFF,
     # chatbot: guests, customers and staff may ask questions (CLAUDE.md roles)
     'chat:ask': PUBLIC,
     # RAG chatbot stream: any signed-in role; sources are role-scoped inside the view
@@ -181,6 +193,8 @@ class UrlGuardTests(TestCase):
             'refunds:staff_decline': [999999],
             'refunds:staff_complete': [999999],
             'refunds:flag_review': [999999],
+            'analytics:export': ['overview'],
+            'analytics:set_price': [self.product.pk],
         }.get(name, [])
         return reverse(name, args=args)
 
