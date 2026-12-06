@@ -6,7 +6,7 @@ from django.core.management import call_command
 
 from accounts.models import Account
 from orders.models import Carrier
-from .models import Category, InventoryMovement, Product
+from .models import AppendOnlyError, Category, InventoryMovement, PriceChange, Product
 
 
 class DashboardTests(TestCase):
@@ -408,6 +408,35 @@ class ProductManagementTests(TestCase):
         product.refresh_from_db()
         self.assertEqual(product.name, 'Updated mug')
         self.assertEqual(product.sku, 'MUG-02')
+
+    def test_price_edit_writes_price_change_audit_row(self):
+        product = Product.objects.create(sku='MUG-01', name='Ceramic mug', unit_price='12.50', stock_quantity=8)
+        response = self.client.post(
+            reverse('products:product_edit', args=[product.product_id]),
+            self.product_data(unit_price='14.00', original_stock='8'),
+        )
+        self.assertRedirects(response, reverse('products:staff_list'))
+        change = PriceChange.objects.get(product=product)
+        self.assertEqual((change.old_price, change.new_price), (Decimal('12.50'), Decimal('14.00')))
+        self.assertEqual(change.source, PriceChange.Source.PRODUCT_EDIT)
+        self.assertEqual(change.changed_by.username, 'product-admin')
+
+    def test_edit_without_price_change_writes_no_audit_row(self):
+        product = Product.objects.create(sku='MUG-01', name='Ceramic mug', unit_price='12.50', stock_quantity=8)
+        self.client.post(reverse('products:product_edit', args=[product.product_id]),
+                         self.product_data(name='Renamed mug', original_stock='8'))
+        self.assertFalse(PriceChange.objects.exists())
+
+    def test_price_change_rows_are_append_only(self):
+        product = Product.objects.create(sku='MUG-01', name='Ceramic mug', unit_price='12.50', stock_quantity=8)
+        self.client.post(reverse('products:product_edit', args=[product.product_id]),
+                         self.product_data(unit_price='14.00', original_stock='8'))
+        change = PriceChange.objects.get()
+        change.new_price = Decimal('1.00')
+        with self.assertRaises(AppendOnlyError):
+            change.save()
+        with self.assertRaises(AppendOnlyError):
+            change.delete()
 
     def test_stock_change_creates_inventory_movement(self):
         product = Product.objects.create(

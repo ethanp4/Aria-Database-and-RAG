@@ -138,3 +138,50 @@ class Promotion(models.Model):
 
     def __str__(self):
         return f'{self.name} ({self.percent_off}% off)'
+
+
+class AppendOnlyError(Exception):
+    pass
+
+
+# audit trail for list-price changes (admin "Set price" and the product edit form):
+# who changed it, from what, to what, and when. Append-only.
+class PriceChange(models.Model):
+    class Source(models.TextChoices):
+        SET_PRICE = 'set_price', 'Set price'
+        PRODUCT_EDIT = 'product_edit', 'Product edit'
+
+    price_change_id = models.BigAutoField(primary_key=True)
+    product = models.ForeignKey(Product, on_delete=models.RESTRICT, related_name='price_changes')
+    old_price = models.DecimalField(max_digits=10, decimal_places=2)
+    new_price = models.DecimalField(max_digits=10, decimal_places=2)
+    changed_by = models.ForeignKey('accounts.Account', on_delete=models.RESTRICT, related_name='+')
+    source = models.CharField(max_length=20, choices=Source.choices)
+    changed_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'price_changes'
+        indexes = [
+            models.Index(fields=['product', '-changed_at'], name='idx_price_changes_product'),
+        ]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(old_price__gte=0) & models.Q(new_price__gte=0),
+                name='price_change_nonneg',
+            ),
+            models.CheckConstraint(
+                condition=models.Q(source__in=['set_price', 'product_edit']),
+                name='price_change_source_valid',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.product_id}: {self.old_price} -> {self.new_price}'
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise AppendOnlyError('Price changes cannot be edited.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise AppendOnlyError('Price changes cannot be deleted.')

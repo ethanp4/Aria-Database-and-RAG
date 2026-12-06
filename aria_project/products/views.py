@@ -11,7 +11,8 @@ from accounts.permissions import ROLE_ADMIN, ROLE_STAFF, current_account, custom
 from cart.forms import AddToCartForm
 from .display import popular_products, with_prices
 from .forms import BrowseFiltersForm, CategoryForm, ProductForm
-from .models import Category, InventoryMovement, Product
+from .models import Category, InventoryMovement, PriceChange, Product
+from .services import record_price_change
 
 
 # at most 10 page links, centred on the current page where possible
@@ -289,6 +290,7 @@ def product_edit_view(request, product_id):
         with transaction.atomic():
             product = Product.objects.select_for_update().get(pk=product.pk)
             locked_stock = product.stock_quantity
+            locked_price = product.unit_price
             form = ProductForm(request.POST, instance=product)
             if form.is_valid():
                 change_qty = form.cleaned_data['stock_quantity'] - locked_stock
@@ -296,6 +298,9 @@ def product_edit_view(request, product_id):
                 update_fields = [f for f in ProductForm.Meta.fields
                                  if f != 'stock_quantity' or change_qty]
                 product.save(update_fields=[*update_fields, 'updated_at'])
+                if product.unit_price != locked_price:
+                    record_price_change(product, locked_price, current_account(request),
+                                        PriceChange.Source.PRODUCT_EDIT)
                 if change_qty:
                     InventoryMovement.objects.create(
                         product=product,
