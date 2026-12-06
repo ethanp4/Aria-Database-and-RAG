@@ -75,6 +75,9 @@ class Refund(models.Model):
             models.Index(fields=['status', '-created_at'], name='idx_refunds_status_created'),
             models.Index(fields=['account', '-created_at'], name='idx_refunds_account_created'),
             models.Index(fields=['created_at'], name='idx_refunds_created'),
+            # console Home: "decided today" and "refunded this quarter"
+            models.Index(fields=['decided_at'], name='idx_refunds_decided'),
+            models.Index(fields=['refunded_at'], name='idx_refunds_refunded'),
         ]
         constraints = [
             models.CheckConstraint(

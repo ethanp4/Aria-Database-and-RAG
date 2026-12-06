@@ -608,3 +608,21 @@ def _mark_order_if_fully_refunded(refund):
     if all(refunded.get(oi_id, 0) >= qty for oi_id, qty in order.items.values_list('pk', 'quantity')):
         order.status = Order.Status.REFUNDED
         order.save(update_fields=['status', 'updated_at'])
+
+
+# --- admin: duplicate refund flags -----------------------------------------------------------
+
+def review_duplicate_flag(flag, actor):
+    """Admin marks a duplicate-refund flag as reviewed. Idempotent: a flag that is already
+    reviewed keeps its first reviewer. Raises PermissionDenied (not admin)."""
+    if actor is None or actor.account_type != ROLE_ADMIN:
+        raise PermissionDenied('Only admins can review duplicate refund flags.')
+    with transaction.atomic():
+        locked = DuplicateRefundFlag.objects.select_for_update().get(pk=flag.pk)
+        if not locked.reviewed:
+            locked.reviewed = True
+            locked.reviewed_by = actor
+            locked.reviewed_at = timezone.now()
+            locked.save(update_fields=['reviewed', 'reviewed_by', 'reviewed_at'])
+            logger.info('duplicate refund flag reviewed: flag=%s actor=%s', locked.pk, actor.pk)
+    return locked
