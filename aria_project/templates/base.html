@@ -3,6 +3,39 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <meta name="theme-color" content="#eef4f6">
+    {% comment %}
+    Theme before first paint (no flash): localStorage['aria-theme'] is auto|light|dark,
+    default auto (follows prefers-color-scheme). Sets data-theme + data-bs-theme on <html>.
+    THEME_COLORS must match --color-bg-page in static/css/aria.css (core/test_theme.py).
+    {% endcomment %}
+    <script>
+    (function () {
+        var THEME_COLORS = { light: '#eef4f6', dark: '#07111a' };
+        var KEY = 'aria-theme';
+        var root = document.documentElement;
+        var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+        function read() {
+            try {
+                var v = window.localStorage.getItem(KEY);
+                return v === 'light' || v === 'dark' ? v : 'auto';
+            } catch (e) { return 'auto'; }
+        }
+        function apply(pref) {
+            var theme = pref === 'auto' ? (media && media.matches ? 'dark' : 'light') : pref;
+            root.setAttribute('data-theme', theme);
+            root.setAttribute('data-bs-theme', theme);
+            root.setAttribute('data-theme-pref', pref);
+            root.style.colorScheme = theme;
+            var meta = document.querySelector('meta[name="theme-color"]');
+            if (meta) { meta.setAttribute('content', THEME_COLORS[theme]); }
+            return theme;
+        }
+        window.AriaTheme = { key: KEY, read: read, apply: apply, media: media };
+        apply(read());
+    })();
+    </script>
     <title>{% block title %}Aria{% endblock %} · Aria</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -10,6 +43,7 @@
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <link rel="stylesheet" href="{% static 'css/aria.css' %}">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous" defer></script>
+    <script src="{% static 'js/theme.js' %}" defer></script>
     {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -48,6 +82,35 @@
                     <input id="nav-search" type="search" name="q" placeholder="Search gear" value="{{ request.GET.q|default:'' }}">
                 </form>
                 {% endif %}
+
+                {# colour theme: Auto / Light / Dark, for every role and guests #}
+                <div class="dropdown aria-theme-menu">
+                    <button class="aria-iconbtn aria-theme-toggle" type="button" data-bs-toggle="dropdown" aria-expanded="false"
+                            aria-label="Colour theme: Auto" data-theme-trigger>
+                        <svg class="aria-theme-icon aria-theme-icon--auto" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg>
+                        <svg class="aria-theme-icon aria-theme-icon--light" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                        <svg class="aria-theme-icon aria-theme-icon--dark" width="24" height="24" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+                    </button>
+                    <ul class="dropdown-menu dropdown-menu-end">
+                        <li><span class="dropdown-item-text small text-body-secondary">Colour theme</span></li>
+                        <li><button class="dropdown-item" type="button" data-theme-choice="auto" aria-pressed="false">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-width="2"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor"/></svg>
+                            Auto (match device)
+                            <svg class="aria-theme-check" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button></li>
+                        <li><button class="dropdown-item" type="button" data-theme-choice="light" aria-pressed="false">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="4" stroke="currentColor" stroke-width="2"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+                            Light
+                            <svg class="aria-theme-check" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button></li>
+                        <li><button class="dropdown-item" type="button" data-theme-choice="dark" aria-pressed="false">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M20.5 14.5A8.5 8.5 0 0 1 9.5 3.5a8.5 8.5 0 1 0 11 11Z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+                            Dark
+                            <svg class="aria-theme-check" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"/></svg>
+                        </button></li>
+                    </ul>
+                    <span class="visually-hidden" role="status" aria-live="polite" data-theme-status></span>
+                </div>
 
                 <div class="dropdown">
                     <button class="aria-iconbtn" type="button" data-bs-toggle="dropdown" aria-expanded="false"

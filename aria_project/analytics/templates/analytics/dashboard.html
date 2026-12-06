@@ -54,11 +54,11 @@
                 <div class="line-chart__y"><span>{{ peak_orders }}</span><span>0</span></div>
                 <div class="line-chart__plot">
                     <svg viewBox="0 0 100 100" preserveAspectRatio="none" focusable="false">
-                        <line x1="0" y1="0" x2="100" y2="0" stroke="#d9d0c1" stroke-width="1" vector-effect="non-scaling-stroke"/>
-                        <line x1="0" y1="50" x2="100" y2="50" stroke="#d9d0c1" stroke-width="1" vector-effect="non-scaling-stroke"/>
-                        <line x1="0" y1="100" x2="100" y2="100" stroke="#d9d0c1" stroke-width="1" vector-effect="non-scaling-stroke"/>
-                        <path d="{{ line_path }}" fill="none" stroke="#0e6e66" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
-                        {% for x, y in line_points %}<path d="M{{ x }} {{ y }} l0 0" stroke="#0e6e66" stroke-width="6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>{% endfor %}
+                        <line x1="0" y1="0" x2="100" y2="0" class="line-chart__grid" stroke-width="1" vector-effect="non-scaling-stroke"/>
+                        <line x1="0" y1="50" x2="100" y2="50" class="line-chart__grid" stroke-width="1" vector-effect="non-scaling-stroke"/>
+                        <line x1="0" y1="100" x2="100" y2="100" class="line-chart__grid" stroke-width="1" vector-effect="non-scaling-stroke"/>
+                        <path d="{{ line_path }}" fill="none" class="line-chart__line" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>
+                        {% for x, y in line_points %}<path class="line-chart__point" d="M{{ x }} {{ y }} l0 0" stroke-width="6" stroke-linecap="round" vector-effect="non-scaling-stroke"/>{% endfor %}
                     </svg>
                     <div class="line-chart__x"><span>{{ day_start|date:"j M" }}</span><span>{{ today|date:"j M" }}</span></div>
                 </div>

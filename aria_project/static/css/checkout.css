@@ -7,7 +7,7 @@
 /* ---------- checkout sub-header: Back + "Secure checkout" ---------- */
 .checkout-subhead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
 .checkout-subhead .text-action { display: inline-flex; }
-.checkout-subhead p { margin: 0; font-size: 14px; color: var(--color-text-secondary); }
+.checkout-subhead p { margin: 0; font-size: var(--text-body-sm); color: var(--color-text-secondary); }
 
 /* ---------- segmented progress (Figma Stepper-progress) ---------- */
 .checkout-progress {
@@ -18,12 +18,12 @@
 .checkout-progress li {
   position: relative; display: flex; align-items: center; gap: 4px; min-height: var(--tap);
   padding: 8px 12px; border-radius: var(--radius-sm);
-  background: var(--color-bg-subtle); color: var(--color-text-secondary); font-size: 14px;
+  background: var(--color-bg-subtle); color: var(--color-text-secondary); font-size: var(--text-body-sm);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .checkout-progress li img { flex: 0 0 auto; width: 12px; height: 12px; }
 .checkout-progress li[aria-current="step"] {
-  background: var(--color-brand-primary); color: var(--color-text-inverse); font-weight: 600;
+  background: var(--color-brand-primary); color: var(--color-text-on-brand); font-weight: 600;
   box-shadow: 0 4px 0 -2px var(--color-brand-primary);
 }
 @media (max-width: 575.98px) {
@@ -36,8 +36,8 @@
 .checkout-card__head h2, .checkout-card__head h3 { flex: 1 1 auto; margin: 0; font-size: 20px; line-height: 28px; }
 .checkout-card p { margin: 0; }
 .checkout-card .aria-field-group + .aria-field-group { margin-top: 8px; }
-.checkout-muted { color: var(--color-text-secondary); font-size: 14px; }
-.checkout-error-text { color: var(--color-error); font-size: 14px; margin: 0; }
+.checkout-muted { color: var(--color-text-secondary); font-size: var(--text-body-sm); }
+.checkout-error-text { color: var(--color-error); font-size: var(--text-body-sm); margin: 0; }
 .checkout-stack { display: flex; flex-direction: column; gap: 24px; min-width: 0; }
 
 
@@ -49,13 +49,13 @@
   background: var(--color-bg-surface); cursor: pointer;
 }
 .checkout-option .form-check-input { float: none; margin: 0; flex: 0 0 auto; }
-.checkout-option:has(input:checked) { border-color: var(--color-brand-primary); background: var(--color-info-bg); }
+.checkout-option:has(input:checked) { border-color: var(--color-brand-primary); background: var(--color-brand-subtle); }
 .checkout-option:focus-within { outline: 3px solid var(--bs-focus-ring-color); outline-offset: 1px; }
 
 /* ---------- order summary aside ---------- */
 .checkout-summary { padding: 24px; gap: 12px; }
-.checkout-summary__title { margin: 0; font-family: var(--font-body); font-weight: 400; font-size: 14px; line-height: 1.5; letter-spacing: 0; }
-.checkout-summary .summary-row { font-size: 14px; padding: 0; }
+.checkout-summary__title { margin: 0; font-family: var(--font-body); font-weight: 400; font-size: var(--text-body-sm); line-height: 1.5; letter-spacing: 0; }
+.checkout-summary .summary-row { font-size: var(--text-body-sm); padding: 0; }
 .checkout-summary .summary-row dd, .checkout-summary .summary-row span:last-child { font-weight: 500; white-space: nowrap; }
 .checkout-summary dl { margin: 0; display: flex; flex-direction: column; gap: 12px; }
 .checkout-summary dt { font-weight: 400; }
@@ -69,7 +69,7 @@
 .checkout-line__thumb {
   flex: 0 0 80px; width: 80px; height: 80px; border-radius: var(--radius-md);
   background: var(--color-bg-subtle); color: var(--color-text-secondary);
-  display: flex; align-items: center; justify-content: center; font-size: 12px; text-align: center;
+  display: flex; align-items: center; justify-content: center; font-size: var(--text-caption); text-align: center;
 }
 .checkout-line__text { flex: 1 1 auto; min-width: 0; }
 .checkout-line__text p { margin: 0; }
@@ -93,7 +93,7 @@
 .order-card__actions .btn { flex: 1 1 0; }
 .order-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 16px; }
 .order-addresses { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 16px; }
-.order-addresses h3 { font-size: 16px; line-height: 28px; margin: 0; }
+.order-addresses h3 { font-size: var(--text-body); line-height: 28px; margin: 0; }
 .order-addresses address, .order-addresses p { margin: 0; }
 .order-processing { display: flex; align-items: center; gap: 16px; }
 .order-processing .aria-spinner { flex: 0 0 auto; width: 32px; height: 32px; }
@@ -103,16 +103,16 @@
 .refund-steps a {
   display: inline-flex; align-items: center; min-height: var(--tap); padding: 0 12px;
   border-radius: var(--radius-pill); background: var(--color-bg-subtle); color: var(--color-text-secondary);
-  font-size: 16px; text-decoration: none;
+  font-size: var(--text-body); text-decoration: none;
 }
 .refund-steps a:hover { color: var(--color-brand-primary); }
-.refund-steps a[aria-current="step"] { background: var(--color-brand-primary); color: var(--color-text-inverse); }
+.refund-steps a[aria-current="step"] { background: var(--color-brand-primary); color: var(--color-text-on-brand); }
 .refund-card { padding: 24px; gap: 16px; }
 .refund-card h2 { font-size: 20px; line-height: 28px; }
 .refund-card p { margin: 0; }
 .refund-human {
   display: flex; gap: 12px; align-items: flex-start; padding: 16px 24px;
-  background: var(--color-info-bg); border-radius: var(--radius-sm); color: var(--color-brand-primary);
+  background: var(--color-info-bg); border-radius: var(--radius-sm); color: var(--color-info);
 }
 .refund-human img { flex: 0 0 auto; margin-top: 2px; }
 .refund-human p { margin: 0; }
@@ -121,7 +121,7 @@
 .refund-next p { margin: 0; font-weight: 600; }
 .refund-item-check {
   display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 12px 16px; margin: 0;
-  border: 1px solid var(--color-brand-primary); border-radius: var(--radius-sm); background: var(--color-info-bg); cursor: pointer;
+  border: 1px solid var(--color-brand-primary); border-radius: var(--radius-sm); background: var(--color-brand-subtle); cursor: pointer;
 }
 .refund-item-check .form-check-input { float: none; margin: 0; flex: 0 0 auto; }
 .refund-actions { display: flex; flex-direction: column; gap: 12px; align-items: stretch; max-width: 340px; }
