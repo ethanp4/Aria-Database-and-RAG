@@ -20,7 +20,7 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 - Real email provider (console backend today).
 - ~~Rate-limit `orders:lookup`~~ done; production shares the counters through `DatabaseCache` and reads the client IP behind a trusted proxy (`ARIA_TRUSTED_PROXY_HOPS`, Task 10). ~~`Cache-Control: no-store` on the guest order page~~ done (security review L1).
 - Decide retention for guest contact/address data (Phase 5).
-- Back + resubmit of a stale checkout page after a decline lands on the failed order instead of a fresh checkout.
+- ~~Back + resubmit of a stale checkout page after a decline lands on the failed order instead of a fresh checkout.~~ done (Task 17): the stale token shows a fresh checkout with neutral wording.
 
 ## Scale
 - Staff order list runs COUNT(*) on every page load; switch to keyset/next-prev paging near the 1M orders/month target.

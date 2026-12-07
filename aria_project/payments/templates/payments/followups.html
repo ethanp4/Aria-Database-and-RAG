@@ -15,7 +15,7 @@
 
     <section class="console-card" aria-labelledby="void-heading">
         <h2 class="h3" id="void-heading">Authorization not released · {{ void_failed_count.0|intcomma }}{% if void_failed_count.1 %}+{% endif %}</h2>
-        <p class="console-muted">The order was not confirmed, but releasing the card authorization failed. The hold may still be on the customer's card until the provider lets it expire.</p>
+        <p class="console-muted">The order was not confirmed, but releasing the card authorization failed. The hold may still be on the customer's card until the provider lets it expire. It can also mean the money was actually captured (for example a crash after capture, before the order was saved), so check the payment with the gateway before retrying the void and reconcile if it was charged.</p>
         {% if void_failed %}
         <div class="console-table-wrap">
             <table class="console-table">
