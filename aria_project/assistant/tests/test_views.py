@@ -22,7 +22,7 @@ from orders.models import Order, OrderItem
 from orders.tests.test_views import login
 from products.models import Product
 
-from .factories import BCD_CHART, WETSUIT_CHART, family, product
+from .factories import BCD_CHART, WETSUIT_CHART, category, family, product
 
 ASK = reverse('assistant:ask')
 FIGMA_QUESTION = 'Which wetsuit fits 178 cm, 75 kg?'
@@ -260,6 +260,8 @@ class BrowseTests(AssistantTestCase):
         # the catalogue only has tank accessories, which are not cylinders
         product('TB-1', 'Tank banger')
         product('TPT-1', 'Tank pressure transmitter')
+        product('TS-1', 'Cam band tank strap')  # an accessory nobody listed as an exception
+        product('TV-1', 'Tank valve protector')
         answer = answer_of(ask(self.client, 'what type of oxygen tanks do you sell here'))
         self.assertEqual(answer['kind'], 'answer')
         self.assertEqual(answer['products'], [])
@@ -270,10 +272,26 @@ class BrowseTests(AssistantTestCase):
         self.assertNotIn('Tank banger', text)
 
     def test_oxygen_tanks_list_the_cylinders_the_catalogue_has(self):
-        cylinder = product('AL80', 'Aluminium 80 scuba cylinder', price='329.00')
+        # cylinders are recognised by their category, not by name
+        cylinder = product('AL80', 'Aluminium 80', price='329.00', category=category('Tanks & Cylinders'))
+        product('TS-2', 'Tank strap')
         answer = answer_of(ask(self.client, 'what type of oxygen tanks do you sell here'))
         self.assertEqual([row['id'] for row in answer['products']], [cylinder.pk])
         self.assertIn('not pure oxygen', answer['note'])
+
+    def test_a_named_tank_accessory_is_a_product_search(self):
+        transmitter = product('TPT-2', 'Tank pressure transmitter', category=category('Dive Computers & Instruments'))
+        answer = answer_of(ask(self.client, 'do you sell tank pressure transmitters'))
+        self.assertEqual(answer['kind'], 'answer')
+        self.assertEqual([row['id'] for row in answer['products']], [transmitter.pk])
+        self.assertNotIn('scuba cylinders', json.dumps(answer))
+
+    def test_a_tank_accessory_aria_does_not_stock_is_not_a_cylinder_answer(self):
+        answer = answer_of(ask(self.client, 'do you sell tank straps'))
+        self.assertEqual(answer['products'], [])
+        self.assertNotIn('scuba cylinders', json.dumps(answer))
+        self.assertIn('tank straps', answer['title'])
+        self.assertTrue(answer['human'])
 
     def test_tank_words_in_a_compatibility_question_still_check_compatibility(self):
         answer = answer_of(ask(self.client, 'Which BCD works with twin tanks?'))

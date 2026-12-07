@@ -26,6 +26,7 @@ import math
 import re
 from dataclasses import dataclass
 
+from django.db.models import Q
 from django.urls import reverse
 
 from orders.pricing import current_prices
@@ -50,8 +51,11 @@ TYPE_NAMES = {
     'smb': r'marker buoy',
     'cutter': r'\mknife\M|\mcutter\M',
     'hose': r'\mhose\M',
-    # cylinders, not tank accessories ("Tank banger", "Tank pressure transmitter")
-    'tank': r'\mcylinders?\M|\mtanks?\M(?!\s+(?:banger|pressure))',
+}
+# types recognised by their category instead of their name: a scuba cylinder is whatever sits in a
+# tanks/cylinders category, so tank accessories ("Tank banger", "Tank strap") never count as one
+TYPE_CATEGORIES = {
+    'tank': r'\m(?:tanks?|cylinders?)\M',
 }
 TYPE_LABELS = {
     'wetsuit': 'wetsuits', 'bcd': 'BCDs', 'regulator': 'regulators', 'fins': 'fins', 'mask': 'masks',
@@ -216,11 +220,28 @@ def thickness_for(temp_c):
 # --- catalogue reads ---------------------------------------------------------------------
 
 def find_products(types, limit=MAX_PRODUCTS):
-    """Active products of the given types, by name. One query."""
-    patterns = [TYPE_NAMES[t] for t in types if t in TYPE_NAMES]
-    if not patterns:
+    """Active products of the given types: by name (TYPE_NAMES) or by category (TYPE_CATEGORIES). One query."""
+    names = [TYPE_NAMES[t] for t in types if t in TYPE_NAMES]
+    categories = [TYPE_CATEGORIES[t] for t in types if t in TYPE_CATEGORIES]
+    if not names and not categories:
         return []
-    return list(Product.objects.filter(is_active=True, name__iregex='|'.join(f'(?:{p})' for p in patterns))
+    match = Q()
+    if names:
+        match |= Q(name__iregex='|'.join(f'(?:{p})' for p in names))
+    if categories:
+        match |= Q(category__name__iregex='|'.join(f'(?:{p})' for p in categories))
+    return list(Product.objects.filter(match, is_active=True)
+                .select_related('category').order_by('name', 'product_id')[:limit])
+
+
+def find_by_name(phrase, limit=MAX_PRODUCTS):
+    """Active products whose name contains the phrase, last word singular ('tank straps' -> 'tank strap')."""
+    words = phrase.lower().split()
+    if not words:
+        return []
+    if len(words[-1]) > 3 and words[-1].endswith('s') and not words[-1].endswith('ss'):
+        words[-1] = words[-1][:-1]
+    return list(Product.objects.filter(is_active=True, name__icontains=' '.join(words))
                 .select_related('category').order_by('name', 'product_id')[:limit])
 
 

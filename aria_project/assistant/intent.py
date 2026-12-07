@@ -12,6 +12,8 @@ parse(text) -> Question:
     valve         'din' | 'yoke' | None (the shopper's tank valve)
     twin          the shopper mentioned twin cylinders
     oxygen        the shopper said "oxygen" or "O2" (as in "oxygen tank")
+    accessory     a tank accessory named in the question ("tank pressure transmitters"), or None;
+                  then 'tank' (a cylinder) is not one of the types
     policy        the question names a store-policy or service topic (returns, refunds, shipping,
                   warranty, cancelling, tax, privacy, account): it goes to the policy chatbot even
                   when it names gear ("can I return a wetsuit?"), unless body measurements or a
@@ -102,6 +104,13 @@ _VALVE_DIN = re.compile(r'\bdin\b', re.I)
 _VALVE_YOKE = re.compile(r'\b(?:yoke|int|a-clamp)\b', re.I)
 _TWIN = re.compile(r'\b(?:twin\w*|doubles|sidemount)\b', re.I)
 _OXYGEN = re.compile(r'\b(?:oxygen|o2)\b', re.I)
+# "tank" followed by a noun names an accessory ("tank pressure transmitter", "tank straps"), not a
+# cylinder; function words after it ("tanks do you sell", "tanks for sale") don't
+_FUNCTION = (r'(?:do|does|did|you|your|are|is|was|were|for|in|with|that|this|these|those|and|or|to|on|at|of'
+             r'|from|here|there|please|available|like|i|we|they|it|can|could|would|should|will|have|has'
+             r'|sell|sold|carry|stock|stocked|now|today|right|any)')
+_ACCESSORY = re.compile(r'\b(tanks?|cylinders?)\s+(?!' + _FUNCTION + r'\b)([a-z]+)(?:\s+(?!' + _FUNCTION
+                        + r'\b)([a-z]+))?', re.I)
 
 INCH = 2.54
 POUND = 0.45359237
@@ -118,6 +127,7 @@ class Question:
     valve: str | None = None
     twin: bool = False
     oxygen: bool = False
+    accessory: str | None = None
     policy: bool = False
     limit: str | None = None
 
@@ -201,6 +211,10 @@ def parse(text):
         question.valve = 'yoke'
     question.twin = bool(_TWIN.search(text))
     question.oxygen = bool(_OXYGEN.search(text))
+    accessory = _ACCESSORY.search(text)
+    if accessory:
+        question.accessory = ' '.join(part.lower() for part in accessory.groups() if part)
+        question.types = [t for t in question.types if t != 'tank']
 
     wants = {name for name, pattern in _WANTS.items() if pattern.search(text)}
     if question.measurements:

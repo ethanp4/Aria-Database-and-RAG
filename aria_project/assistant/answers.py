@@ -383,9 +383,11 @@ def _compat_answer(question, types, product, can_shop):
                  refine=True)
 
 
-def _list_answer(question, types, product, can_shop):
-    items = [product] if product is not None else catalogue.find_products(types)
-    label = catalogue.TYPE_LABELS.get(types[0], 'products') if types else 'products'
+def _list_answer(question, types, product, can_shop, items=None, label=None):
+    """items/label: a name search ("tank pressure transmitters") instead of a gear type."""
+    if items is None:
+        items = [product] if product is not None else catalogue.find_products(types)
+    label = label or (catalogue.TYPE_LABELS.get(types[0], 'products') if types else 'products')
     oxygen_note = NOT_OXYGEN if question.oxygen and 'tank' in types else ''
     if not items:
         return _base('answer', eyebrow='Ask Aria · Answer', title=f'No {label} in the catalogue',
@@ -450,6 +452,10 @@ def _type_of(product):
         # the DB patterns use Postgres word boundaries; \m/\M -> \b for Python
         if re.search(pattern.replace(r'\m', r'\b').replace(r'\M', r'\b'), product.name, re.I):
             return key
+    category = product.category.name if product.category_id else ''
+    for key, pattern in catalogue.TYPE_CATEGORIES.items():
+        if re.search(pattern.replace(r'\m', r'\b').replace(r'\M', r'\b'), category, re.I):
+            return key
     return None
 
 
@@ -477,6 +483,10 @@ def compose(text, *, account=None, product=None, can_shop=True):
         types = [t for t in types if t != 'tank']
     if question.types and product is not None and _type_of(product) not in question.types:
         product = None  # the question is about another kind of gear than the page's product
+    if question.accessory and not question.types:
+        # a named tank accessory: a plain product-name search, never the cylinder answer
+        return _list_answer(question, [], None, can_shop, items=catalogue.find_by_name(question.accessory),
+                            label=question.accessory)
     catalogue_question = bool(types) and bool(question.wants)
     if not catalogue_question and (question.measurements or question.water_temp_c is not None):
         catalogue_question = True

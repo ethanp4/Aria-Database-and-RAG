@@ -163,3 +163,12 @@ class BrowseIntentTests(SimpleTestCase):
         self.assertEqual(q.types, ['fins'])
         self.assertEqual(q.wants, {'search'})
         self.assertFalse(parse('show me fins').oxygen)
+
+    def test_tank_followed_by_a_noun_is_an_accessory(self):
+        q = parse('do you sell tank pressure transmitters')
+        self.assertEqual(q.accessory, 'tank pressure transmitters')
+        self.assertNotIn('tank', q.types)
+        self.assertEqual(parse('do you sell tank straps?').accessory, 'tank straps')
+        for text in ('what type of oxygen tanks do you sell here', 'any tanks for sale', 'Which BCD works with twin tanks?'):
+            with self.subTest(text=text):
+                self.assertIsNone(parse(text).accessory)
