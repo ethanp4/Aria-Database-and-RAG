@@ -11,6 +11,10 @@ parse(text) -> Question:
     wants         subset of {'size', 'thickness', 'stock', 'price', 'compat', 'search'}
     valve         'din' | 'yoke' | None (the shopper's tank valve)
     twin          the shopper mentioned twin cylinders
+    policy        the question names a store-policy or service topic (returns, refunds, shipping,
+                  warranty, cancelling, tax, privacy, account): it goes to the policy chatbot even
+                  when it names gear ("can I return a wetsuit?"), unless body measurements or a
+                  water temperature make it a sizing question
     limit         a topic Aria can't check (Figma feature card 2104:26), or None:
                   'certification' | 'medical' | 'dive_plan' | 'service_history' | 'other_sites'
 """
@@ -72,6 +76,12 @@ _WANTS = {
                             re.I),
 }
 
+# store-policy and service words: these questions belong to the policy documents, not the catalogue
+_POLICY = re.compile(
+    r'\b(?:return(?:s|ed|ing)?|refund\w*|exchang\w*|warrant\w*|guarantee\w*|ship(?:s|ped|ping)?'
+    r'|deliver\w*|postage|cancel\w*|tax(?:es)?|gst|hst|pst|privacy|personal (?:data|information)'
+    r'|accounts?|passwords?|order status|tracking|money back|send (?:it |them )?back)\b', re.I)
+
 _NUM = r'(\d{1,3}(?:\.\d{1,2})?)'
 _CM = re.compile(_NUM + r'\s*cm\b', re.I)
 _LABELLED = re.compile(r'\b(chest|waist|height|torso)\s*(?:is|of|:|=|measurement)?\s*' + _NUM
@@ -103,6 +113,7 @@ class Question:
     wants: set = field(default_factory=set)
     valve: str | None = None
     twin: bool = False
+    policy: bool = False
     limit: str | None = None
 
 
@@ -195,7 +206,9 @@ def parse(text):
     # "fits a yoke valve" is compatibility, not sizing, when nothing body-related was given
     if 'compat' in wants and not question.measurements and not re.search(r'\bsiz', text, re.I):
         wants.discard('size')
-    if question.types and not wants:
+    question.policy = (bool(_POLICY.search(text)) and not question.measurements
+                       and question.water_temp_c is None)
+    if question.types and not wants and not question.policy:
         wants.add('search')
     question.wants = wants
     return question

@@ -186,6 +186,20 @@ class ScopeTests(AssistantTestCase):
         self.assertEqual(answer_of(ask(self.client, 'What is your returns policy?'))['kind'], 'policy')
 
 
+    def test_policy_words_beat_a_gear_noun(self):
+        # E2E A1: "return a wetsuit" listed wetsuit stock instead of the return policy
+        login(self.client, account('cust-pol2'))
+        for text in ('how long do I have to return a wetsuit?', 'can I return a wetsuit',
+                     'does shipping cost extra for fins'):
+            with self.subTest(text=text):
+                self.assertEqual(answer_of(ask(self.client, text))['kind'], 'policy')
+
+    def test_sizing_question_stays_in_the_catalogue(self):
+        login(self.client, account('cust-pol3'))
+        answer = answer_of(ask(self.client, 'which wetsuit size for 178 cm 75 kg'))
+        self.assertNotEqual(answer['kind'], 'policy')
+
+
 class OrderStatusTests(AssistantTestCase):
     def make_order(self, owner):
         order = Order.objects.create(

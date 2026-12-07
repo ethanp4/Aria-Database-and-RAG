@@ -86,6 +86,26 @@ class WantsTests(SimpleTestCase):
         self.assertEqual(parse('Do you ship to BC?').types, [])
 
 
+class PolicyTopicTests(SimpleTestCase):
+    """Store-policy words win over a gear noun; only fit/size/stock/price/compat stay catalogue."""
+
+    def test_policy_words_with_gear_are_policy_not_search(self):
+        for text in ('how long do I have to return a wetsuit?', 'can I return a wetsuit',
+                     'does shipping cost extra for fins', 'Is there a warranty on this regulator?',
+                     'can I exchange my BCD', 'cancel my fins order', 'do you charge tax on masks',
+                     'I want a refund for my dive computer', 'how long does delivery of a BCD take'):
+            with self.subTest(text=text):
+                q = parse(text)
+                self.assertTrue(q.policy)
+                self.assertNotIn('search', q.wants)
+
+    def test_catalogue_questions_are_not_policy(self):
+        for text in ('which wetsuit size for 178 cm 75 kg', 'Which BCDs are in stock?',
+                     'How much is the dive torch?', 'Will the first stage fit a yoke valve?', 'show me fins'):
+            with self.subTest(text=text):
+                self.assertFalse(parse(text).policy)
+
+
 class LimitTests(SimpleTestCase):
     """Feature card 2104:26 "Aria can't check, so it won't guess"."""
 

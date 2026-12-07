@@ -448,6 +448,9 @@ def compose(text, *, account=None, product=None, can_shop=True):
         if account.account_type == ROLE_CUSTOMER and order_records.is_status_question(text):
             return _orders(text, account)
         return _base('policy')
+    if question.policy:
+        # "can I return a wetsuit?" is a returns question, not a wetsuit listing (E2E A1)
+        return _base('policy') if signed_in else _out_of_scope(False, other_sites=False)
 
     types = question.types or ([_type_of(product)] if product is not None and _type_of(product) else [])
     if question.types and product is not None and _type_of(product) not in question.types:
