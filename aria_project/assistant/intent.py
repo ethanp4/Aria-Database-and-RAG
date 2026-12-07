@@ -39,11 +39,18 @@ TYPES = {
 _TYPES = {key: re.compile(pattern, re.I) for key, pattern in TYPES.items()}
 
 LIMITS = (
-    ('other_sites', r'\b(?:amazon|ebay|walmart|costco|competitors?|elsewhere|price[- ]match\w*|reviews?)\b'
+    # narrowed so ordinary shopping questions still get answers: "reviews" means product reviews
+    # (not "review my order"), "qualified" is about the diver (not "qualify for the sale"), and
+    # "heart" is a condition (not a "heart-rate computer")
+    ('other_sites', r'\b(?:amazon|ebay|walmart|costco|competitors?|elsewhere|price[- ]match\w*|reviews)\b'
+                    r'|\b(?:read|any|good|bad|a) review\b|\breviews? (?:say|said|says)\b'
                     r'|\bother (?:sites?|shops?|stores?|websites?|retailers?)\b'),
-    ('certification', r'\b(?:certif\w*|c-?cards?|padi|naui|ssi|open water (?:course|diver)|qualif\w*|licen[cs]e)\b'),
-    ('medical', r'\b(?:medical\w*|medicine|medication|fit(?:ness)? (?:to|for) div\w*|asthma\w*|pregnan\w*|heart'
-                r'|blood pressure|diabet\w*|doctor|health|surgery|epilep\w*|clinician)\b'),
+    ('certification', r'\b(?:certif\w*|c-?cards?|padi|naui|ssi|open water (?:course|diver)|licen[cs]e)\b'
+                      r'|\b(?:am i|are we|is (?:she|he)|i\'m|i am) qualified\b'
+                      r'|\bqualif\w* (?:to|for) (?:dive|diving)\b|\bdiv\w* qualifications?\b'),
+    ('medical', r'\b(?:medical\w*|medicine|medication|fit(?:ness)? (?:to|for) div\w*|asthma\w*|pregnan\w*'
+                r'|heart (?:condition|problems?|disease|issues?|attack|surgery)|blood pressure|diabet\w*'
+                r'|doctor|health|surgery|epilep\w*|clinician)\b'),
     ('dive_plan', r'\b(?:dive plan\w*|plan(?:ning)? (?:a|my) dive|deco(?:mpression)?|no-?deco\w*|ndl|how deep'
                   r'|depth limit|safe (?:to|for) div\w*|(?:safe|suitable|ok|okay|good|rated) (?:for|at|to) (?:an? )?\d+\s*m'
                   r'|dive to \d+|gas plan\w*|nitrox mix\w*)\b'),

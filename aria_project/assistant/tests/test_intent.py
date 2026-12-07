@@ -106,3 +106,22 @@ class LimitTests(SimpleTestCase):
     def test_fit_question_is_not_medical(self):
         self.assertIsNone(parse('Which wetsuit fits 178 cm, 75 kg?').limit)
         self.assertIsNone(parse('What fits a yoke valve?').limit)
+
+    def test_ordinary_shopping_words_are_not_refused(self):
+        for text in ('Does this qualify for the sale?', 'Do these fins qualify for free shipping?',
+                     'Do you sell a heart-rate computer?', 'Can you review my order?',
+                     'I want to review my cart before checkout'):
+            with self.subTest(text=text):
+                self.assertIsNone(parse(text).limit)
+
+    def test_narrowed_topics_are_still_refused(self):
+        cases = {
+            'Am I qualified to dive at night?': 'certification',
+            'Which dive qualifications do I need?': 'certification',
+            'I have a heart condition, can I use this regulator?': 'medical',
+            'Is the reef BCD good? Any reviews?': 'other_sites',
+            'What do customer reviews say?': 'other_sites',
+        }
+        for text, limit in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(parse(text).limit, limit)

@@ -395,7 +395,9 @@ def _list_answer(question, types, product, can_shop):
         if family:
             sizes = ', '.join(f"{f['size']} ({f['stock_label'].lower()})" for f in in_stock) or 'none'
             prices = sorted({f['price'] for f in facts})
-            price = f"${prices[0]} CAD" if len(prices) == 1 else f"${prices[0]}–${prices[-1]} CAD"
+            currency = facts[0]['currency']
+            price = (f"${prices[0]} {currency}" if len(prices) == 1
+                     else f"${prices[0]}–${prices[-1]} {currency}")
             cards.append(_card(_family_name(members), f'Sizes in stock: {sizes}', f'Price: {price}'
                                + (' · on sale' if any(f['on_sale'] for f in facts) else '')))
             shown.append(in_stock[0] if in_stock else facts[0])
