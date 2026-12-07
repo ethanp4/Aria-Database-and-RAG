@@ -166,10 +166,10 @@
     </div>
 </div>
 
-{% if can_approve %}{% include "console/_confirm_dialog.html" with dialog_id="approve-dialog" form_id="approve-form" title="Approve "|add:refund.reference|add:"?" text=actions.approve.text button=actions.approve.button %}{% endif %}
-{% if can_decline %}{% include "console/_confirm_dialog.html" with dialog_id="decline-dialog" form_id="decline-form" title="Decline "|add:refund.reference|add:"?" text=actions.decline.text button=actions.decline.button tone="danger" reason=True %}{% endif %}
-{% if can_complete %}{% include "console/_confirm_dialog.html" with dialog_id="complete-dialog" form_id="complete-form" title="Issue refund "|add:refund.reference|add:"?" text=actions.complete.text button=actions.complete.button %}{% endif %}
-{% if can_undo %}{% include "console/_confirm_dialog.html" with dialog_id="undo-dialog" form_id="undo-form" title="Undo the approval of "|add:refund.reference|add:"?" text=actions.undo.text button=actions.undo.button %}{% endif %}
+{% if can_approve %}{% include "console/_confirm_dialog.html" with dialog_id="approve-dialog" form_id="approve-form" summary=dialog_summary title="Approve "|add:refund.reference|add:"?" text=actions.approve.text button=actions.approve.button %}{% endif %}
+{% if can_decline %}{% include "console/_confirm_dialog.html" with dialog_id="decline-dialog" form_id="decline-form" summary=dialog_summary title="Decline "|add:refund.reference|add:"?" text=actions.decline.text button=actions.decline.button tone="danger" reason=True %}{% endif %}
+{% if can_complete %}{% include "console/_confirm_dialog.html" with dialog_id="complete-dialog" form_id="complete-form" summary=dialog_summary title="Issue refund "|add:refund.reference|add:"?" text=actions.complete.text button=actions.complete.button %}{% endif %}
+{% if can_undo %}{% include "console/_confirm_dialog.html" with dialog_id="undo-dialog" form_id="undo-form" summary=dialog_summary title="Undo the approval of "|add:refund.reference|add:"?" text=actions.undo.text button=actions.undo.button %}{% endif %}
 
 {% if toast %}
 <div class="console-toast" role="status" aria-live="polite" data-toast>

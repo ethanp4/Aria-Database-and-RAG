@@ -167,6 +167,17 @@ class ConfirmationRequiredTests(ConsoleTestBase):
         main = page.content.decode().split('<main', 1)[1]
         self.assertEqual(main.count('name="confirm" value="1"'), main.count('<dialog'))
 
+    def test_dialogs_name_the_customer_and_amount(self):
+        # C-I2: the dialog asks the same question as the no-JS confirm page
+        from refunds.console import customer_name
+        refund = self.new_refund()
+        page = self.client.get(self.url('staff_detail', refund)).content.decode()
+        dialog = page.split('<dialog id="approve-dialog"', 1)[1].split('</dialog>', 1)[0]
+        self.assertIn(f'CAD {refund.amount:,.2f}', dialog)
+        self.assertIn(customer_name(refund), dialog)
+        self.assertIn(refund.get_reason_display(), dialog)
+        self.assertIn('approve-dialog-summary', dialog)
+
     def test_decline_needs_confirm_and_a_reason(self):
         refund = self.new_refund()
         r = self.client.post(self.url('staff_decline', refund), {'expected_version': refund.version, 'reason': 'Used'})

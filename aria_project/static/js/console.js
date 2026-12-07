@@ -5,7 +5,10 @@
 // form="<form id>") sends the request the server acts on. Without JS the form posts without
 // confirm=1 and the server answers with a confirm page, so nothing changes by accident.
 // showModal() makes the rest of the page inert (focus stays in the dialog, Tab cycles inside),
-// Esc cancels, and focus returns to the button that opened it.
+// Esc cancels, and focus returns to the button that opened it. Focus starts on Cancel (or on the
+// decline reason box), so a stray Enter never confirms an irreversible action. A confirmed form is
+// sent once: a second click while the first request is on its way is ignored (the second POST
+// would fail the version check and replace the success toast with "someone else changed it").
 (function () {
   'use strict';
 
@@ -20,10 +23,32 @@
     if (dialog._trigger && dialog._trigger.focus) { dialog._trigger.focus(); }
     dialog.querySelectorAll('[data-required]').forEach(function (el) { el.required = true; });
     dialog.showModal();
-    var first = dialog.querySelector('textarea, [name="confirm"]');
+    var first = dialog.querySelector('textarea') || dialog.querySelector('[data-dialog-cancel]');
     if (first) { first.focus(); }
     return true;
   }
+
+  // true the first time a form is sent with confirm=1; false (and the event cancelled) after that
+  function sendOnce(form, event) {
+    if (form._ariaSent) { event.preventDefault(); return false; }
+    form._ariaSent = true;
+    var submitter = event.submitter;
+    // disable after the browser has read the form data (a disabled submitter isn't sent)
+    window.setTimeout(function () {
+      if (submitter) { submitter.disabled = true; submitter.setAttribute('aria-disabled', 'true'); }
+    }, 0);
+    return true;
+  }
+
+  // back/forward cache: a page restored after a submit must be usable again
+  window.addEventListener('pageshow', function (event) {
+    if (!event.persisted) { return; }
+    document.querySelectorAll('form').forEach(function (form) { form._ariaSent = false; });
+    document.querySelectorAll('button[name="confirm"][aria-disabled="true"]').forEach(function (b) {
+      b.disabled = false;
+      b.removeAttribute('aria-disabled');
+    });
+  });
 
   document.querySelectorAll('dialog.console-dialog').forEach(function (dialog) {
     dialog.addEventListener('close', function () {
@@ -51,7 +76,7 @@
   document.querySelectorAll('form[data-confirm]').forEach(function (form) {
     form.addEventListener('submit', function (event) {
       var submitter = event.submitter;
-      if (submitter && submitter.name === 'confirm') { return; }  // the dialog's confirm button
+      if (submitter && submitter.name === 'confirm') { sendOnce(form, event); return; }  // the dialog's confirm button
       var dialog = document.getElementById(form.getAttribute('data-confirm'));
       if (openDialog(dialog, submitter)) { event.preventDefault(); }
     });
@@ -87,7 +112,7 @@
 
     bulkForm.addEventListener('submit', function (event) {
       var submitter = event.submitter;
-      if (submitter && submitter.name === 'confirm') { return; }
+      if (submitter && submitter.name === 'confirm') { sendOnce(bulkForm, event); return; }
       var dialogId = submitter && submitter.getAttribute('data-bulk-open');
       var dialog = dialogId && document.getElementById(dialogId);
       if (!dialog) { return; }

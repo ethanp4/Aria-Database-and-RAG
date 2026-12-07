@@ -216,6 +216,8 @@ def _detail_context(request, refund):
         'refund': refund,
         'order': refund.order,
         'customer': customer_name(refund),
+        # the confirm dialogs say what is being decided, like the no-JS confirm page
+        'dialog_summary': f'{customer_name(refund)} · CAD {refund.amount:,.2f} · {refund.get_reason_display()}',
         'email': customer_email(refund),
         'items': list(refund.items.select_related('order_item__product')),
         'events': events,

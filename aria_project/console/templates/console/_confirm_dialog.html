@@ -1,6 +1,7 @@
-{# Confirmation <dialog> for a POST form (static/js/console.js). The confirm button belongs to form `form_id` and is the ONLY control that sends confirm=1; without JS the form posts without it and the server shows a confirm page instead. Params: dialog_id, form_id, title, text, button, tone ('danger' or ''), reason (show the decline reason box), max_note. #}
-<dialog id="{{ dialog_id }}" class="console-dialog" aria-labelledby="{{ dialog_id }}-title" aria-describedby="{{ dialog_id }}-text">
+{# Confirmation <dialog> for a POST form (static/js/console.js). The confirm button belongs to form `form_id` and is the ONLY control that sends confirm=1; without JS the form posts without it and the server shows a confirm page instead. Params: dialog_id, form_id, title, summary (what is decided, e.g. customer · amount · reason), text, button, tone ('danger' or ''), reason (show the decline reason box), max_note. Focus starts on Cancel (or the reason box); console.js sends the confirm once. #}
+<dialog id="{{ dialog_id }}" class="console-dialog" aria-labelledby="{{ dialog_id }}-title" aria-describedby="{% if summary %}{{ dialog_id }}-summary {% endif %}{{ dialog_id }}-text">
     <h2 class="h3" id="{{ dialog_id }}-title">{{ title }}</h2>
+    {% if summary %}<p id="{{ dialog_id }}-summary"><strong>{{ summary }}</strong></p>{% endif %}
     <p id="{{ dialog_id }}-text">{{ text }}</p>
     {% if reason %}
     <div class="aria-field-group">
