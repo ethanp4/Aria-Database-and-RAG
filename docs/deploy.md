@@ -130,7 +130,9 @@ env vars), never in the image or the repo:
 | `ARIA_CLAUDE_MODEL` | no | default `claude-haiku-5-5` |
 | `ARIA_ALLOW_FAKE_GATEWAY` | no | `true` **only for a demo deployment** (see below) |
 | `ARIA_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | no | `smtp` and the relay's settings. The default `console` only logs emails, and `check --deploy` reports it (mail.E001) |
-| `WEB_CONCURRENCY`, `GUNICORN_THREADS` | no | processes × threads; default 2 × 4. Each process holds the embedding model (~100–200 MB RAM) |
+| `WEB_CONCURRENCY`, `GUNICORN_THREADS` | no | processes × threads; default 2 × 4. Each process holds the embedding model (~100–200 MB RAM). Keep processes at about the container's vCPU count (docs/performance-and-scale.md) |
+| `GUNICORN_MAX_REQUESTS`, `GUNICORN_KEEPALIVE` | no | worker recycling (default 20000 requests) and keep-alive seconds (default 5); measured in docs/performance-and-scale.md |
+| `ARIA_ANALYTICS_ROLLUPS` | no | default on: long-range analytics read the daily rollups; `false` reads raw orders |
 | `DJANGO_HSTS_SECONDS` | no | default one year; use `3600` for the first deploy on a new custom domain |
 | `ARIA_CHAT_DAILY_LIMIT` | no | policy-chatbot questions per account per UTC day; default `100` |
 | `ARIA_CHAT_STREAM_LOCK_SECONDS` | no | one open chatbot answer per account; a lock left by a crashed worker frees itself after this; default `180` (keep it above `GUNICORN_TIMEOUT`) |
@@ -182,7 +184,14 @@ python manage.py migrate --noinput
 python manage.py createcachetable            # idempotent; creates aria_cache on first deploy
 # (re)build the RAG index when documents changed (first deploy: always)
 ARIA_EMBED_PROVIDER=fastembed python /rag/ingest_documents.py
+# first deploy, and after restoring a backup: build the analytics daily rollups
+python manage.py refresh_analytics_rollups --rebuild
 ```
+
+- Schedule `python manage.py refresh_analytics_rollups` **daily** shortly after midnight site time,
+  with the direct connection string (Container Apps scheduled job, Render Cron Job or cron; commands in
+  docs/performance-and-scale.md, "Scheduling the rollups"). If it stops running, analytics stays
+  correct but long-range tabs get slower.
 
 - `migrate` creates the `vector` extension and the RAG tables (if the indexer hasn't already). All of
   it is `IF NOT EXISTS`, so it is safe on databases indexed before the migration existed.
