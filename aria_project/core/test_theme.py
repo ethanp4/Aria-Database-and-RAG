@@ -159,6 +159,18 @@ class ThemeTokenTests(SimpleTestCase):
                    if f'mask-image: url("../img/icons/{icon.name}")' not in css]
         self.assertEqual(missing, [])
 
+    def test_no_text_below_the_caption_size(self):
+        # C-M6: 12 and 13 px captions moved to --text-caption (14px); nothing smaller remains
+        offenders = []
+        for path in CSS_DIR.glob('*.css'):
+            for match in re.finditer(r'font-size:\s*(\d+(?:\.\d+)?)px', path.read_text(encoding='utf-8')):
+                if float(match.group(1)) < 14:
+                    offenders.append(f'{path.name}: {match.group(0)}')
+        charts = (BASE / 'static' / 'js' / 'charts.js').read_text(encoding='utf-8')
+        offenders += [f'charts.js: {m.group(0)}' for m in re.finditer(r'font: \{[^}]*size: (\d+)', charts)
+                      if int(m.group(1)) < 14]
+        self.assertEqual(offenders, [])
+
     def test_templates_have_no_hardcoded_colours(self):
         attr = re.compile(r'(?:stroke|fill|color|background)\s*[=:]\s*"?\s*#[0-9a-fA-F]{3,6}\b')
         offenders = []

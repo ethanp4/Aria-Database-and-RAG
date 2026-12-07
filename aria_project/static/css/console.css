@@ -114,7 +114,7 @@
 .depth-gauge__elapsed { position: absolute; left: 0; top: 10px; height: 2px; background: var(--color-warning-border); }
 .depth-gauge__elapsed::after { content: ""; position: absolute; right: -1px; top: -11px; width: 2px; height: 14px; background: var(--color-warning-border); }
 .depth-gauge__elapsed.is-overdue, .depth-gauge__elapsed.is-overdue::after { background: var(--color-error-border); }
-.depth-gauge__labels { position: absolute; left: 0; right: 0; top: 14px; display: flex; justify-content: space-between; font-size: 12px; line-height: 17px; color: var(--color-text-secondary); }
+.depth-gauge__labels { position: absolute; left: 0; right: 0; top: 14px; display: flex; justify-content: space-between; font-size: var(--text-caption); line-height: 18px; color: var(--color-text-secondary); }
 
 /* ---------- Home: needs attention ---------- */
 .attention-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }

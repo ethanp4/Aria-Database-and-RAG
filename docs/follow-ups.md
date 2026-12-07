@@ -94,7 +94,7 @@ Low impact, recorded rather than fixed in the final fix wave:
   and per IP. A large office behind one IP shares it; raise the setting if that bites.
 - ~~Ask Aria routing: "I bought a wetsuit, what size ..." goes to the policy chatbot instead of the size facts (B-M7).~~ done (Task 18): body measurements or a water temperature make it a sizing question unless it asks where an order is.
 - ~~Popular-products cache can stampede on expiry (several workers rebuild at once); fine at today's cost (B-M10).~~ done (Task 15): one worker rebuilds under a short cache lock, the others serve the stale list.
-- Some captions use 13 px / 12 px text, below the 16 px body-sm minimum (C-M6).
+- ~~Some captions use 13 px / 12 px text, below the 16 px body-sm minimum (C-M6).~~ done (Task 18): they use `--text-caption` (14px); `core/test_theme.py` fails on smaller text.
 - ~~Ask Aria: if reverting an "added to cart" fails, the Undo stays visible (C-M7).~~ done (Task 18): a failed revert shows "Couldn’t undo" with a View cart link and removes Undo.
 - ~~theme.js: when storage is blocked, the OS colour-scheme listener isn't attached (C-M8).~~ done (Task 18): the listener is attached first and an explicit choice is kept in memory, so the OS can't override it.
 - ~~Console mobile menu lacks `aria-current`~~ done (Task 18); the Ask Aria button overlaps the console toast below 1000 px (C-M12).

@@ -98,7 +98,7 @@
       shapes.push({ type: 'line', xref: 'x', yref: 'paper', x0: at, x1: at, y0: 0, y1: 1,
                     line: { color: axis, width: 1 } });
       annotations.push({ x: at, xref: 'x', y: 1, yref: 'paper', text: spec.threshold.label, showarrow: false,
-                         xanchor: 'right', yanchor: 'top', xshift: -4, font: { color: muted, size: 13, family: font } });
+                         xanchor: 'right', yanchor: 'top', xshift: -4, font: { color: muted, size: 14, family: font } });
     }
 
     // counts are whole numbers: no "800m" ticks on small queues
