@@ -155,10 +155,13 @@
 
 /* ---------- filters, meta, chips ---------- */
 .queue-filters { display: flex; flex-wrap: wrap; gap: 12px; align-items: stretch; }
-.queue-filters > .aria-field { flex: 1 1 150px; min-width: 0; }
-.queue-filters .queue-filters__search { flex: 2 1 280px; }
+.queue-filters > .aria-field { flex: 1 1 150px; min-width: 0; max-width: 240px; }
+.queue-filters > .queue-filters__search { max-width: none; }
+.queue-filters .queue-filters__search { flex: 2 1 240px; }
+/* date fields need room for the yyyy-mm-dd placeholder and the picker icon; Apply never shrinks */
+.queue-filters > .aria-field:has(input[type="date"]) { flex-basis: 170px; }
 .queue-filters select { appearance: auto; cursor: pointer; }
-.queue-filters__buttons { display: flex; align-items: center; gap: 8px; }
+.queue-filters__buttons { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
 .queue-meta { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; }
 .console-chips { display: flex; flex-wrap: wrap; gap: 8px; }
 
