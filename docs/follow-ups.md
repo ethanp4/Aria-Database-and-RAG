@@ -97,5 +97,5 @@ Low impact, recorded rather than fixed in the final fix wave:
 - Some captions use 13 px / 12 px text, below the 16 px body-sm minimum (C-M6).
 - ~~Ask Aria: if reverting an "added to cart" fails, the Undo stays visible (C-M7).~~ done (Task 18): a failed revert shows "Couldn’t undo" with a View cart link and removes Undo.
 - ~~theme.js: when storage is blocked, the OS colour-scheme listener isn't attached (C-M8).~~ done (Task 18): the listener is attached first and an explicit choice is kept in memory, so the OS can't override it.
-- Console mobile menu lacks `aria-current`; the Ask Aria button overlaps the console toast below 1000 px (C-M12).
+- ~~Console mobile menu lacks `aria-current`~~ done (Task 18); the Ask Aria button overlaps the console toast below 1000 px (C-M12).
 - ~~`chatbot:consent` has no rate limit~~ done (Task 16): scope `chat_consent` (20 per 10 minutes per session/IP).

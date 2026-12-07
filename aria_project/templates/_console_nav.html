@@ -48,12 +48,13 @@
     </nav>
     <div class="collapse" id="console-mobile-menu">
         <nav class="aria-mobile-menu console-nav__mobile" aria-label="Console mobile">
-            <a href="{% url 'console:home' %}">Home</a>
-            <a href="{% url 'orders:staff_list' %}">Orders</a>
-            <a href="{% url 'products:staff_list' %}">Products</a>
-            <a href="{% url 'refunds:staff_queue' %}">Refunds</a>
-            {% if is_admin_viewer %}<a href="{% url 'analytics:dashboard' %}">Analytics</a>{% elif workload_url %}<a href="{{ workload_url }}">Workload</a>{% endif %}
-            <a href="{% url 'console:support' %}">Customer messages</a>
+            {# same active item as the tabs, except that Customer messages (a console:support page) has its own entry here #}
+            <a href="{% url 'console:home' %}"{% if console_tab == 'home' and current_view != 'console:support' %} aria-current="page"{% endif %}>Home</a>
+            <a href="{% url 'orders:staff_list' %}"{% if console_tab == 'orders' %} aria-current="page"{% endif %}>Orders</a>
+            <a href="{% url 'products:staff_list' %}"{% if console_tab == 'products' %} aria-current="page"{% endif %}>Products</a>
+            <a href="{% url 'refunds:staff_queue' %}"{% if console_tab == 'refunds' %} aria-current="page"{% endif %}>Refunds</a>
+            {% if is_admin_viewer %}<a href="{% url 'analytics:dashboard' %}"{% if console_tab == 'insights' %} aria-current="page"{% endif %}>Analytics</a>{% elif workload_url %}<a href="{{ workload_url }}"{% if console_tab == 'insights' %} aria-current="page"{% endif %}>Workload</a>{% endif %}
+            <a href="{% url 'console:support' %}"{% if current_view == 'console:support' %} aria-current="page"{% endif %}>Customer messages</a>
         </nav>
     </div>
 </header>

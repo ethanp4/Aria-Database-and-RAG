@@ -79,3 +79,28 @@ class SupportStatusTests(TestCase):
         self.assertEqual(self.client.post(missing, {'status': 'closed'}).status_code, 404)
         self.message.refresh_from_db()
         self.assertEqual(self.message.status, 'new')
+
+
+class MobileMenuCurrentTests(TestCase):
+    """C-M12: the console mobile menu marks the active item with aria-current, like the tabs."""
+
+    def mobile_menu(self, url):
+        html = self.client.get(url).content.decode()
+        start = html.index('id="console-mobile-menu"')
+        return html[start:html.index('</nav>', start)]
+
+    def test_active_item_is_marked_for_each_section(self):
+        login(self.client, make_account('ada', ROLE_ADMIN))
+        pages = {'console:home': 'Home', 'orders:staff_list': 'Orders', 'products:staff_list': 'Products',
+                 'refunds:staff_queue': 'Refunds', 'analytics:dashboard': 'Analytics',
+                 'console:support': 'Customer messages'}
+        for name, label in pages.items():
+            with self.subTest(page=name):
+                menu = self.mobile_menu(reverse(name))
+                self.assertEqual(menu.count('aria-current="page"'), 1)
+                self.assertRegex(menu, rf'aria-current="page">{label}</a>')
+
+    def test_staff_workload_item_is_marked(self):
+        login(self.client, make_account('sam', ROLE_STAFF))
+        menu = self.mobile_menu(reverse('analytics:workload'))
+        self.assertRegex(menu, r'aria-current="page">Workload</a>')
