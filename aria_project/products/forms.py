@@ -2,6 +2,7 @@ import re
 from decimal import Decimal
 
 from django import forms
+from django.contrib.staticfiles import finders
 from django.db.models import Count
 from django.core.validators import MinValueValidator
 
@@ -226,6 +227,10 @@ class ProductForm(forms.ModelForm):
             return ''
         if (not IMAGE_PATH.match(image)) or '..' in image:
             raise forms.ValidationError('Use a static image path like img/photos/fins.png.')
+        if not finders.find(image):
+            # production serves hashed names from the collectstatic manifest; a path that isn't a
+            # static file would have no entry (core/storage.py falls back, but the photo is broken)
+            raise forms.ValidationError(f'There is no static file at {image}. Check the spelling and folder.')
         return image
 
     def clean_attributes(self):

@@ -901,6 +901,7 @@ class ConsoleProductListTests(TestCase):
         self.assertEqual(self.product.attributes, {'fitting': 'open heel'})
         self.assertEqual(self.product.size_chart, [{'size': 'M', 'eu': '40-41'}])
         for field, bad in (('image', 'https://evil.example/x.png'), ('image', 'img/../secret.png'),
+                           ('image', 'img/photos/fins-typo.png'),  # well-formed, but no such static file
                            ('attributes', '[1, 2]'), ('size_chart', '[{"a": 1}, {"b": 2}]')):
             with self.subTest(field=field, bad=bad):
                 r = self.client.post(url, {**data, field: bad})

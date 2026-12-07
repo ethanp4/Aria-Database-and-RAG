@@ -302,7 +302,7 @@ STATIC_ROOT = env('DJANGO_STATIC_ROOT', default=str(BASE_DIR / 'staticfiles'))
 STORAGES = {
     'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
     'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage' if DEBUG
-                    else 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+                    else 'core.storage.ForgivingManifestStaticFilesStorage'},  # never 500 on a bad path
 }
 
 # Email

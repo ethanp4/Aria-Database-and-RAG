@@ -87,7 +87,7 @@ class DeploySettingsTests(SimpleTestCase):
         self.assertEqual(s['cache'], 'django.core.cache.backends.db.DatabaseCache')
         self.assertEqual(s['proxy'], ['HTTP_X_FORWARDED_PROTO', 'https'])
         self.assertEqual((s['debug'], s['ssl_redirect']), (False, True))
-        self.assertEqual(s['storage'], 'whitenoise.storage.CompressedManifestStaticFilesStorage')
+        self.assertEqual(s['storage'], 'core.storage.ForgivingManifestStaticFilesStorage')
 
     def test_direct_host_keeps_server_side_cursors_and_explicit_sslmode(self):
         url = 'postgresql://app:pw@ep-cool-name-123.eu-central-1.aws.neon.tech/neondb?sslmode=verify-full'
