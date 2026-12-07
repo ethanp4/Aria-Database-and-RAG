@@ -29,6 +29,7 @@
                     <li><span class="dropdown-item-text small text-body-secondary">Signed in as {{ viewer_name }}</span></li>
                     <li><a class="dropdown-item" href="{% url 'console:support' %}">Customer messages</a></li>
                     {% if is_admin_viewer %}<li><a class="dropdown-item" href="{% url 'refunds:flags' %}">Duplicate refund flags</a></li>
+                    <li><a class="dropdown-item" href="{% url 'payments:followups' %}">Payment follow-ups</a></li>
                     <li><a class="dropdown-item" href="{% url 'products:dashboard' %}">Catalogue overview</a></li>{% endif %}
                     <li><hr class="dropdown-divider"></li>
                     <li>

@@ -119,8 +119,9 @@ def team(period, reason, now):
 
     received = {r['day']: r['n'] for r in base.filter(created_at__gte=prior)
                 .annotate(day=TruncDate('created_at')).values('day').annotate(n=Count('pk')).order_by()}  # 1
-    decided_q = Q(status__in=[Refund.Status.APPROVED, Refund.Status.REFUNDED, Refund.Status.DECLINED])
-    approved_q = Q(status__in=[Refund.Status.APPROVED, Refund.Status.REFUNDED])
+    decided_q = Q(status__in=[Refund.Status.APPROVED, Refund.Status.PAYOUT_DECLINED, Refund.Status.REFUNDED,
+                              Refund.Status.DECLINED])
+    approved_q = Q(status__in=[Refund.Status.APPROVED, Refund.Status.PAYOUT_DECLINED, Refund.Status.REFUNDED])
     decided = {r['day']: r for r in base.filter(decided_q, decided_at__gte=prior)
                .annotate(day=TruncDate('decided_at'), wait=elapsed('decided_at', 'created_at'))
                .values('day').annotate(n=Count('pk'), approved=Count('pk', filter=approved_q),

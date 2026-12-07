@@ -33,11 +33,14 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
 - `cart/`: session cart (`cart.py`), cart views, cart-count context processor
 - `orders/`: Order, OrderItem, Carrier models; `services.py` (`place_order`, `mark_shipped`),
   `pricing.py` (`quote()`, placeholder tax table), checkout, customer order history, guest order
-  link (`links.py`) and lookup, confirmation email (`emails.py`), staff order list/detail/mark shipped
+  link (`links.py`) and lookup, confirmation email (`emails.py`), staff order list/detail/mark shipped;
+  OrderEvent (append-only); `sweep.py` + `sweep_pending_payments` command (stuck PENDING_PAYMENT orders)
 - `payments/`: Payment model, `gateway.py` (`PaymentGateway` protocol + `FakeGateway`, startup guard
-  `ARIA_ALLOW_FAKE_GATEWAY`), `masking.py`, `test_cards.py`
+  `ARIA_ALLOW_FAKE_GATEWAY`), `masking.py`, `test_cards.py`; admin Payment follow-ups page (void failures,
+  declined/unknown refund payouts) and retry void
 - `refunds/`: Refund, RefundItem, RefundEvent (append-only), DuplicateRefundFlag; customer refund
-  request/detail/cancel, staff queue/detail/approve/decline/complete; `services.py`
+  request/detail/cancel, staff queue/detail/approve/decline/complete, admin resolution of a declined
+  payout (retry as a new attempt, or "refunded outside Aria"); `services.py`
 - `console/`: back-office home and staff list of support messages (staff + admin)
 - `analytics/`: admin business tabs (CSV export, Create sale, Set price) and staff refund workload
 - `chat/`: the Ask Aria page (renders only; the browser calls `assistant` and `chatbot`)
@@ -88,7 +91,7 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   run as-is and does not match the models; use it only as a reference.
 - Implemented tables: `accounts`, `profiles`, `addresses`, `categories`, `products`,
   `inventory_movements`, `promotions`, `price_changes`, `carriers`, `orders`, `order_items`,
-  `payments`, `refunds`, `refund_items`, `refund_events`, `duplicate_refund_flags`,
+  `payments`, `order_events`, `refunds`, `refund_items`, `refund_events`, `duplicate_refund_flags`,
   `support_messages`; RAG index `rag_document_chunks` + `rag_index_meta` (raw SQL in
   `chatbot/migrations/0001`, rows written only by `rag/ingest_documents.py`); cache table
   `aria_cache` (production, `createcachetable`).

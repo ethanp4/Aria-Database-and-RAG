@@ -99,6 +99,13 @@ POLICY = {
     # duplicate-refund flags: admin only (CLAUDE.md "Admin: oversee refunds incl. duplicate flags")
     'refunds:flags': ADMIN,
     'refunds:flag_review': ADMIN,
+    # resolving a payout the provider declined: admin only (retry with a new attempt, or record a
+    # refund made outside Aria); staff see the state but not the actions
+    'refunds:staff_retry_payout': ADMIN,
+    'refunds:staff_refunded_outside': ADMIN,
+    # payment follow-ups (void failures, declined/unknown payouts) and retrying a void: admin only
+    'payments:followups': ADMIN,
+    'payments:retry_void': ADMIN,
     # analytics (Task 5): business tabs, their data tables/CSV and pricing writes are admin only
     'analytics:dashboard': ADMIN,
     'analytics:sales': ADMIN,
@@ -132,7 +139,8 @@ POST_ONLY = {'accounts:logout', 'accounts:resend_verification', 'core:csp_report
              'refunds:staff_approve', 'refunds:staff_undo', 'refunds:staff_decline',
              'refunds:staff_complete', 'refunds:staff_bulk', 'refunds:staff_bulk_undo',
              'refunds:staff_assist', 'refunds:flag_review', 'console:support_status',
-             'analytics:sale_end'}
+             'analytics:sale_end', 'refunds:staff_retry_payout', 'refunds:staff_refunded_outside',
+             'payments:retry_void'}
 
 LOGIN_URL = reverse('accounts:login')
 
@@ -217,6 +225,9 @@ class UrlGuardTests(TestCase):
             'refunds:staff_decline': [999999],
             'refunds:staff_complete': [999999],
             'refunds:flag_review': [999999],
+            'refunds:staff_retry_payout': [999999],
+            'refunds:staff_refunded_outside': [999999],
+            'payments:retry_void': [999999],
             'console:support_status': [999999],
             'analytics:export': ['overview'],
             'analytics:set_price': [self.product.pk],

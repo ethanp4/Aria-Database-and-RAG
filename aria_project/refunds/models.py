@@ -23,6 +23,10 @@ class Refund(models.Model):
         DECLINED = 'declined', 'Declined'
         REFUNDED = 'refunded', 'Refunded'
         CANCELLED = 'cancelled', 'Cancelled'
+        # the provider definitely refused the payout (nothing moved); an admin retries it with a
+        # new attempt or records that it was refunded outside Aria (services.retry_payout /
+        # mark_refunded_outside)
+        PAYOUT_DECLINED = 'payout_declined', 'Payout declined'
 
     class RiskLevel(models.TextChoices):
         LOW = 'low', 'Low'
@@ -30,7 +34,7 @@ class Refund(models.Model):
         HIGH = 'high', 'High'
 
     # statuses whose items count against the refundable quantity
-    OPEN_OR_DONE = (Status.REQUESTED, Status.APPROVED, Status.REFUNDED)
+    OPEN_OR_DONE = (Status.REQUESTED, Status.APPROVED, Status.PAYOUT_DECLINED, Status.REFUNDED)
 
     refund_id = models.BigAutoField(primary_key=True)
     order = models.ForeignKey('orders.Order', on_delete=models.RESTRICT, related_name='refunds')
@@ -61,6 +65,11 @@ class Refund(models.Model):
     # out, so it can only be completed (retried with the same gateway key), never undone
     payout_attempted_at = models.DateTimeField(null=True, blank=True)
     gateway_ref = models.CharField(max_length=255, null=True, blank=True)
+    # payout attempt number: the gateway key is refund-<idempotency_key> for attempt 1 and
+    # refund-<idempotency_key>-a<n> after an admin retries a declined payout (services.payout_key)
+    payout_attempt = models.PositiveSmallIntegerField(default=1)
+    # an admin recorded that the money went back outside Aria (no gateway refund, no gateway_ref)
+    refunded_outside = models.BooleanField(default=False)
 
     # optimistic concurrency: every transition increments it; callers pass the version they saw
     version = models.PositiveIntegerField(default=1)
@@ -88,7 +97,8 @@ class Refund(models.Model):
         ]
         constraints = [
             models.CheckConstraint(
-                condition=Q(status__in=['requested', 'approved', 'declined', 'refunded', 'cancelled']),
+                condition=Q(status__in=['requested', 'approved', 'declined', 'refunded', 'cancelled',
+                                        'payout_declined']),
                 name='refund_status_valid',
             ),
             models.CheckConstraint(
@@ -102,12 +112,15 @@ class Refund(models.Model):
                                    name='refund_risk_score_range'),
             models.CheckConstraint(condition=Q(amount__gt=0), name='refund_amount_positive'),
             models.CheckConstraint(condition=Q(version__gte=1), name='refund_version_positive'),
+            models.CheckConstraint(condition=Q(payout_attempt__gte=1), name='refund_payout_attempt_positive'),
+            models.CheckConstraint(condition=Q(refunded_outside=False) | Q(status='refunded'),
+                                   name='refund_outside_is_refunded'),
             models.CheckConstraint(
                 condition=~Q(status='declined') | ~Q(decline_reason=''),
                 name='refund_declined_has_reason',
             ),
             models.CheckConstraint(
-                condition=~Q(status__in=['approved', 'declined', 'refunded'])
+                condition=~Q(status__in=['approved', 'declined', 'refunded', 'payout_declined'])
                 | (Q(decided_by__isnull=False) & Q(decided_at__isnull=False)),
                 name='refund_decision_recorded',
             ),
@@ -153,7 +166,8 @@ class AppendOnlyError(Exception):
     pass
 
 
-# append-only audit trail: one row per status change (and per creation)
+# append-only audit trail: one row per status change (and per creation). The database rejects
+# UPDATE and DELETE too (trigger, refunds migration 0005)
 class RefundEvent(models.Model):
     class Action(models.TextChoices):
         REQUESTED = 'requested', 'Requested'
@@ -162,6 +176,9 @@ class RefundEvent(models.Model):
         DECLINED = 'declined', 'Declined'
         REFUNDED = 'refunded', 'Refunded'
         CANCELLED = 'cancelled', 'Cancelled'
+        PAYOUT_DECLINED = 'payout_declined', 'Payout declined by the provider'
+        PAYOUT_RETRIED = 'payout_retried', 'Payout retried'
+        REFUNDED_OUTSIDE = 'refunded_outside', 'Refunded outside Aria'
 
     event_id = models.BigAutoField(primary_key=True)
     refund = models.ForeignKey(Refund, on_delete=models.RESTRICT, related_name='events')
@@ -183,7 +200,8 @@ class RefundEvent(models.Model):
         constraints = [
             models.CheckConstraint(
                 condition=Q(action__in=['requested', 'approved', 'approval_undone', 'declined',
-                                        'refunded', 'cancelled']),
+                                        'refunded', 'cancelled', 'payout_declined', 'payout_retried',
+                                        'refunded_outside']),
                 name='refund_event_action_valid',
             ),
         ]

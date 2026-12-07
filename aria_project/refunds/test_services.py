@@ -1,10 +1,11 @@
 """Refund domain services (CLAUDE.md invariant 3) and model rules."""
+import re
 import uuid
 from datetime import timedelta
 from decimal import Decimal
 
 from django.core.exceptions import PermissionDenied
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 from django.utils import timezone
 
@@ -508,22 +509,26 @@ class CompleteTests(RefundTestBase):
         self.order.refresh_from_db()
         self.assertEqual(self.order.status, Order.Status.DELIVERED)
 
-    def test_gateway_decline_rolls_back_and_clears_payout_marker(self):
-        class Declines(FakeGateway):
-            def refund(self, payment, amount, idempotency_key):
-                self._record('refund', idempotency_key)
-                return GatewayResult(ok=False, ref='', error='processing_error')
-
+    def test_gateway_decline_moves_refund_to_payout_declined(self):
         r = self.approved()
         with self.assertRaises(RefundGatewayError) as ctx:
-            services.complete(r, self.staff, gateway=Declines())
-        # A-M6: a retry replays the same decline, so don't suggest one
-        self.assertEqual(str(ctx.exception), 'The payment provider declined this refund. Nothing was sent. '
-                                             'Contact finance; retrying will not help.')
-        self.assert_nothing_paid(r)
-        self.assertIsNone(r.payout_attempted_at)
-        # the provider said no, so the approval may still be undone
-        services.undo_approval(r, self.staff, r.version)
+            services.complete(r, self.staff, gateway=DeclinesFirstAttempt())
+        self.assertEqual(str(ctx.exception), services.PAYOUT_DECLINED_MESSAGE)
+        r.refresh_from_db()
+        self.assertEqual((r.status, r.version, r.payout_attempt), ('payout_declined', 3, 1))
+        self.assertIsNone(r.payout_attempted_at)  # the provider said no: nothing moved
+        self.assertEqual(self.events(r)[-1], ('payout_declined', 'approved', 'payout_declined'))
+        self.assertIn('card_declined', RefundEvent.objects.filter(refund=r).last().note)
+        self.assertEqual(Payment.objects.get(pk=r.payment_id).refunded_amount, Decimal('0.00'))
+        self.assertFalse(InventoryMovement.objects.filter(reason='REFUND').exists())
+        # staff can't retry, undo or decline it; only an admin resolves it
+        for call in (lambda: services.complete(r, self.staff, gateway=self.gw),
+                     lambda: services.undo_approval(r, self.staff, r.version),
+                     lambda: services.decline(r, self.staff, 'No', r.version)):
+            with self.assertRaises(InvalidTransition):
+                call()
+        with self.assertRaises(InvalidTransition):
+            services.cancel(r, self.alice)
 
     def test_gateway_timeout_keeps_payout_marker_and_blocks_changes(self):
         class TimesOut(FakeGateway):
@@ -578,6 +583,124 @@ class CompleteTests(RefundTestBase):
         self.assertEqual(RefundEvent.objects.get(refund=r, action='refunded').note, '')
 
 
+class DeclinesFirstAttempt(FakeGateway):
+    """Definitely declines the first payout attempt key (refund-<key>), behaves normally after."""
+    def refund(self, payment, amount, idempotency_key):
+        if not re.search(r'-a\d+$', idempotency_key):
+            self._record('refund', idempotency_key)
+            return GatewayResult(ok=False, ref='', error='card_declined')
+        return super().refund(payment, amount, idempotency_key)
+
+
+class DeclinedPayoutTests(RefundTestBase):
+    def declined(self, items=None):
+        r = self.approved(items)
+        with self.assertRaises(RefundGatewayError):
+            services.complete(r, self.staff, gateway=DeclinesFirstAttempt())
+        r.refresh_from_db()
+        return r
+
+    def test_decline_then_successful_retry_moves_money_once(self):
+        r = self.declined()
+        gw = DeclinesFirstAttempt()
+        done = services.retry_payout(r, self.admin, r.version, gateway=gw)
+        self.assertEqual((done.status, done.payout_attempt), ('refunded', 2))
+        key = f'refund-{r.idempotency_key}'
+        self.assertEqual(gw.calls, [('refund', f'{key}-a2')])
+        self.assertTrue(done.gateway_ref.startswith('re_'))
+        # the provider moved money once, for the successful attempt only
+        self.assertEqual(FakeGateway._refunded[r.payment.gateway_ref], r.amount)
+        self.assertNotIn(key, FakeGateway._refunds)
+        payment = Payment.objects.get(pk=r.payment_id)
+        self.assertEqual(payment.refunded_amount, r.amount)
+        self.assertEqual(InventoryMovement.objects.filter(reason='REFUND').count(), 1)
+        self.assertEqual([e[0] for e in self.events(r)],
+                         ['requested', 'approved', 'payout_declined', 'payout_retried', 'refunded'])
+        # a repeat of the same retry (double submit, stale page) does nothing more
+        with self.assertRaises(StaleRefund):
+            services.retry_payout(r, self.admin, r.version, gateway=gw)
+        self.assertEqual(len(gw.calls), 1)
+
+    def test_retry_declined_again_uses_a_new_attempt_each_time(self):
+        class AlwaysDeclines(FakeGateway):
+            def refund(self, payment, amount, idempotency_key):
+                self._record('refund', idempotency_key)
+                return GatewayResult(ok=False, ref='', error='card_declined')
+
+        r = self.declined()
+        gw = AlwaysDeclines()
+        with self.assertRaises(RefundGatewayError):
+            services.retry_payout(r, self.admin, r.version, gateway=gw)
+        r.refresh_from_db()
+        self.assertEqual((r.status, r.payout_attempt), ('payout_declined', 2))
+        done = services.retry_payout(r, self.admin, r.version, gateway=self.gw)
+        self.assertEqual((done.status, done.payout_attempt), ('refunded', 3))
+        self.assertEqual([c[1] for c in gw.calls + self.gw.calls],
+                         [f'refund-{r.idempotency_key}-a2', f'refund-{r.idempotency_key}-a3'])
+
+    def test_retry_that_times_out_is_completed_with_the_same_attempt_key(self):
+        class TimesOut(FakeGateway):
+            def refund(self, payment, amount, idempotency_key):
+                self._record('refund', idempotency_key)
+                raise GatewayTimeout('refund timed out')
+
+        r = self.declined()
+        with self.assertRaises(RefundGatewayError):
+            services.retry_payout(r, self.admin, r.version, gateway=TimesOut())
+        r.refresh_from_db()
+        self.assertEqual((r.status, r.payout_attempt), ('approved', 2))
+        self.assertIsNotNone(r.payout_attempted_at)
+        done = services.complete(r, self.staff, gateway=self.gw)
+        self.assertEqual(done.status, 'refunded')
+        self.assertEqual(self.gw.calls, [('refund', f'refund-{r.idempotency_key}-a2')])
+
+    def test_admin_records_a_refund_made_outside_aria(self):
+        r = self.declined({self.mask.pk: 2, self.fins.pk: 1})
+        with self.assertRaises(InvalidRefund):
+            services.mark_refunded_outside(r, self.admin, '  ', r.version)
+        done = services.mark_refunded_outside(r, self.admin, 'E-transfer sent by finance, ref 4471', r.version)
+        self.assertEqual((done.status, done.refunded_outside, done.gateway_ref), ('refunded', True, None))
+        self.assertIsNotNone(done.refunded_at)
+        event = RefundEvent.objects.filter(refund=r).last()
+        self.assertEqual((event.action, event.from_status, event.to_status, event.actor_id),
+                         ('refunded_outside', 'payout_declined', 'refunded', self.admin.pk))
+        self.assertIn('E-transfer sent by finance', event.note)
+        payment = Payment.objects.get(pk=r.payment_id)
+        self.assertEqual(payment.refunded_amount, Decimal('145.60'))
+        self.order.refresh_from_db()
+        self.assertEqual(self.order.status, Order.Status.REFUNDED)
+        self.mask.product.refresh_from_db()
+        self.assertEqual(self.mask.product.stock_quantity, 5)
+        self.assertNotIn(f'refund-{r.idempotency_key}-a2', FakeGateway._refunds)
+        with self.assertRaises(StaleRefund):
+            services.mark_refunded_outside(r, self.admin, 'again', r.version)
+
+    def test_only_admins_resolve_and_only_declined_payouts(self):
+        r = self.declined()
+        with self.assertRaises(PermissionDenied):
+            services.retry_payout(r, self.staff, r.version, gateway=self.gw)
+        with self.assertRaises(PermissionDenied):
+            services.mark_refunded_outside(r, self.staff, 'note', r.version)
+        approved = self.approved([(self.fins.pk, 1)])
+        with self.assertRaises(InvalidTransition):
+            services.retry_payout(approved, self.admin, approved.version, gateway=self.gw)
+        with self.assertRaises(InvalidTransition):
+            services.mark_refunded_outside(approved, self.admin, 'note', approved.version)
+        self.assertEqual(self.gw.calls, [])
+
+    def test_declined_payout_keeps_its_items_reserved(self):
+        r = self.declined([(self.mask.pk, 2)])
+        with self.assertRaises(DuplicateRefund):
+            request(self.alice, self.order, [(self.mask.pk, 1)])
+        self.assertEqual(services.customer_refund_view(r)['status'], 'approved')
+
+    def test_payout_key_per_attempt(self):
+        r = Refund(idempotency_key=uuid.UUID(int=1))
+        self.assertEqual(services.payout_key(r), f'refund-{r.idempotency_key}')
+        r.payout_attempt = 4
+        self.assertEqual(services.payout_key(r), f'refund-{r.idempotency_key}-a4')
+
+
 class RefundModelTests(RefundTestBase):
     def test_events_are_append_only(self):
         r = request(self.alice, self.order, [(self.mask.pk, 1)])
@@ -587,6 +710,22 @@ class RefundModelTests(RefundTestBase):
             event.save()
         with self.assertRaises(AppendOnlyError):
             event.delete()
+
+    def test_database_rejects_update_and_delete_of_events(self):
+        r = request(self.alice, self.order, [(self.mask.pk, 1)])
+        event = RefundEvent.objects.get(refund=r)
+        for attempt in (lambda: RefundEvent.objects.filter(pk=event.pk).update(note='edited'),
+                        lambda: RefundEvent.objects.filter(pk=event.pk).delete()):
+            with self.subTest(), self.assertRaises(IntegrityError), transaction.atomic():
+                attempt()
+        for sql in ('UPDATE refund_events SET to_status = %s WHERE event_id = %s',
+                    'DELETE FROM refund_events WHERE event_id = %s AND to_status <> %s'):
+            params = ['refunded', event.pk] if sql.startswith('UPDATE') else [event.pk, 'x']
+            with self.subTest(sql=sql), self.assertRaises(IntegrityError), transaction.atomic():
+                with connection.cursor() as cursor:
+                    cursor.execute(sql, params)
+        event.refresh_from_db()
+        self.assertEqual((event.to_status, event.note), ('requested', ''))
 
     def test_db_rejects_duplicate_idempotency_key_and_bad_states(self):
         r = request(self.alice, self.order, [(self.mask.pk, 1)])

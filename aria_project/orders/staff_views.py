@@ -20,7 +20,7 @@ from django.views.decorators.http import require_POST
 from accounts.models import ROLE_ADMIN, ROLE_STAFF, Account, Profile
 from accounts.permissions import current_account, role_required
 from orders.forms import MarkShippedForm, StaffOrderFilterForm
-from orders.models import Order
+from orders.models import Order, OrderEvent
 from orders.services import InvalidTransition, mark_shipped
 from orders.views import _order_context, _order_queryset
 from payments.models import Payment
@@ -30,7 +30,7 @@ from refunds.models import Refund, RefundEvent
 PER_PAGE = 50
 ACCOUNT_MATCH_CAP = 2000
 _ORDER_NUMBER = re.compile(r'^\s*(?:AR[\s-]*)?0*(\d{1,12})\s*$', re.IGNORECASE)
-OPEN_REFUND = (Refund.Status.REQUESTED, Refund.Status.APPROVED)
+OPEN_REFUND = (Refund.Status.REQUESTED, Refund.Status.APPROVED, Refund.Status.PAYOUT_DECLINED)
 
 
 def _day_start(day):
@@ -122,6 +122,9 @@ def _render_detail(request, order, ship_form=None, status=200):
         }
     context['events'] = list(RefundEvent.objects.filter(refund__order=order).select_related('actor', 'refund')
                              .order_by('-at', '-event_id')[:20])
+    # payment follow-ups recorded by the system (pending-payment sweep, void failures)
+    context['order_events'] = list(OrderEvent.objects.filter(order=order).select_related('actor')
+                                   .order_by('-at', '-event_id')[:20])
     return render(request, 'orders/staff_detail.html', context, status=status)
 
 

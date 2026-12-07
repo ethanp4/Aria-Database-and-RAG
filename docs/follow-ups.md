@@ -5,13 +5,13 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 - Replace `FakeGateway` with a Stripe gateway (PaymentIntents with manual capture, so authorize/capture/void map 1:1); keep the `PaymentGateway` protocol.
 - Card entry via Stripe Elements so card data never touches our server; remove the test-card picker (`payments/test_cards.py`) from checkout.
 - Pass the checkout token as the Stripe idempotency key; add webhook handling and reconciliation for capture timeouts (a timeout can mean "captured but we didn't hear back").
-- Sweep for orders stuck in `PENDING_PAYMENT` (process crash between steps).
+- ~~Sweep for orders stuck in `PENDING_PAYMENT`~~ done (Task 17): `manage.py sweep_pending_payments --older-than 30m`, scheduled every 15 minutes (docs/deploy.md). With Stripe, also reconcile from webhooks: an authorize timeout leaves no ref for the sweep to void.
 - Test plan: Stripe test mode + test cards for success, decline, 3-D Secure, timeout; rerun the Phase 1 concurrency tests against the new gateway.
 - ~~Startup guard for `FakeGateway`~~ done (Task 10): the app refuses to start with it unless `ARIA_ALLOW_FAKE_GATEWAY=true` (`payments/apps.py`). Remove that variable from every environment once Stripe is wired.
 - Product rows are locked during the network capture call; set a gateway timeout and revisit for flash-sale contention.
 - An authorize timeout can leave an authorization at the gateway with no ref to void; a DB commit failure right after a successful capture marks the order PAYMENT_FAILED although money may have been captured (`capture_entered` is logged). Both need reconciliation via Stripe webhooks/idempotency.
 - ~~A price change between the checkout view's total check and `place_order`'s re-pricing is charged at the new price~~ done: `place_order(expected_total=...)` refuses a total that changed (`TotalChanged`).
-- Payment rows are marked VOIDED even if the void call failed; record the real void outcome.
+- ~~Payment rows are marked VOIDED even if the void call failed~~ done (Task 17): an unconfirmed void leaves `VOID_FAILED` (+ an `order_events` row), listed on the admin Payment follow-ups page with "Retry void".
 
 ## Tax
 - Replace the `orders/pricing.py` tax tables with Stripe Tax (local US rates, product taxability, shipping taxability per state); keep `quote()` as the seam.
@@ -37,14 +37,15 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 - Damaged / not-as-described items are written off (not restocked); there is no "inspect then restock" step.
 - Refunds open only for SHIPPED/DELIVERED orders, within 30 calendar days of `delivered_at` (else `shipped_at`).
   Nothing sets `delivered_at` yet; add a delivery update (carrier webhook or staff action) and backfill seed data.
-- A refund whose gateway call timed out keeps `payout_attempted_at` and can only be completed (retry); give admins a
-  view of these and reconcile with the provider (webhooks).
-- `RefundEvent` append-only is enforced in the model (save/delete) only, not for queryset `update()`/`delete()`
-  or raw SQL; add a DB trigger or revoke UPDATE/DELETE on `refund_events` for the app role in Phase 5.
+- A refund whose gateway call timed out keeps `payout_attempted_at` and can only be completed (retry). Admins see them
+  on Payment follow-ups (Task 17, "unknown outcome" after 10 minutes); still reconcile with the provider (webhooks).
+- ~~`RefundEvent` append-only is enforced in the model only~~ done (Task 17): a trigger (refunds 0005) rejects UPDATE
+  and DELETE on `refund_events` (and on the new `order_events`, orders 0008). TRUNCATE still works (seed `--reset`).
 - ~~A promotion ending between the cart total check and `place_order` charges the list price~~ done (expected total,
   see Payments).
-- A payout the gateway definitely declined can be retried by staff any number of times (each replays the decline);
-  add an attempt counter / "declined by provider" state once a real gateway is wired.
+- ~~A payout the gateway definitely declined can be retried by staff any number of times~~ done (Task 17): the refund
+  moves to `payout_declined`; an admin retries it as a new attempt (`refund-<key>-a<n>`) or records it as refunded
+  outside Aria with a note. With Stripe, map "definitely declined" to its refund failure states.
 
 ## Analytics
 - ~~**(2026-12-07) Move the Operations tab and the customer counts onto the rollups.**~~ done (Task 15):

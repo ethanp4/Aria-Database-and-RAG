@@ -20,6 +20,10 @@ urlpatterns = [
     path('staff/refunds/bulk/undo/', staff_views.bulk_undo_view, name='staff_bulk_undo'),
     path('staff/refunds/assist/', staff_views.assist_toggle_view, name='staff_assist'),
     # admin only
+    path('staff/refunds/<int:refund_id>/retry-payout/', staff_views.retry_payout_view,
+         name='staff_retry_payout'),
+    path('staff/refunds/<int:refund_id>/refunded-outside/', staff_views.refunded_outside_view,
+         name='staff_refunded_outside'),
     path('staff/refunds/duplicate-flags/', staff_views.flags_view, name='flags'),
     path('staff/refunds/duplicate-flags/<int:flag_id>/review/', staff_views.flag_review_view,
          name='flag_review'),

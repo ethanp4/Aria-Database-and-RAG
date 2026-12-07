@@ -1,0 +1,23 @@
+{# refund rows for payments/followups.html. Params: refunds, caption, empty, when ('declined' or 'attempted') #}{% load humanize %}
+{% if refunds %}
+<div class="console-table-wrap">
+    <table class="console-table">
+        <caption class="visually-hidden">{{ caption }}</caption>
+        <thead><tr><th scope="col">{% if when == 'declined' %}Declined{% else %}Attempted{% endif %}</th><th scope="col">Refund</th><th scope="col">Order</th><th scope="col">Customer</th><th scope="col" class="num">Attempt</th><th scope="col" class="num">Amount</th></tr></thead>
+        <tbody>
+            {% for r in refunds %}
+            <tr>
+                <td class="console-nowrap">{% if when == 'declined' %}{{ r.updated_at|date:"M j, H:i" }}{% else %}{{ r.payout_attempted_at|date:"M j, H:i" }}{% endif %}</td>
+                <th scope="row"><a href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }}</a></th>
+                <td><a href="{% url 'orders:staff_detail' r.order_id %}">{{ r.order.reference }}</a></td>
+                <td>{{ r.customer }}</td>
+                <td class="num">{{ r.payout_attempt }}</td>
+                <td class="num">CAD {{ r.amount|floatformat:2|intcomma }}</td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<p class="mb-0">{{ empty }}</p>
+{% endif %}

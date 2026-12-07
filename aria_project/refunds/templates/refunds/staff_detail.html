@@ -36,6 +36,12 @@
     </div>
     {% endif %}
 
+    {% if payout_declined %}
+    <div class="alert alert-danger console-banner" role="alert">
+        <div><strong class="alert-title">Payout declined by the provider</strong>Nothing was sent (attempt {{ refund.payout_attempt }}). {% if can_resolve %}Retry the payout as a new attempt, or record a refund made outside Aria.{% else %}An admin resolves it: retry, or record a refund made outside Aria.{% endif %}</div>
+    </div>
+    {% endif %}
+
     <div class="console-split console-split--detail">
         <div class="console-stack">
             <section class="console-card" aria-labelledby="amount-heading">
@@ -48,6 +54,7 @@
                     <div><dt>Paid with</dt><dd>{{ payment_display }}</dd></div>
                     {% if refund.decided_by %}<div><dt>Decided by</dt><dd>{{ refund.decided_by.username }} · {{ refund.decided_at|date:"M j, H:i" }}</dd></div>{% endif %}
                     {% if refund.decline_reason %}<div><dt>Decline reason</dt><dd>{{ refund.decline_reason }}</dd></div>{% endif %}
+                    {% if refund.refunded_outside %}<div><dt>Paid out</dt><dd>Outside Aria (see What happened)</dd></div>{% endif %}
                 </dl>
             </section>
 
@@ -158,6 +165,22 @@
                     </form>
                     {% endif %}
                 </div>
+                {% elif can_resolve %}
+                <p class="console-muted">The provider declined the payout. Retry it, or record that the money was returned another way.</p>
+                <div class="console-actions">
+                    <form id="retry-form" method="post" action="{% url 'refunds:staff_retry_payout' refund.pk %}" data-confirm="retry-dialog">
+                        {% csrf_token %}
+                        <input type="hidden" name="expected_version" value="{{ refund.version }}">
+                        <button type="submit" class="btn btn-primary">Retry payout</button>
+                    </form>
+                    <form id="outside-form" method="post" action="{% url 'refunds:staff_refunded_outside' refund.pk %}" data-confirm="outside-dialog">
+                        {% csrf_token %}
+                        <input type="hidden" name="expected_version" value="{{ refund.version }}">
+                        <button type="submit" class="btn btn-secondary">Refunded outside Aria</button>
+                    </form>
+                </div>
+                {% elif payout_declined %}
+                <p class="console-muted mb-0">Waiting for an admin: the provider declined the payout.</p>
                 {% else %}
                 <p class="console-muted mb-0">No decision needed: this refund is {{ refund.get_status_display|lower }}.</p>
                 {% endif %}
@@ -169,6 +192,8 @@
 {% if can_approve %}{% include "console/_confirm_dialog.html" with dialog_id="approve-dialog" form_id="approve-form" summary=dialog_summary title="Approve "|add:refund.reference|add:"?" text=actions.approve.text button=actions.approve.button %}{% endif %}
 {% if can_decline %}{% include "console/_confirm_dialog.html" with dialog_id="decline-dialog" form_id="decline-form" summary=dialog_summary title="Decline "|add:refund.reference|add:"?" text=actions.decline.text button=actions.decline.button tone="danger" reason=True %}{% endif %}
 {% if can_complete %}{% include "console/_confirm_dialog.html" with dialog_id="complete-dialog" form_id="complete-form" summary=dialog_summary title="Issue refund "|add:refund.reference|add:"?" text=actions.complete.text button=actions.complete.button %}{% endif %}
+{% if can_resolve %}{% include "console/_confirm_dialog.html" with dialog_id="retry-dialog" form_id="retry-form" summary=dialog_summary title="Retry the payout of "|add:refund.reference|add:"?" text=actions.retry.text button=actions.retry.button %}
+{% include "console/_confirm_dialog.html" with dialog_id="outside-dialog" form_id="outside-form" summary=dialog_summary title="Mark "|add:refund.reference|add:" as refunded outside Aria?" text=actions.outside.text button=actions.outside.button reason=True reason_label="How the money was returned (staff only)" %}{% endif %}
 {% if can_undo %}{% include "console/_confirm_dialog.html" with dialog_id="undo-dialog" form_id="undo-form" summary=dialog_summary title="Undo the approval of "|add:refund.reference|add:"?" text=actions.undo.text button=actions.undo.button %}{% endif %}
 
 {% if toast %}

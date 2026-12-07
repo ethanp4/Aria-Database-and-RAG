@@ -31,6 +31,7 @@ urlpatterns = [
     path('', include('cart.urls')),
     path('', include('orders.urls')),
     path('', include('refunds.urls')),
+    path('', include('payments.urls')),
     path('', include('analytics.urls')),
     path('', include('chat.urls')),
     path('', include('console.urls')),
