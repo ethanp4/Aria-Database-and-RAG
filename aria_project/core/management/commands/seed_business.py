@@ -141,7 +141,8 @@ class Command(BaseCommand):
             cursor.execute(f'TRUNCATE {", ".join(connection.ops.quote_name(t) for t in tables)} '
                            'RESTART IDENTITY CASCADE')
             # identities restart at 1: an old session's account_id would point at a new account
-            cursor.execute(f'DELETE FROM {connection.ops.quote_name(Session._meta.db_table)}')
+            # bandit B608 false positive: a quoted model table name, no input
+            cursor.execute(f'DELETE FROM {connection.ops.quote_name(Session._meta.db_table)}')  # nosec B608
         self.stdout.write(f'reset: emptied {len(tables)} tables and signed everyone out')
         # restore the .env default admin/staff logins (no-op when they are not configured)
         defaults = CreateDefaultAccounts(stdout=self.stdout, stderr=self.stderr)
