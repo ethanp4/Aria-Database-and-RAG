@@ -165,6 +165,82 @@ class ConsoleOrderTests(TestCase):
                     rows = self.client.get(reverse('orders:staff_list'), {'q': q}).context['rows']
                     self.assertEqual([o.pk for o in rows], [mine.pk])
 
+    def _orders_at(self, n, **kw):
+        """n orders, newest first by (created_at, order_id); every third shares a timestamp."""
+        from datetime import timedelta
+
+        from django.utils import timezone
+        base = timezone.now() - timedelta(days=1)
+        made = []
+        for i in range(n):
+            order = make_order(account=None, **kw)
+            Order.objects.filter(pk=order.pk).update(created_at=base - timedelta(minutes=i // 3))
+            made.append(order.pk)
+        return list(Order.objects.filter(pk__in=made).order_by('-created_at', '-order_id').values_list('pk', flat=True))
+
+    def _page(self, **params):
+        response = self.client.get(reverse('orders:staff_list'), params)
+        self.assertEqual(response.status_code, 200)
+        return response
+
+    def test_keyset_pages_walk_every_order_once_forward_and_back(self):
+        """Next/Previous carry the last/first row's (created_at, order_id): no OFFSET, no gaps or
+        repeats when orders share a timestamp, and the same pages walking back."""
+        expected = self._orders_at(staff_views.PER_PAGE * 2 + 7)
+        pages, response = [], self._page()
+        self.assertFalse(response.context['has_prev'])
+        while True:
+            pages.append([o.pk for o in response.context['rows']])
+            if not response.context['has_next']:
+                break
+            self.assertTrue(response.context['has_prev'] or len(pages) == 1)
+            response = self._page(after=response.context['next_cursor'])
+        self.assertEqual([len(p) for p in pages], [staff_views.PER_PAGE, staff_views.PER_PAGE, 7])
+        self.assertEqual([pk for page in pages for pk in page], expected)
+        back = []
+        while response.context['has_prev']:
+            response = self._page(before=response.context['prev_cursor'])
+            back.insert(0, [o.pk for o in response.context['rows']])
+        self.assertEqual(back, pages[:-1])
+        self.assertFalse(response.context['has_prev'])
+        self.assertTrue(response.context['has_next'])
+
+    def test_only_the_first_page_counts_and_later_pages_run_no_count(self):
+        self._orders_at(staff_views.PER_PAGE + 5)
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as first_page:
+            first = self._page()
+        self.assertEqual(first.context['total'], staff_views.PER_PAGE + 5)
+        self.assertTrue(any('COUNT(' in q['sql'] for q in first_page.captured_queries))
+        with CaptureQueriesContext(connection) as next_page:
+            second = self._page(after=first.context['next_cursor'])
+        self.assertIsNone(second.context['total'])
+        self.assertEqual(len(second.context['rows']), 5)
+        self.assertFalse(any('COUNT(' in q['sql'] or 'OFFSET' in q['sql'] for q in next_page.captured_queries))
+        self.assertEqual(len(next_page), len(first_page) - 1)
+
+    def test_paging_keeps_the_filters_and_search(self):
+        paid = [confirm(make_order(account=None, contact_name='Pat Paid')).pk for _ in range(staff_views.PER_PAGE + 2)]
+        make_order(account=None, contact_name='Pat Pending')
+        first = self._page(q='Pat', status='CONFIRMED')
+        link = first.context['query']
+        self.assertIn('q=Pat', link)
+        self.assertIn('status=CONFIRMED', link)
+        self.assertNotIn('after=', link)
+        second = self._page(q='Pat', status='CONFIRMED', after=first.context['next_cursor'])
+        seen = [o.pk for o in first.context['rows']] + [o.pk for o in second.context['rows']]
+        self.assertEqual(sorted(seen), sorted(paid))
+        from django.utils.html import escape
+        self.assertContains(first, f'?{escape(link)}&amp;after={first.context["next_cursor"]}')
+
+    def test_a_bad_cursor_shows_the_first_page(self):
+        expected = self._orders_at(3)
+        for bad in ('x', '123', '1-2-3', '-5-1', '99999999999999999999-1'):
+            with self.subTest(cursor=bad):
+                response = self._page(after=bad)
+                self.assertEqual([o.pk for o in response.context['rows']], expected)
+
     def test_payment_filter(self):
         paid = confirm(make_order())
         pending = make_order()
