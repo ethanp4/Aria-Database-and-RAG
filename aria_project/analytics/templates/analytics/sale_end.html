@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}End sale · {{ promotion.name }}{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}"><link rel="stylesheet" href="{% static 'css/analytics.css' %}">{% endblock %}
+{% block content %}
+{# server-rendered confirm step for End sale (the Pricing tab uses a <dialog> when JS runs) #}
+<div class="console-page">
+    <p class="console-crumb"><a href="{% url 'analytics:pricing' %}">Admin / Pricing &amp; promotions</a> / End sale</p>
+    <section class="console-card analytics-price-card" aria-labelledby="end-heading">
+        {% if status == 'live' or status == 'scheduled' %}
+        <h1 class="h2" id="end-heading">{% if status == 'live' %}End “{{ promotion.name }}” now?{% else %}Switch off “{{ promotion.name }}”?{% endif %}</h1>
+        <p>{{ promotion.percent_off }}% off · {{ promotion.starts_at|date:"M j, H:i" }} – {{ promotion.ends_at|date:"M j, Y H:i" }}</p>
+        <div class="alert alert-warning" role="status">
+            {% if status == 'live' %}Shoppers stop getting {{ promotion.percent_off }}% off right away and see the regular price. Its results so far stay on the Pricing tab as Ended.{% else %}It will not start. It is switched off for good.{% endif %}
+            To run it again, create a new sale.
+        </div>
+        <form method="post" action="{% url 'analytics:sale_end' promotion.pk %}">
+            {% csrf_token %}
+            <div class="console-dialog__actions">
+                <a class="btn btn-secondary" href="{% url 'analytics:pricing' %}">Cancel</a>
+                <button type="submit" name="confirm" value="1" class="btn btn-danger">{% if status == 'live' %}Yes, end sale{% else %}Yes, switch it off{% endif %}</button>
+            </div>
+        </form>
+        {% else %}
+        <h1 class="h2" id="end-heading">“{{ promotion.name }}” is not running</h1>
+        <p>It has already ended or was switched off. Nothing to change.</p>
+        <p><a class="btn btn-secondary" href="{% url 'analytics:pricing' %}">Back to Pricing &amp; promotions</a></p>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

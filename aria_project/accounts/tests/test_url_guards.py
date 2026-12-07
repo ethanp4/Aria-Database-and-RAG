@@ -101,6 +101,8 @@ POLICY = {
     'analytics:export': ADMIN,
     'analytics:sale_create': ADMIN,
     'analytics:set_price': ADMIN,
+    # end a live sale / switch off a scheduled one: admin only, POST, needs confirm=1
+    'analytics:sale_end': ADMIN,
     # refund workload: staff (and admins overseeing refunds); customers 403
     'analytics:workload': STAFF,
     'analytics:team_workload': STAFF,
@@ -120,7 +122,8 @@ POST_ONLY = {'accounts:logout', 'accounts:address_delete', 'cart:add', 'cart:upd
              'orders:staff_mark_shipped', 'chatbot:stream', 'chatbot:consent', 'assistant:ask', 'refunds:cancel',
              'refunds:staff_approve', 'refunds:staff_undo', 'refunds:staff_decline',
              'refunds:staff_complete', 'refunds:staff_bulk', 'refunds:staff_bulk_undo',
-             'refunds:staff_assist', 'refunds:flag_review', 'console:support_status'}
+             'refunds:staff_assist', 'refunds:flag_review', 'console:support_status',
+             'analytics:sale_end'}
 
 LOGIN_URL = reverse('accounts:login')
 
@@ -207,6 +210,7 @@ class UrlGuardTests(TestCase):
             'console:support_status': [999999],
             'analytics:export': ['overview'],
             'analytics:set_price': [self.product.pk],
+            'analytics:sale_end': [999999],
         }.get(name, [])
         return reverse(name, args=args)
 

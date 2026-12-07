@@ -1,5 +1,5 @@
 {% extends "analytics/_base.html" %}
-{% load analytics_tags humanize %}
+{% load static analytics_tags humanize %}
 {% block scope_line %}Prices and promotions live in the shop now · margins use each product’s current cost · promotion results: {{ filters.country_label }}{% endblock %}
 {% block tab %}
 {# Figma Data Screen 2209:843 Pricing & promotions #}
@@ -13,7 +13,7 @@
     <div class="console-table-wrap">
         <table class="console-table">
             <caption class="visually-hidden">Promotions and their results</caption>
-            <thead><tr><th scope="col">Promotion</th><th scope="col" class="num">Discount</th><th scope="col">Dates</th><th scope="col">Status</th><th scope="col" class="num">Units</th><th scope="col" class="num">Revenue</th><th scope="col" class="num">Margin</th></tr></thead>
+            <thead><tr><th scope="col">Promotion</th><th scope="col" class="num">Discount</th><th scope="col">Dates</th><th scope="col">Status</th><th scope="col" class="num">Units</th><th scope="col" class="num">Revenue</th><th scope="col" class="num">Margin</th><th scope="col"><span class="visually-hidden">Action</span></th></tr></thead>
             <tbody>
                 {% for p in promotions %}
                 <tr>
@@ -24,11 +24,23 @@
                     <td class="num">{% if p.units is not None %}{{ p.units|intcomma }}{% else %}—{% endif %}</td>
                     <td class="num">{{ p.revenue|money }}</td>
                     <td class="num">{% if p.margin is not None %}{{ p.margin|floatformat:0 }}%{% else %}—{% endif %}</td>
+                    <td class="console-nowrap">{% if p.status == 'live' or p.status == 'scheduled' %}
+                        {# without JS this posts without confirm=1 and the server shows a confirm page #}
+                        <form id="end-sale-{{ p.promotion_id }}" method="post" action="{% url 'analytics:sale_end' p.promotion_id %}" data-confirm="end-sale-dialog-{{ p.promotion_id }}">
+                            {% csrf_token %}
+                            <button type="submit" class="btn btn-secondary">{% if p.status == 'live' %}End sale{% else %}Switch off{% endif %}<span class="visually-hidden"> {{ p.name }}</span></button>
+                        </form>
+                    {% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
+    {% for p in promotions %}{% if p.status == 'live' %}
+    {% include "console/_confirm_dialog.html" with dialog_id="end-sale-dialog-"|add:p.promotion_id_str form_id="end-sale-"|add:p.promotion_id_str title="End “"|add:p.name|add:"” now?" text=p.end_text button="Yes, end sale" tone="danger" %}
+    {% elif p.status == 'scheduled' %}
+    {% include "console/_confirm_dialog.html" with dialog_id="end-sale-dialog-"|add:p.promotion_id_str form_id="end-sale-"|add:p.promotion_id_str title="Switch off “"|add:p.name|add:"”?" text=p.end_text button="Yes, switch it off" tone="danger" %}
+    {% endif %}{% endfor %}
     {% else %}<p class="console-empty">No promotions in this period. <a href="{% url 'analytics:sale_create' %}">Create a sale</a>.</p>{% endif %}
 </section>
 
@@ -73,3 +85,4 @@
     </section>
 </div>
 {% endblock %}
+{% block extra_js %}{{ block.super }}<script src="{% static 'js/console.js' %}" defer></script>{% endblock %}

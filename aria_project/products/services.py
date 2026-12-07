@@ -1,4 +1,4 @@
-"""Admin pricing writes (analytics "Pricing & promotions"): Set price and Create sale.
+"""Admin pricing writes (analytics "Pricing & promotions"): Set price, Create sale and End sale.
 
 Every list-price change writes a PriceChange audit row in the same transaction as the
 price update. Callers pass the price they saw (`expected_price`): if someone else changed
@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 
 from django.db import transaction
+from django.utils import timezone
 
 from accounts.models import ROLE_ADMIN
 
@@ -110,3 +111,29 @@ def create_sale(actor, data):
         if products:
             promotion.products.set(products)
         return promotion
+
+
+class SaleAlreadyOver(PricingError):
+    pass
+
+
+def end_sale(actor, promotion_id):
+    """Stops a promotion now, under its row lock. A live sale gets ends_at = now (it ran until now,
+    so its results still count, as "Ended"); a scheduled one never started, so it is switched off
+    (is_active = False) and keeps its dates. Returns (promotion, 'ended' | 'switched_off').
+    Raises Promotion.DoesNotExist, or SaleAlreadyOver when it has already ended or is off."""
+    _require_admin(actor)
+    with transaction.atomic():
+        promotion = Promotion.objects.select_for_update().get(pk=promotion_id)
+        now = timezone.now()
+        if not promotion.is_active:
+            raise SaleAlreadyOver(f'“{promotion.name}” is already switched off.')
+        if promotion.ends_at <= now:
+            raise SaleAlreadyOver(f'“{promotion.name}” has already ended.')
+        if promotion.starts_at > now:
+            promotion.is_active = False
+            promotion.save(update_fields=['is_active', 'updated_at'])
+            return promotion, 'switched_off'
+        promotion.ends_at = now
+        promotion.save(update_fields=['ends_at', 'updated_at'])
+        return promotion, 'ended'

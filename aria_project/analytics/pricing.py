@@ -60,6 +60,18 @@ def _promo_results(ids, now, country):
         return {row[0]: (row[1], Decimal(row[2]), Decimal(row[3])) for row in cursor.fetchall()}
 
 
+def _end_text(promo, status):
+    """What the End sale / Switch off confirmation says (live and scheduled promotions only)."""
+    if status == 'live':
+        return (f'Shoppers stop getting {promo["percent_off"]}% off right away and see the regular price. '
+                'Its results so far stay on this tab as Ended. To run it again, create a new sale.')
+    if status == 'scheduled':
+        start = timezone.localtime(promo['starts_at'])
+        return (f'It will not start on {start:%b} {start.day}. It is switched off for good; '
+                'to run it later, create a new sale.')
+    return ''
+
+
 def margin_pct(price, cost):
     if not price or not cost:
         return None
@@ -121,7 +133,8 @@ def pricing(f):
             scheduled += 1
         if status in ('live', 'ended'):
             promo_revenue += revenue
-        rows.append({**p, 'status': status, 'status_label': label,
+        rows.append({**p, 'status': status, 'status_label': label, 'end_text': _end_text(p, status),
+                     'promotion_id_str': str(p['promotion_id']),
                      'scope': p['category__name'] or f"{p['n_products']} product{'s' if p['n_products'] != 1 else ''}",
                      'units': units if status != 'scheduled' else None,
                      'revenue': revenue if status != 'scheduled' else None,

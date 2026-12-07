@@ -17,12 +17,12 @@ from django.core.cache import cache
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
-from django.views.decorators.http import require_GET, require_http_methods
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
 from accounts.models import ROLE_ADMIN, ROLE_STAFF
 from accounts.permissions import current_account, role_required
-from products.models import Category, Product
-from products.services import PricingError, SaleInput, StalePrice, create_sale, set_price
+from products.models import Category, Product, Promotion
+from products.services import PricingError, SaleAlreadyOver, SaleInput, StalePrice, create_sale, end_sale, set_price
 from refunds.models import Refund
 
 from . import business, pricing, workload
@@ -47,6 +47,9 @@ TAB_INTRO = {
     'operations': ('Operations', 'Where orders are, whether they ship on time and how each carrier is doing.'),
 }
 SALE_KEYS_SESSION = 'analytics_used_sale_keys'
+# bumped by the pricing writes (Set price, Create sale, End sale) so the Pricing tab isn't served
+# from a cache entry made before the change (the other tabs keep their TTL-only caching)
+PRICING_GENERATION_KEY = 'analytics:pricing:generation'
 SALE_PICK_LIMIT = 100
 
 
@@ -70,7 +73,8 @@ def tab_data(tab, f):
     def build():
         business.apply_comparison_coverage(f)
         return {**TAB_INFO[tab][2](f), 'comparison_missing': f.comparison_missing}
-    data = cached(f.cache_key(tab), build, settings.ANALYTICS_CACHE_SECONDS)
+    extra = str(cache.get(PRICING_GENERATION_KEY, 0)) if tab == 'pricing' else ''
+    data = cached(f.cache_key(tab, extra), build, settings.ANALYTICS_CACHE_SECONDS)
     f.comparison_missing = data.get('comparison_missing', False)
     return data
 
@@ -168,7 +172,14 @@ def export_view(request, tab):
     return response
 
 
-# --- Set price / Create sale (admin) --------------------------------------------------------
+# --- Set price / Create sale / End sale (admin) ---------------------------------------------
+
+def _pricing_changed():
+    try:
+        cache.incr(PRICING_GENERATION_KEY)
+    except ValueError:  # not set yet (or culled)
+        cache.set(PRICING_GENERATION_KEY, 1, None)
+
 
 def _set_price_context(product, form, preview=None):
     return {'product': product, 'form': form, 'facts': pricing.product_facts(product), 'preview': preview}
@@ -198,6 +209,7 @@ def set_price_view(request, product_id):
     except PricingError as exc:
         form.add_error('new_price', str(exc))
         return render(request, 'analytics/set_price.html', _set_price_context(product, form), status=400)
+    _pricing_changed()
     messages.success(request, f'{product.name}: price changed from CAD {change.old_price} to '
                               f'CAD {change.new_price}. The change is logged with your name.')
     return redirect('analytics:pricing')
@@ -252,6 +264,7 @@ def sale_create_view(request):
                     form.add_error(None, str(exc))
                 else:
                     request.session[SALE_KEYS_SESSION] = (used + [key])[-20:]
+                    _pricing_changed()
                     messages.success(request, f'“{promo.name}” saved: {promo.percent_off}% off from '
                                               f'{_when(promo.starts_at)} to {_when(promo.ends_at)}.')
                     return redirect('analytics:pricing')
@@ -279,6 +292,33 @@ def sale_create_view(request):
         'categories': Category.objects.order_by('name'),
         'floor': settings.ANALYTICS_MARGIN_FLOOR_PCT,
     }, status=status)
+
+
+@role_required(ROLE_ADMIN)
+@require_POST
+def sale_end_view(request, promotion_id):
+    """End a live sale now, or switch off a scheduled one. Needs confirm=1 (the dialog's button);
+    without it (no JS) the server shows a confirm page and nothing changes."""
+    promotion = get_object_or_404(Promotion, pk=promotion_id)
+    if request.POST.get('confirm') != '1':
+        status, _ = pricing.promotion_status(
+            {'is_active': promotion.is_active, 'starts_at': promotion.starts_at, 'ends_at': promotion.ends_at},
+            timezone.now())
+        return render(request, 'analytics/sale_end.html', {'promotion': promotion, 'status': status})
+    try:
+        promotion, outcome = end_sale(current_account(request), promotion.pk)
+    except Promotion.DoesNotExist:
+        raise Http404
+    except SaleAlreadyOver as exc:
+        messages.info(request, f'{exc} Nothing changed.')
+        return redirect('analytics:pricing')
+    _pricing_changed()
+    if outcome == 'ended':
+        messages.success(request, f'“{promotion.name}” ended at {_when(promotion.ends_at)}. '
+                                  'Shoppers see the regular price again.')
+    else:
+        messages.success(request, f'“{promotion.name}” was switched off before it started.')
+    return redirect('analytics:pricing')
 
 
 # --- staff workload ------------------------------------------------------------------------

@@ -489,3 +489,83 @@ class WorkloadPageTests(Fixture):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['period'], '7d')
         self.assertEqual(response.context['reason'], '')
+
+
+class EndSaleTests(Fixture):
+    """B-I3: an admin ends a live sale (it stops now) or switches off a scheduled one."""
+
+    def setUp(self):
+        super().setUp()
+        login(self.client, self.admin)
+        now = timezone.now()
+        self.live = Promotion.objects.create(name='Fin week', percent_off=20, created_by=self.admin,
+                                             starts_at=now - timedelta(days=1), ends_at=now + timedelta(days=6))
+        self.live.products.add(self.fins)
+        self.scheduled = Promotion.objects.create(name='Mask month', percent_off=10, created_by=self.admin,
+                                                  starts_at=now + timedelta(days=2),
+                                                  ends_at=now + timedelta(days=30))
+        self.scheduled.products.add(self.mask)
+
+    def url(self, promo):
+        return reverse('analytics:sale_end', args=[promo.pk])
+
+    def test_pricing_tab_offers_end_sale_for_live_and_scheduled_only(self):
+        ended = Promotion.objects.create(name='Old sale', percent_off=5, created_by=self.admin,
+                                         starts_at=self.now - timedelta(days=9), ends_at=self.now - timedelta(days=8))
+        r = self.client.get(reverse('analytics:pricing'))
+        self.assertContains(r, self.url(self.live))
+        self.assertContains(r, self.url(self.scheduled))
+        self.assertNotContains(r, self.url(ended))
+        self.assertContains(r, 'id="end-sale-dialog-%d"' % self.live.pk)
+
+    def test_without_confirmation_nothing_changes_and_a_confirm_page_is_shown(self):
+        r = self.client.post(self.url(self.live))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, 'Yes, end sale')
+        self.assertContains(r, 'Fin week')
+        self.live.refresh_from_db()
+        self.assertTrue(self.live.ends_at > timezone.now())
+
+    def test_ending_a_live_sale_stops_it_now(self):
+        from orders.pricing import _active_promotions as live_promotions  # what the shop prices from
+        self.assertIn(self.live, list(live_promotions(timezone.now())))
+        r = self.client.post(self.url(self.live), {'confirm': '1'})
+        self.assertRedirects(r, reverse('analytics:pricing'))
+        self.live.refresh_from_db()
+        self.assertLessEqual(self.live.ends_at, timezone.now())
+        self.assertTrue(self.live.is_active)  # it ran until now: its results still count as Ended
+        self.assertNotIn(self.live, list(live_promotions(timezone.now())))
+        r = self.client.get(reverse('analytics:pricing'))
+        self.assertNotContains(r, self.url(self.live))  # the tab is not served from a stale cache
+        row = next(p for p in r.context['promotions'] if p['promotion_id'] == self.live.pk)
+        self.assertEqual(row['status'], 'ended')
+
+    def test_ending_a_scheduled_sale_switches_it_off(self):
+        ends = self.scheduled.ends_at
+        self.client.post(self.url(self.scheduled), {'confirm': '1'})
+        self.scheduled.refresh_from_db()
+        self.assertFalse(self.scheduled.is_active)
+        self.assertEqual(self.scheduled.ends_at, ends)
+
+    def test_second_end_is_a_harmless_no_op(self):
+        self.client.post(self.url(self.live), {'confirm': '1'})
+        self.live.refresh_from_db()
+        first_end = self.live.ends_at
+        r = self.client.post(self.url(self.live), {'confirm': '1'}, follow=True)
+        self.assertContains(r, 'already ended')
+        self.live.refresh_from_db()
+        self.assertEqual(self.live.ends_at, first_end)
+
+    def test_guards(self):
+        self.assertEqual(self.client.get(self.url(self.live)).status_code, 405)
+        self.assertEqual(self.client.post(reverse('analytics:sale_end', args=[999999]), {'confirm': '1'}).status_code,
+                         404)
+        login(self.client, self.staff)
+        self.assertEqual(self.client.post(self.url(self.live), {'confirm': '1'}).status_code, 403)
+        self.live.refresh_from_db()
+        self.assertGreater(self.live.ends_at, timezone.now())
+
+    def test_service_rejects_non_admin(self):
+        from products.services import end_sale
+        with self.assertRaises(PricingError):
+            end_sale(self.staff, self.live.pk)
