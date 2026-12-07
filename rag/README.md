@@ -105,6 +105,57 @@ Both providers run the same all-MiniLM-L6-v2 weights, truncate at the same 256-t
 
 Question-to-document similarity was 0.8292 with Ollama on both sides, 0.8292 with fastembed on both sides, and 0.8292 mixed.
 
-So the providers are interchangeable. An index built with one can be searched with the other, and the 0.35 `ARIA_RAG_MIN_SIMILARITY` calibration still holds. **Changing the embedding *model*** (not the provider) does need a full re-index and a fresh threshold calibration. The search also rejects any vector that isn't 384-dimensional.
+So the providers are interchangeable. An index built with one can be searched with the other, and the 0.35 `ARIA_RAG_MIN_SIMILARITY` calibration still holds. Both providers therefore share one canonical embedding-space id, `all-MiniLM-L6-v2`.
+
+### Index and query must use the same embedding space (fail closed)
+
+The indexer records which embedding space it wrote in the one-row table `rag_index_meta`, using the canonical id. It writes that row in the same transaction as the vectors. Before embedding a question, the chatbot compares that id with the active embedder's canonical id (`get_embedder().model_id`).
+
+The chatbot does not search, and answers 503 (logged as `re-index required: ...`), in any of these cases:
+
+- the table is missing
+- the row is missing
+- the recorded dimensions are not 384
+- the ids differ
+
+It never calls the embedder or the chat model in those cases.
+
+The canonical ids are mapped in `CANONICAL_EMBED_MODELS` (`aria_project/chatbot/providers.py`) and `CANONICAL_EMBED_MODEL` (`rag/ingest_documents.py`); keep the two in step. A model name with no mapping is its own id, so switching to an unmapped model can never match an old index by accident.
+
+**Re-indexing.** Run `python rag/ingest_documents.py`, with `ARIA_EMBED_PROVIDER` set to the provider you want. Re-index:
+
+- after editing documents
+- on any database whose index predates `rag_index_meta` (the chatbot answers 503 there until you do)
+- after changing the embedding *model*
+
+A model change also needs a fresh `ARIA_RAG_MIN_SIMILARITY` calibration and a new canonical-id mapping. The script re-embeds every chunk and updates `rag_index_meta` in one transaction.
+
+### Index tables (DDL)
+
+`rag/ingest_documents.py` creates these. A future Django migration must match them exactly:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS rag_document_chunks (
+  source_path TEXT NOT NULL,
+  chunk_index INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  heading TEXT NOT NULL,
+  content TEXT NOT NULL,
+  document_hash TEXT NOT NULL,
+  embedding VECTOR(384) NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  PRIMARY KEY (source_path, chunk_index)
+);
+
+-- one row (id = 1): the embedding space every vector above belongs to
+CREATE TABLE IF NOT EXISTS rag_index_meta (
+  id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  embed_model TEXT NOT NULL,     -- canonical id, e.g. 'all-MiniLM-L6-v2'
+  dimensions INTEGER NOT NULL,   -- 384
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+```
 
 Tests: `python manage.py test chatbot` (providers are mocked, no network; the pgvector search tests run when the extension is available).

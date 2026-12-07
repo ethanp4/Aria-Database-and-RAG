@@ -15,6 +15,9 @@ Interface (everything a caller needs):
 
     get_embedder().embed(texts) -> list[list[float]]
         One 384-dimensional all-MiniLM-L6-v2 vector per input text, in order.
+    get_embedder().model_id -> canonical id of the embedding space (e.g. 'all-MiniLM-L6-v2').
+        Callers searching an index must check it against the id the index was built with
+        (rag_index_meta) and refuse on mismatch; see chatbot/views.py.
 
 Every failure (provider down, timeout, bad response, missing optional dependency or API key,
 unknown provider name, Claude refusing) is raised as ProviderUnavailable, so callers handle a
@@ -38,6 +41,20 @@ from urllib.request import Request, urlopen
 from django.conf import settings
 
 EMBEDDING_DIMENSIONS = 384
+
+# Provider-specific model names -> one canonical id for the embedding *space*. Ollama's
+# all-minilm:l6-v2 and fastembed's copy return the same vectors (cosine >= 0.999997, measured
+# in rag/README.md), so they share an id and an index built with one is searchable with the other.
+# rag/ingest_documents.py writes the same ids into rag_index_meta; keep the two maps in step.
+CANONICAL_EMBED_MODELS = {
+    'all-minilm:l6-v2': 'all-MiniLM-L6-v2',
+    'sentence-transformers/all-MiniLM-L6-v2': 'all-MiniLM-L6-v2',
+}
+
+
+def canonical_embed_model(name):
+    """Canonical embedding-space id; unknown names map to themselves (so they never match by accident)."""
+    return CANONICAL_EMBED_MODELS.get(name, name)
 
 
 class ProviderUnavailable(Exception):
@@ -103,6 +120,10 @@ class OllamaChatProvider:
 
 class OllamaEmbedder:
     name = 'ollama'
+
+    @property
+    def model_id(self):
+        return canonical_embed_model(settings.OLLAMA_EMBED_MODEL)
 
     def embed(self, texts):
         request = _ollama_request('/api/embed', {
@@ -184,6 +205,10 @@ def _load_fastembed():
 
 class FastEmbedEmbedder:
     name = 'fastembed'
+
+    @property
+    def model_id(self):
+        return canonical_embed_model(settings.ARIA_FASTEMBED_MODEL)
 
     def embed(self, texts):
         model = _load_fastembed()

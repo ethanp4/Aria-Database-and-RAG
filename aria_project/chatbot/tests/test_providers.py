@@ -1,6 +1,8 @@
 """Unit tests for chatbot/providers.py. No network: every client is mocked."""
+import importlib.util
 import json
 import sys
+import unittest
 from types import SimpleNamespace
 from unittest import mock
 from urllib.error import URLError
@@ -14,6 +16,8 @@ from chatbot.providers import (
 )
 
 KEY = {'ANTHROPIC_API_KEY': 'test-key-not-real'}
+# The SDK is in requirements.txt, but keep the suite green on an image built without it.
+HAS_ANTHROPIC = importlib.util.find_spec('anthropic') is not None
 
 
 class FakeResponse:
@@ -78,6 +82,34 @@ class SelectionTests(SimpleTestCase):
             get_embedder()
 
 
+class EmbeddingSpaceIdTests(SimpleTestCase):
+    @override_settings(OLLAMA_EMBED_MODEL='all-minilm:l6-v2',
+                       ARIA_FASTEMBED_MODEL='sentence-transformers/all-MiniLM-L6-v2')
+    def test_both_providers_share_the_canonical_id(self):
+        # parity measured at cosine >= 0.999997 (rag/README.md), so they are one space
+        self.assertEqual(OllamaEmbedder().model_id, 'all-MiniLM-L6-v2')
+        self.assertEqual(FastEmbedEmbedder().model_id, 'all-MiniLM-L6-v2')
+
+    @override_settings(OLLAMA_EMBED_MODEL='nomic-embed-text')
+    def test_unknown_model_keeps_its_own_id(self):
+        self.assertEqual(OllamaEmbedder().model_id, 'nomic-embed-text')
+
+
+class ClaudeWithoutSdkTests(SimpleTestCase):
+    """Failures that must happen without the anthropic package being importable."""
+
+    def test_missing_key_fails_before_the_sdk_is_touched(self):
+        with mock.patch.dict(sys.modules, {'anthropic': None}),                 mock.patch.dict('os.environ', {'ANTHROPIC_API_KEY': '  '}):
+            with self.assertRaisesMessage(ProviderUnavailable, 'ANTHROPIC_API_KEY'):
+                list(ClaudeChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 512))
+
+    def test_missing_sdk_fails_closed(self):
+        with mock.patch.dict(sys.modules, {'anthropic': None}), mock.patch.dict('os.environ', KEY):
+            with self.assertRaisesMessage(ProviderUnavailable, 'not installed'):
+                list(ClaudeChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 512))
+
+
+@unittest.skipUnless(HAS_ANTHROPIC, 'anthropic package not installed')
 @override_settings(ARIA_CLAUDE_MODEL='claude-haiku-5-5', ARIA_CLAUDE_TIMEOUT=30.0)
 class ClaudeChatProviderTests(SimpleTestCase):
     def run_stream(self, stream, system=('Rules.', 'Excerpts.')):
@@ -113,13 +145,6 @@ class ClaudeChatProviderTests(SimpleTestCase):
         self.assertEqual(client.messages.stream.call_args.kwargs['system'],
                          [{'type': 'text', 'text': 'Only rules.', 'cache_control': {'type': 'ephemeral'}}])
 
-    def test_missing_key_fails_before_any_call(self):
-        patcher, client = fake_anthropic(FakeClaudeStream(['ok']))
-        with patcher as anthropic_cls, mock.patch.dict('os.environ', {'ANTHROPIC_API_KEY': '  '}):
-            with self.assertRaises(ProviderUnavailable):
-                list(ClaudeChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 512))
-        anthropic_cls.assert_not_called()
-
     def test_api_error_becomes_provider_unavailable(self):
         import anthropic
         import httpx2
@@ -130,11 +155,6 @@ class ClaudeChatProviderTests(SimpleTestCase):
     def test_refusal_becomes_provider_unavailable(self):
         with self.assertRaises(ProviderUnavailable):
             self.run_stream(FakeClaudeStream(['partial'], stop_reason='refusal'))
-
-    def test_missing_sdk_fails_closed(self):
-        with mock.patch.dict(sys.modules, {'anthropic': None}), mock.patch.dict('os.environ', KEY):
-            with self.assertRaises(ProviderUnavailable):
-                list(ClaudeChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 512))
 
     def test_nothing_is_sent_before_iteration(self):
         patcher, client = fake_anthropic(FakeClaudeStream(['ok']))

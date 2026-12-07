@@ -15,6 +15,10 @@ EMBEDDING_MODEL = "all-minilm:l6-v2"
 # fastembed's copy of the same model. Its vectors match Ollama's (see rag/README.md), so an
 # index built with either provider can be searched with the other.
 FASTEMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+# Canonical embedding-space id written to rag_index_meta. Both providers map to the same id
+# because their vectors match (cosine >= 0.999997). Must agree with CANONICAL_EMBED_MODELS in
+# aria_project/chatbot/providers.py: the chatbot refuses to search an index whose id differs.
+CANONICAL_EMBED_MODEL = {"ollama": "all-MiniLM-L6-v2", "fastembed": "all-MiniLM-L6-v2"}
 EMBEDDING_DIMENSIONS = 384
 MAX_CHUNK_WORDS = 150
 
@@ -153,6 +157,15 @@ def main():
             PRIMARY KEY (source_path, chunk_index)
           )
         """)
+        # one row: which embedding space every vector in rag_document_chunks belongs to
+        cursor.execute("""
+          CREATE TABLE IF NOT EXISTS rag_index_meta (
+            id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+            embed_model TEXT NOT NULL,
+            dimensions INTEGER NOT NULL,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+          )
+        """)
 
         current_paths = sorted({row[0] for row in rows})
         cursor.execute(
@@ -187,6 +200,15 @@ def main():
             document_hash,
             json.dumps(embedding),
           ))
+        # same transaction as the vectors, so the record can never describe a half-written index
+        cursor.execute("""
+          INSERT INTO rag_index_meta (id, embed_model, dimensions, updated_at)
+          VALUES (1, %s, %s, now())
+          ON CONFLICT (id) DO UPDATE SET
+            embed_model = EXCLUDED.embed_model,
+            dimensions = EXCLUDED.dimensions,
+            updated_at = now()
+        """, (CANONICAL_EMBED_MODEL[embed_provider], EMBEDDING_DIMENSIONS))
   finally:
     connection.close()
 

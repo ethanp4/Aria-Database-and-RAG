@@ -9,7 +9,7 @@ from django.views.decorators.http import require_POST
 from accounts.models import ROLE_ADMIN, ROLE_STAFF
 from accounts.permissions import current_account
 
-from .providers import ProviderUnavailable, get_chat_provider, get_embedder
+from .providers import EMBEDDING_DIMENSIONS, ProviderUnavailable, get_chat_provider, get_embedder
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +38,40 @@ def allowed_source_prefixes(account):
     return prefixes
 
 
-def _embed_question(question):
-    return get_embedder().embed([question])[0]
+def _indexed_embed_model():
+    """Canonical embedding-model id the index was built with, or None if unknown.
+
+    Written by rag/ingest_documents.py into the one-row table rag_index_meta. to_regclass()
+    returns NULL for a missing table instead of raising, so an unindexed database doesn't
+    abort the request's transaction.
+    """
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT to_regclass('rag_index_meta') IS NOT NULL")
+        if not cursor.fetchone()[0]:
+            return None
+        cursor.execute('SELECT embed_model, dimensions FROM rag_index_meta WHERE id = 1')
+        row = cursor.fetchone()
+    if row is None or row[1] != EMBEDDING_DIMENSIONS:
+        return None
+    return row[0]
+
+
+def _require_same_embedding_space(embedder):
+    """Fail closed unless the index and the active embedder share an embedding space.
+
+    Searching vectors from a different model would return confident-looking nonsense, so a
+    missing or mismatched record is a ProviderUnavailable (503), never a search.
+    """
+    indexed = _indexed_embed_model()
+    if indexed != embedder.model_id:
+        raise ProviderUnavailable(
+            f're-index required: index embedding model {indexed or "unknown"!r} does not match '
+            f'active embedder {embedder.model_id!r} ({embedder.name}); run rag/ingest_documents.py'
+        )
+
+
+def _embed_question(question, embedder):
+    return embedder.embed([question])[0]
 
 
 def _search_chunks(embedding, prefixes, limit):
@@ -69,7 +101,9 @@ def _search_chunks(embedding, prefixes, limit):
 def _retrieve_sources(question, account):
     """Return chunks relevant enough to ground an answer; empty list means refuse."""
     prefixes = allowed_source_prefixes(account)
-    chunks = _search_chunks(_embed_question(question), prefixes, settings.ARIA_RAG_TOP_K)
+    embedder = get_embedder()
+    _require_same_embedding_space(embedder)  # before any embedding call
+    chunks = _search_chunks(_embed_question(question, embedder), prefixes, settings.ARIA_RAG_TOP_K)
     return [
         chunk for chunk in chunks
         # defence in depth: never pass on a chunk outside the caller's allowed folders
@@ -113,6 +147,12 @@ def _stream_answer(question, sources):
             yield _sse('token', {'text': text})
     except ProviderUnavailable as exc:
         logger.warning('chat provider failed: %s', exc)
+        yield _sse('error', {'message': 'The model could not complete the response.'})
+        return
+    except Exception as exc:
+        # Anything unexpected: the stream must still end with an error event. Log only the
+        # type name; the message could carry provider internals.
+        logger.error('chat stream failed unexpectedly: %s', type(exc).__name__)
         yield _sse('error', {'message': 'The model could not complete the response.'})
         return
     yield _sse('done', {})

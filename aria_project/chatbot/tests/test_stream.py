@@ -24,6 +24,31 @@ def chunk(path='rag/documents/shared/returns-and-refunds.md', similarity=0.8, ti
             'content': 'Items can be returned within 30 days.', 'similarity': similarity}
 
 
+def write_index_meta(embed_model='all-MiniLM-L6-v2', dimensions=384):
+    """What rag/ingest_documents.py records after indexing (same DDL)."""
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            CREATE TABLE IF NOT EXISTS rag_index_meta (
+                id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+                embed_model TEXT NOT NULL,
+                dimensions INTEGER NOT NULL,
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT now())
+        """)
+        cursor.execute('DELETE FROM rag_index_meta')
+        if embed_model is not None:
+            cursor.execute('INSERT INTO rag_index_meta (id, embed_model, dimensions) VALUES (1, %s, %s)',
+                           [embed_model, dimensions])
+
+
+@override_settings(ARIA_EMBED_PROVIDER='ollama', OLLAMA_EMBED_MODEL='all-minilm:l6-v2')
+class IndexedTestCase(TestCase):
+    """The index was built with all-MiniLM-L6-v2, matching the active (Ollama) embedder."""
+
+    def setUp(self):
+        super().setUp()
+        write_index_meta()
+
+
 def post(client, message='How do I return an item?'):
     return client.post(URL, data=json.dumps({'message': message}), content_type='application/json')
 
@@ -72,8 +97,9 @@ class FakeChatProvider:
 
 
 @mock.patch.object(views, '_embed_question', return_value=[0.0] * 384)
-class ChatStreamRequestTests(TestCase):
+class ChatStreamRequestTests(IndexedTestCase):
     def setUp(self):
+        super().setUp()
         self.customer = make_account('cust1')
 
     def test_anonymous_gets_401(self, _embed):
@@ -101,11 +127,11 @@ class ChatStreamRequestTests(TestCase):
         self.assertEqual(post(self.client).status_code, 503)
 
 
-@override_settings(ARIA_EMBED_PROVIDER='ollama')
-class EmbedderWiringTests(TestCase):
+class EmbedderWiringTests(IndexedTestCase):
     """The view embeds through providers.get_embedder(); its failures become a 503."""
 
     def setUp(self):
+        super().setUp()
         login(self.client, make_account('cust1'))
 
     def test_unreachable_ollama_returns_503(self):
@@ -117,7 +143,7 @@ class EmbedderWiringTests(TestCase):
         self.assertEqual(post(self.client).status_code, 503)
 
     def test_question_is_embedded_with_the_configured_embedder(self):
-        embedder = mock.Mock()
+        embedder = mock.Mock(model_id='all-MiniLM-L6-v2')
         embedder.embed.return_value = [[0.5] * 384]
         with mock.patch.object(views, 'get_embedder', return_value=embedder), \
                 mock.patch.object(views, '_search_chunks', return_value=[]) as search:
@@ -127,7 +153,7 @@ class EmbedderWiringTests(TestCase):
 
 
 @mock.patch.object(views, '_embed_question', return_value=[0.0] * 384)
-class RoleScopingTests(TestCase):
+class RoleScopingTests(IndexedTestCase):
     def test_customer_cannot_retrieve_support_documents(self, _embed):
         self.assertNotIn(SUPPORT, views.allowed_source_prefixes(make_account('cust1')))
 
@@ -146,10 +172,11 @@ class RoleScopingTests(TestCase):
 
 @mock.patch.object(views, '_embed_question', return_value=[0.0] * 384)
 @override_settings(ARIA_RAG_MIN_SIMILARITY=0.35, ARIA_LLM_PROVIDER='ollama')
-class RefusalTests(TestCase):
+class RefusalTests(IndexedTestCase):
     """Invariant 6: no relevant source -> refuse, offer a human, never call the model."""
 
     def setUp(self):
+        super().setUp()
         login(self.client, make_account('cust1'))
 
     def assert_refused(self, response):
@@ -213,10 +240,11 @@ class RefusalTests(TestCase):
 @mock.patch.object(views, '_embed_question', return_value=[0.0] * 384)
 @mock.patch.object(views, '_search_chunks', return_value=[chunk(similarity=0.7)])
 @override_settings(ARIA_LLM_PROVIDER='claude', ARIA_LLM_MAX_TOKENS=700)
-class ProviderAgnosticStreamTests(TestCase):
+class ProviderAgnosticStreamTests(IndexedTestCase):
     """The SSE contract is the same whichever chat provider answers."""
 
     def setUp(self):
+        super().setUp()
         login(self.client, make_account('cust1'))
 
     def test_streams_sources_tokens_done(self, _search, _embed):
@@ -250,16 +278,30 @@ class ProviderAgnosticStreamTests(TestCase):
         self.assertEqual([e for e, _ in parsed], ['sources', 'token', 'error'])
         self.assertNotIn('boom', json.dumps(parsed))  # internal detail never reaches the client
 
+    def test_unexpected_exception_still_ends_with_error_event(self, _search, _embed):
+        class Exploding:
+            def stream(self, system, messages, max_tokens):
+                yield 'Within '
+                raise RuntimeError('secret internal detail')
+
+        with mock.patch.object(views, 'get_chat_provider', return_value=Exploding()), \
+                self.assertLogs('chatbot.views', level='ERROR') as logs:
+            parsed = events(post(self.client))
+        self.assertEqual([e for e, _ in parsed], ['sources', 'token', 'error'])
+        self.assertIn('RuntimeError', logs.output[0])
+        self.assertNotIn('secret internal detail', ''.join(logs.output) + json.dumps(parsed))
+
     def test_missing_api_key_emits_error_event(self, _search, _embed):
         with mock.patch.dict('os.environ', {'ANTHROPIC_API_KEY': ''}):
             parsed = events(post(self.client))
         self.assertEqual([e for e, _ in parsed], ['sources', 'error'])
 
 
-class PgvectorSearchTests(TestCase):
+class PgvectorSearchTests(IndexedTestCase):
     """Runs the real SQL against pgvector (skipped where the extension isn't installed)."""
 
     def setUp(self):
+        super().setUp()
         with connection.cursor() as cursor:
             cursor.execute("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")
             if cursor.fetchone() is None:
@@ -300,3 +342,57 @@ class PgvectorSearchTests(TestCase):
     def test_staff_gets_support_chunks(self):
         self.assertEqual(sorted(self.titles_for(make_account('staff1', 'staff'))),
                          ['Refund decision guide', 'Returns'])
+
+
+@override_settings(ARIA_LLM_PROVIDER='ollama')
+class IndexEmbeddingSpaceTests(TestCase):
+    """Index and query must share an embedding space; anything else fails closed (503)."""
+
+    def setUp(self):
+        login(self.client, make_account('cust1'))
+
+    def ask(self, provider, model_setting):
+        """POST a question with the given embedder; returns (response, embed mock, chat-provider mock)."""
+        cls = {'ollama': providers.OllamaEmbedder, 'fastembed': providers.FastEmbedEmbedder}[provider]
+        setting = {'ollama': 'OLLAMA_EMBED_MODEL', 'fastembed': 'ARIA_FASTEMBED_MODEL'}[provider]
+        with override_settings(ARIA_EMBED_PROVIDER=provider, **{setting: model_setting}), \
+                mock.patch.object(cls, 'embed', return_value=[[0.0] * 384]) as embed, \
+                mock.patch.object(views, '_search_chunks', return_value=[]), \
+                mock.patch.object(views, 'get_chat_provider') as chat:
+            response = post(self.client)
+        return response, embed, chat
+
+    def assert_fails_closed(self, provider='ollama', model_setting='all-minilm:l6-v2'):
+        with self.assertLogs('chatbot.views', level='WARNING') as logs:
+            response, embed, chat = self.ask(provider, model_setting)
+        self.assertEqual(response.status_code, 503)
+        embed.assert_not_called()
+        chat.assert_not_called()
+        self.assertIn('re-index required', ''.join(logs.output))
+
+    def test_matching_ids_search_normally(self):
+        write_index_meta('all-MiniLM-L6-v2')
+        for provider, model in (('ollama', 'all-minilm:l6-v2'),
+                                ('fastembed', 'sentence-transformers/all-MiniLM-L6-v2')):
+            response, embed, _ = self.ask(provider, model)
+            self.assertEqual(response.status_code, 200, provider)
+            embed.assert_called_once()
+
+    def test_index_built_with_another_model_fails_closed(self):
+        write_index_meta('nomic-embed-text')
+        self.assert_fails_closed()
+
+    def test_active_embedder_switched_to_another_model_fails_closed(self):
+        write_index_meta('all-MiniLM-L6-v2')
+        self.assert_fails_closed('ollama', 'mxbai-embed-large')
+
+    def test_missing_meta_table_fails_closed(self):
+        self.assert_fails_closed()
+
+    def test_empty_meta_table_fails_closed(self):
+        write_index_meta(None)
+        self.assert_fails_closed()
+
+    def test_wrong_recorded_dimensions_fail_closed(self):
+        write_index_meta('all-MiniLM-L6-v2', dimensions=768)
+        self.assert_fails_closed()
