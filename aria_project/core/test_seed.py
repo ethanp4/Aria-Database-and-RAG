@@ -1,10 +1,16 @@
 """seed_business: business-scenario seed data (Task 9), run at a tiny scale."""
+import uuid
+from datetime import timedelta
 from decimal import Decimal
 from io import StringIO
+from unittest import mock
 
+from django.contrib.sessions.models import Session
 from django.core.management import CommandError, call_command
+from django.db import connection
 from django.db.models import Count, Q, Sum
-from django.test import TransactionTestCase
+from django.test import TransactionTestCase, override_settings
+from django.utils import timezone
 
 from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account, Profile
 from core.models import SupportMessage
@@ -99,11 +105,52 @@ class SeedBusinessTests(TransactionTestCase):
         with self.assertRaisesMessage(CommandError, '--reset'):
             seed()
 
-    def test_reset_needs_debug_or_explicit_flag(self):
+    def test_reset_always_needs_the_explicit_flag(self):
         seed()
-        # the test runner sets DEBUG=False
+        before = self._fingerprint()
         with self.assertRaisesMessage(CommandError, '--i-know-this-is-dev'):
             seed('--reset')
+        # DEBUG is on by default in settings, so it must not unlock --reset
+        with override_settings(DEBUG=True), self.assertRaisesMessage(CommandError, '--i-know-this-is-dev'):
+            seed('--reset')
+        self.assertEqual(self._fingerprint(), before)
+
+    def test_reset_names_the_database_and_signs_everyone_out(self):
+        seed()
+        Session.objects.create(session_key='k' * 32, session_data='x',
+                               expire_date=timezone.now() + timedelta(days=1))
+        output = seed('--reset', '--i-know-this-is-dev')
+        self.assertIn(f"emptying database {connection.settings_dict['NAME']!r}", output)
+        self.assertFalse(Session.objects.exists())
+
+    def test_failed_verify_rolls_back_reset_and_seed(self):
+        seed()
+        before = self._fingerprint()
+        accounts = list(Account.objects.order_by('pk').values_list('pk', 'username'))
+        with mock.patch('core.management.commands.seed_business.verify',
+                        return_value=[('forced_failure', 1)]):
+            with self.assertRaisesMessage(CommandError, 'forced_failure'):
+                seed('--reset', '--i-know-this-is-dev', '--seed', '8')
+        self.assertEqual(self._fingerprint(), before)
+        self.assertEqual(list(Account.objects.order_by('pk').values_list('pk', 'username')), accounts)
+
+    def test_normal_writes_after_seeding_get_fresh_ids(self):
+        seed()
+        account = Account.objects.create(username='after.seed', password_hash='x')
+        self.assertGreater(account.pk, Account.objects.exclude(pk=account.pk).order_by('-pk').first().pk)
+        order = Order.objects.filter(status='DELIVERED', account__isnull=False).first()
+        new_order = Order.objects.create(
+            account=order.account, contact_name='x', contact_email='x@example.test',
+            ship_line1='1 A St', ship_city='Halifax', ship_region='NS', ship_postal_code='B3H 1A1',
+            ship_country='CA', bill_line1='1 A St', bill_city='Halifax', bill_region='NS',
+            bill_postal_code='B3H 1A1', bill_country='CA', shipping_method='STANDARD',
+            subtotal=Decimal('10.00'), shipping_cost=Decimal('12.00'), tax_amount=Decimal('3.08'),
+            total_amount=Decimal('25.08'), checkout_token=uuid.uuid4(),
+        )
+        self.assertGreater(new_order.pk, 240)
+        refund = Refund.objects.create(order=order, account=order.account, payment=order.confirmed_payment,
+                                       amount=Decimal('1.00'), reason='other', idempotency_key=uuid.uuid4())
+        self.assertGreater(refund.pk, Refund.objects.exclude(pk=refund.pk).order_by('-pk').first().pk)
 
     def test_refuses_a_large_scale_in_tests(self):
         with self.assertRaisesMessage(CommandError, 'scale'):

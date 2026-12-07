@@ -41,15 +41,16 @@ Locally (from `aria_project/`): `python manage.py seed_business --password <dev 
 | `--scale 0.01` | a fraction of the scenario (1.0 = 60k customers / 120k orders). Products stay ~150 |
 | `--seed 2026` | random seed: the same seed and `--now` give the same data |
 | `--now 2026-12-06T15:00:00+00:00` | end of the 12-month window (default: now) |
-| `--reset` | **empties every account, product, order, payment, refund and support message** first, then re-creates the `.env` default admin/staff logins (`create_default_accounts`). Only with `DEBUG` on, or with `--i-know-this-is-dev` |
+| `--reset` | **empties every account, product, order, payment, refund and support message** first, then signs everyone out (clears sessions) and re-creates the `.env` default admin/staff logins (`create_default_accounts`). Always needs `--i-know-this-is-dev` (DEBUG is on by default, so it is not a guard); prints the target database name and host first |
 | `--verify-only` | only run the invariant checks (see below) |
 
 Safety rails:
 
-- It refuses to run on a database that already has orders or products unless `--reset` is given
+- It refuses to run on a database that already has orders or products unless `--reset --i-know-this-is-dev` is given
   (a fresh database after `first_run.sh` has the small `create_sample_data` catalogue, so use
-  `--reset` there).
-- Everything is written in one transaction: an error leaves the database as it was.
+  `--reset --i-know-this-is-dev` there).
+- Reset, seeding and the checks run in one transaction (Postgres `TRUNCATE` is transactional): an
+  error or a failed check anywhere leaves the database exactly as it was, old data included.
 - In tests it refuses any `--scale` above 0.01.
 
 At the end it prints row counts, orders and refunds by status, and one username per role to sign

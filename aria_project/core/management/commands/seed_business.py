@@ -2,7 +2,7 @@
 
     python manage.py seed_business --password <dev pw>            # full scale (~120k orders)
     python manage.py seed_business --scale 0.01 --password <pw>   # quick demo
-    python manage.py seed_business --reset --password <pw>        # wipe business data first (dev only)
+    python manage.py seed_business --reset --i-know-this-is-dev --password <pw>  # wipe first (dev only)
     python manage.py seed_business --verify-only                  # re-check the invariants
 """
 import os
@@ -11,7 +11,7 @@ import time
 from datetime import datetime
 
 from django.apps import apps
-from django.conf import settings
+from django.contrib.sessions.models import Session
 from django.contrib.auth.hashers import make_password
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
@@ -52,9 +52,9 @@ class Command(BaseCommand):
                             help='End of the 12-month window, ISO 8601 (default: now). For repeatable runs.')
         parser.add_argument('--reset', action='store_true',
                             help='Delete ALL accounts, catalogue, orders, payments, refunds and messages first. '
-                                 'Only when DEBUG is on or with --i-know-this-is-dev.')
+                                 'Requires --i-know-this-is-dev.')
         parser.add_argument('--i-know-this-is-dev', action='store_true', dest='dev_confirmed',
-                            help='Allow --reset when DEBUG is off (never on a real database).')
+                            help='Confirm --reset on a development database (never on a real one).')
         parser.add_argument('--verify-only', action='store_true', help='Only check the invariants.')
 
     def handle(self, *args, **opts):
@@ -74,33 +74,43 @@ class Command(BaseCommand):
             if timezone.is_naive(now):
                 raise CommandError('--now needs a time zone, e.g. 2026-12-06T15:00:00+00:00.')
 
-        if opts['reset']:
-            if not (settings.DEBUG or opts['dev_confirmed']):
-                raise CommandError('--reset deletes every account and order. It only runs with DEBUG on, '
-                                   'or with --i-know-this-is-dev on a development database.')
-            self._reset()
-        elif Order.objects.exists() or Product.objects.exists():
-            raise CommandError('This database already has orders or products. Run with --reset '
-                               '(development databases only) to replace them.')
+        if opts['reset'] and not opts['dev_confirmed']:
+            # DEBUG defaults to True in settings, so it is no guard: always ask for the flag
+            raise CommandError('--reset deletes every account, order, payment and refund. '
+                               'Add --i-know-this-is-dev to confirm this is a development database.')
 
         started = time.monotonic()
         # hashing is slow on purpose: hash once, every seeded account shares the hash
         password_hash = make_password(opts['password'])
         seeder = Seeder(scale=scale, seed=opts['seed'], password_hash=password_hash, now=now,
                         log=self.stdout.write)
+        # reset, seed and verify are one transaction (Postgres TRUNCATE is transactional): a
+        # failure anywhere, including a failed check, leaves the database exactly as it was
         with transaction.atomic():
+            if opts['reset']:
+                self._reset()
+            elif Order.objects.exists() or Product.objects.exists():
+                raise CommandError('This database already has orders or products. Run with --reset '
+                                   '--i-know-this-is-dev (development databases only) to replace them.')
             counts = seeder.run()
-        seeded = time.monotonic() - started
-        self._report(counts, seeder.summary(), seeded)
-        self._verify()
-        self.stdout.write(f'total time {time.monotonic() - started:.1f}s')
+            self._report(counts, seeder.summary(), time.monotonic() - started)
+            # check deferred foreign keys now rather than at commit, then the invariants
+            with connection.cursor() as cursor:
+                cursor.execute('SET CONSTRAINTS ALL IMMEDIATE')
+            self._verify()
+        self.stdout.write(f'committed; total time {time.monotonic() - started:.1f}s')
 
     def _reset(self):
+        db = connection.settings_dict
+        self.stdout.write(self.style.WARNING(
+            f"reset: emptying database {db['NAME']!r} on {db.get('HOST') or 'localhost'}:{db.get('PORT') or 5432}"))
         tables = _tables()
         with connection.cursor() as cursor:
             cursor.execute(f'TRUNCATE {", ".join(connection.ops.quote_name(t) for t in tables)} '
                            'RESTART IDENTITY CASCADE')
-        self.stdout.write(f'reset: emptied {len(tables)} tables')
+            # identities restart at 1: an old session's account_id would point at a new account
+            cursor.execute(f'DELETE FROM {connection.ops.quote_name(Session._meta.db_table)}')
+        self.stdout.write(f'reset: emptied {len(tables)} tables and signed everyone out')
         # restore the .env default admin/staff logins (no-op when they are not configured)
         call_command('create_default_accounts', stdout=self.stdout)
 

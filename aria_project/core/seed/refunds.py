@@ -230,7 +230,8 @@ class RefundsMixin:
                 if r.status == 'approved':
                     paid = r.decided_at + timedelta(hours=min(rng.lognormvariate(math.log(20), 0.7), 96))
                     if paid <= self.now:
-                        r.payout_attempted_at = paid - timedelta(seconds=rng.randint(1, 5))
+                        # the payout marker is committed just before the gateway call, never before approval
+                        r.payout_attempted_at = max(r.decided_at, paid - timedelta(seconds=rng.randint(1, 5)))
                         r.refunded_at = paid
                         r.gateway_ref = f're_{self._hex(32)}'
                         note = ''
