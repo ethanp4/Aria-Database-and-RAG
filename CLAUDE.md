@@ -13,6 +13,8 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
 - RAG chatbot (built): pgvector + full-text hybrid retrieval over `rag/documents/`; providers in
   `chatbot/providers.py`: chat = Claude API in production / Ollama locally (`ARIA_LLM_PROVIDER`),
   embeddings = fastembed in production / Ollama locally (`ARIA_EMBED_PROVIDER`). See `rag/README.md`.
+  `ARIA_LLM_PROVIDER=off` answers with cited excerpts only; `ARIA_LLM_DAILY_CALLS` is a site-wide
+  daily cap on model calls (`chatbot/budget.py`).
 - Analytics (built): Plotly.js charts from JSON built server-side with SQL aggregates (`analytics/`).
   Apache Spark is not used.
 - Infra: Docker Compose for development with three services: `db` (`pgvector/pgvector:pg18-trixie`,
@@ -24,11 +26,13 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
 ## Project layout (`aria_project/`)
 - `aria/`: settings, root urls
 - `accounts/`: Account (login), Profile, Address models; register/login/logout/profile and
-  address-book views; `permissions.py` (role decorators); context processors that put `profile`, `account_id`, `username` in every template
+  address-book views; `permissions.py` (role decorators); context processors that put `profile`, `account_id`, `username` in every template;
+  `middleware.py` (back-office idle timeout); `verification.py` (email verification links)
 - `products/`: Category, Product, InventoryMovement, Promotion, PriceChange; browse page, admin
   dashboard, product/category create+edit, staff product list; `create_sample_data` management command
 - `core/`: home page, contact-staff form (SupportMessage), `ratelimit.py` (cache rate limiter,
-  trusted-proxy client IP), `health.py` (`GET /healthz`), `seed_business` management command
+  trusted-proxy client IP), `health.py` (`GET /healthz`), `csp_report.py` (CSP violation reports),
+  `seed_business` management command
   (12 months of synthetic business data, `docs/seed-data.md`)
 - `cart/`: session cart (`cart.py`), cart views, cart-count context processor
 - `orders/`: Order, OrderItem, Carrier models; `services.py` (`place_order`, `mark_shipped`),
@@ -78,6 +82,7 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
 - RAG index: `python rag/ingest_documents.py` (repo root); retrieval eval: `python manage.py rag_eval`
   (`rag/README.md`)
 - Analytics rollups: `python manage.py refresh_analytics_rollups` (daily job; `docs/deploy.md`)
+- Stuck checkouts: `python manage.py sweep_pending_payments --older-than 30m` (scheduled job; `docs/deploy.md`)
 - Unlock a sign-in lockout: `python manage.py clear_login_limits --username <u>` (or `--ip`, `--all`)
 - Deploy: `docs/deploy.md` (Neon, Azure Container Apps / Render, release steps)
 - Lint (repo root): `ruff check .` (config `ruff.toml`; dev tools in `requirements-dev.txt`).
@@ -94,7 +99,9 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   `payments`, `order_events`, `refunds`, `refund_items`, `refund_events`, `duplicate_refund_flags`,
   `support_messages`; RAG index `rag_document_chunks` + `rag_index_meta` (raw SQL in
   `chatbot/migrations/0001`, rows written only by `rag/ingest_documents.py`); cache table
-  `aria_cache` (production, `createcachetable`).
+  `aria_cache` (production, `createcachetable`); analytics rollups `analytics_daily_orders`,
+  `analytics_daily_products`, `analytics_daily_shipping`, `analytics_daily_customers`,
+  `analytics_daily_status`, `analytics_rollup_state` (written only by `refresh_analytics_rollups`).
 - Policy documents are Markdown files in `rag/documents/{shared,customer,support}/`, indexed into
   `rag_document_chunks` (no `policy_documents` table). `accounts_receivable` / `accounts_payable`
   from the Phase 1 design are not built (an accounting system is out of scope).

@@ -99,3 +99,14 @@ Low impact, recorded rather than fixed in the final fix wave:
 - ~~theme.js: when storage is blocked, the OS colour-scheme listener isn't attached (C-M8).~~ done (Task 18): the listener is attached first and an explicit choice is kept in memory, so the OS can't override it.
 - ~~Console mobile menu lacks `aria-current`~~ done (Task 18); the Ask Aria button overlaps the console toast below 1000 px (C-M12).
 - ~~`chatbot:consent` has no rate limit~~ done (Task 16): scope `chat_consent` (20 per 10 minutes per session/IP).
+
+## Final fix wave (2026-12-07): deferred
+- CHECK constraints on big tables (payments, orders, refunds, refund_events): add new ones as `NOT VALID`, then `VALIDATE CONSTRAINT` in a separate migration, so the scan doesn't hold ACCESS EXCLUSIVE at the 1M orders/month scale (A-M3).
+- Tell a signed-in customer whose email isn't verified that no confirmation email was sent (checkout/order page notice when `orders.emails.recipient(order)` is None) (A-M5).
+- Rate-limit the "address already in use" notice per target address too, not only per account and IP (A-M6).
+- Append-only triggers on order_events/refund_events block a future retention scrub of PII typed into event notes; a scrub would need a SECURITY DEFINER function or a trigger exception (A-M7).
+- Per-visitor (session/IP, account) daily sub-cap on chat-model calls, so one visitor can't use up the site-wide `ARIA_LLM_DAILY_CALLS` (B-M2).
+- Orders closed by `sweep_pending_payments` count as card declines in the analytics decline rate; tell them apart (payment_swept event) if the alert gets noisy (B-M6).
+- Claim filter buffer cap: flush unpunctuated model output at whitespace after ~300 characters (after the claim check), so it doesn't stream late (T16).
+- Remeasure `refresh_analytics_rollups` at full scale, including the 90-day status re-count, before sizing the job timeout (T15).
+- Figma structural differences (slim checkout header, staff order cards at 390, product gallery, product edit cards) are listed in docs/design/figma-parity.md, "Follow-ups".
