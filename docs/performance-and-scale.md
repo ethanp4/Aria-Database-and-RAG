@@ -369,6 +369,73 @@ req/s, which is what one 2-vCPU replica can serve on this laptop. The first five
 run (p95 0.55 s at the same load) show how close to the edge it is; background load on the shared laptop
 moves it either way. Run-to-run noise on this machine is about +-10 % in throughput.
 
+### Cloud stress test on Azure + Neon (2026-12-07)
+
+The same locustfile, run in the cloud against **throwaway copies**. The live app and live database were
+not touched.
+
+- **App:** Azure Container Apps, Germany West Central (express environment), image `aria:1c08bf9`
+  - production size: 0.5 vCPU / 1 GiB per replica, gunicorn 1 process x 4 threads
+  - scaling 0-4 replicas
+- **Database:** a separate Neon project (AWS eu-central-1, Postgres 18, Free plan) holding a copy of
+  the scale-1 seed: 60k customers, 120k orders.
+- **Load generator:** Locust 2.46, running inside Azure next to the app. It used `loadtest/locustfile.py`
+  (with the HTTPS `Referer` fix) and a staged shape:
+  - users: 35 / 140 / 280 / 420 / 35
+  - stage lengths: 5 / 5 / 5 / 3 / 2 minutes
+  - 140 users is the brief's peak: 1M transactions a month, about 4 checkouts/s plus browsing.
+
+| Stage | Users | HTTP req/s | p50 / p95 / p99 | Errors |
+|---|---:|---:|---|---:|
+| Normal day (1/4 peak) | 35 | 31.8 | 50 / 100 / 150 ms | 0 |
+| **Brief peak** | 140 | 113.9 | 120 / 250 / 300 ms | 0 |
+| 2x peak | 280 | 221.7 | 480 ms / 1.3 s / 1.8 s | 0 |
+| Spike, 3x peak | 420 | 216.1 | 1.3 / 3.9 / 5.3 s | 0 |
+| Recovery | 35 | about 30 | back to normal within seconds | 0 |
+
+**Totals and scaling.** The run made 150,717 requests in 20 minutes with 0 failures. Azure scaled the
+app from 1 to 4 replicas (the set maximum) during the 2x stage.
+
+**Ceiling: about 220 req/s on 4 x 0.5 vCPU.** At 3x peak, throughput stayed flat and requests queued:
+pages got slower, but none failed. The limit is the app tier, not the database (pgbench below), so more
+replicas or more CPU per replica raise it.
+
+At the brief's peak the cloud p95 (250 ms) is well inside the target, unlike the laptop knee above.
+The load is spread over replicas that Azure adds as traffic grows.
+
+**Business rules held under load:**
+- 5,639 orders were confirmed, each with exactly one captured payment.
+- 286 checkouts hit out of stock; each authorization was voided, so there was no charge.
+- No product's stock went below 0.
+
+**pgbench** on the same Neon database, run from Azure at scale 20, 60 s per test:
+
+| Test | Clients | TPS | Avg latency | Failed |
+|---|---:|---:|---:|---:|
+| TPC-B read/write, direct | 1 | 81 | 12.3 ms | 0 |
+| TPC-B read/write, direct | 8 | 442 | 18.1 ms | 0 |
+| TPC-B read/write, direct | 32 | 1,186 | 26.9 ms | 0 |
+| TPC-B read/write, direct | 64 | 1,186 | 53.8 ms | 0 |
+| Select-only, through the pooler | 64 | 8,392 | 7.6 ms | 0 |
+
+Writes level off at about 1,190 TPS from 32 clients, against a peak need of about 4 checkouts/s.
+Reads through the pooler reach about 8,400/s.
+
+**Caveats:**
+- **No scheduled jobs on this subscription.** The student subscription allows only express Container
+  Apps environments: no Container Apps jobs, and no managed-identity pull from a registry. On this
+  subscription, maintenance (migrate, cache table, rollups) runs at app startup instead of as
+  scheduled jobs.
+- **Neon usage counters lag.** The Free-plan counters showed 0 during the run, so a transfer or compute
+  guard based on them could not be relied on. That is why the test used a separate throwaway project,
+  not the live one.
+
+**Raw results** are kept outside the repo, with the user:
+- per-endpoint and per-second Locust CSVs;
+- the Locust charts;
+- `pgbench.log`;
+- screen recordings of a shopper using the site during the normal and 2x stages.
+
 ## 7. Where the time goes
 
 - **App CPU, mostly template rendering.** cProfile of a storefront page: ~39 ms of CPU under the profiler, most of it in the
@@ -440,9 +507,10 @@ This sizing is for real traffic. A demo on a small Azure credit should scale to 
   local NVMe), compute sizes are fixed RAM/CPU steps, and a scaled-to-zero database takes ~0.5 s to wake.
 - **One machine ran everything.** Locust, Postgres and the app shared the laptop's CPUs and memory, and
   the laptop's hybrid cores are faster per thread than typical cloud vCPUs. A cloud vCPU may deliver
-  noticeably less than the ~50 req/s per vCPU measured here: confirm the per-replica number on the real
-  platform with the same locustfile (against a staging database, never production data) before the
-  first big sale.
+  noticeably less than the ~50 req/s per vCPU measured here. The cloud run in section 6 measured it:
+  about 55 req/s per 0.5-vCPU replica at saturation (~220 req/s on 4 replicas), against a throwaway
+  copy of the data. Re-measure with the same locustfile whenever the replica size or the code changes
+  much.
 - **The seed is one year at 10k orders/month.** Query plans at 12M rows were extrapolated, not
   measured; the rollups remove the parts that grow with orders, but plans can change at 100x the data.
 - **External services were stubbed.** FakeGateway answers instantly; a real gateway adds 300-1,500 ms
