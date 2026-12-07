@@ -183,7 +183,7 @@ When refunds are built, replace these views. Don't extend them.
   - **Raw error page:** a gateway or database error mid-checkout shows a 500. Data stays consistent.
   - **No message for a dropped cart item:** when the only cart item is deactivated just before submit, the customer only sees "Your cart is empty."
   - **No server-side minimum on product fields:** `ProductForm` has no minimum on price or stock. A negative price is accepted, and negative stock likely causes a 500 from a database constraint.
-  - **Compose vs CLAUDE.md:** `docker-compose.yml` defines a Postgres service, which contradicts CLAUDE.md.
+  - ~~**Compose vs CLAUDE.md:** `docker-compose.yml` defines a Postgres service, which contradicts CLAUDE.md.~~ Resolved: CLAUDE.md now describes the compose services (Aria v2 Task 10).
 
 ---
 

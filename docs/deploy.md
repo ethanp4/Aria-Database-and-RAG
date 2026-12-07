@@ -1,0 +1,274 @@
+# Deploying Aria (Neon Postgres + a container host)
+
+Nothing in this guide has been created in any cloud account yet. It describes the intended setup:
+
+```
+browser ──HTTPS──> platform proxy (TLS) ──HTTP──> Django container (gunicorn + WhiteNoise)
+                                                     ├── Neon Postgres (+ pgvector), pooled connection
+                                                     ├── Claude API (chat answers)
+                                                     └── fastembed, in-process (question embeddings)
+```
+
+- **Database:** [Neon](https://neon.com) serverless Postgres with pgvector. It holds the app tables, the
+  RAG index (`rag_document_chunks`, `rag_index_meta`) and the shared cache table (`aria_cache`).
+- **App:** the repo's `Dockerfile` image. It is provider-agnostic. Below are the steps for **Azure Container
+  Apps** (CLAUDE.md "Azure later") and **Render** (the cheap alternative).
+- **Models:** no model server in production. `ARIA_LLM_PROVIDER=claude`, `ARIA_EMBED_PROVIDER=fastembed`
+  (see `rag/README.md` "Providers").
+
+ALL DATA IS SYNTHETIC. Never load real personal data into any of these environments.
+
+## 1. What the image does
+
+| Piece | Where | Notes |
+|---|---|---|
+| Web server | `gunicorn` (`aria_project/gunicorn.conf.py`) | `gthread` workers: 2 processes × 4 threads by default (`WEB_CONCURRENCY`, `GUNICORN_THREADS`). Threads matter because a chat answer streams for up to a minute. Binds `0.0.0.0:$PORT` (default 8000). |
+| Static files | WhiteNoise, `collectstatic` at **build** time | Hashed file names, gzip/brotli copies, `Cache-Control: immutable`. No bucket or CDN needed at this scale. |
+| Startup | `python manage.py warm_models && exec gunicorn ...` | `warm_models` loads the fastembed model before traffic. It only warns on failure, so the shop still starts; the chatbot answers 503 until the model loads. |
+| User | `aria` (uid 1000), not root | |
+| Health | `GET /healthz` | `SELECT 1` on the database: `200 {"status":"ok"}` or `503`. No auth. It answers before host validation and the HTTPS redirect, so probes can call the container by IP over HTTP. |
+| Guards | `DEBUG` off by default; `DJANGO_SECRET_KEY` required without DEBUG; FakeGateway refused unless `ARIA_ALLOW_FAKE_GATEWAY=true` | The app stops at startup with a clear `ImproperlyConfigured` message. |
+| Documents | `/rag/documents` + `/rag/ingest_documents.py` | So the release step can (re)build the RAG index from the image. |
+
+Build the production image with the embedding model baked in, so no container ever downloads it
+at startup:
+
+```bash
+docker build --build-arg PRELOAD_EMBED_MODEL=true -t aria:$(git rev-parse --short HEAD) .
+```
+
+Without that build arg (CI does this to save the ~90 MB download), the model downloads on first start
+into `ARIA_FASTEMBED_CACHE_DIR` (`/var/cache/aria/fastembed` in the image). Mount persistent storage
+there, writable by uid 1000, or every cold start downloads it again.
+
+**Dependencies added for deployment** (in `requirements.txt`, UTF-16):
+- `gunicorn`: Django's `runserver` is not a production server. gunicorn is the standard, pure-Python
+  WSGI server and works on any Linux container host.
+- `whitenoise`: serves the collected static files from the app process with correct caching and
+  compression. Otherwise we would need a separate web server or a storage bucket, and both are more moving
+  parts on a single-container deploy.
+
+## 2. Neon
+
+### Create the project
+1. Create a Neon project in the region closest to the app host (e.g. app in Azure `eastus2` or Render
+   Virginia → Neon `aws-us-east-1`/`aws-us-east-2`): every query crosses that network path. Choose the
+   newest Postgres version Neon offers (Django 6.1 needs a recent one; dev and CI run 18).
+2. The default branch is production. Its default database is `neondb`, owned by the `neondb_owner`
+   role. The owner role may `CREATE EXTENSION vector`, which the first `migrate` does
+   (`chatbot/migrations/0001_rag_index_tables.py`). pgvector is available on every Neon plan.
+3. Copy both connection strings from **Connect**:
+   - **pooled:** host contains `-pooler` (`ep-xxx-pooler.<region>.aws.neon.tech`). The app uses it.
+   - **direct:** the same host without `-pooler`. Use it for migrations, ingest, seed and `pg_dump`.
+   Both need `?sslmode=require`. Settings add `sslmode=require` to any `DATABASE_URL` that has none.
+
+### Why two connection strings
+Neon's pooled endpoint is PgBouncer in **transaction mode**. Each transaction can land on a different
+server connection, so session state does not carry over. Not supported over the pooled connection:
+session-level `SET` (PgBouncer only restores a few parameters, such as `TimeZone` and
+`client_encoding`), SQL `PREPARE`, `LISTEN/NOTIFY`, `WITH HOLD` cursors, session advisory locks, and
+`CREATE INDEX CONCURRENTLY`. What that means here:
+
+- `DISABLE_SERVER_SIDE_CURSORS` is set automatically when the host contains `-pooler`. Django's
+  `.iterator()` then fetches client-side, so no cursor outlives its transaction. Override it with
+  `DB_DISABLE_SERVER_SIDE_CURSORS`.
+- Nothing in the app uses `LISTEN`, advisory locks or session `SET`. Row locks (`select_for_update`) are
+  transaction-scoped and work through the pooler, so checkout invariants 2 and 4 hold.
+- **Migrations, ingest and seeding use the direct host.** They run long DDL transactions, and future
+  `AddIndexConcurrently` migrations (planned for Task 12) can't run through PgBouncer.
+  `seed_business --verify-only` streams 120k orders with `.iterator()`, which works best with a real
+  server-side cursor.
+
+Connections: `CONN_MAX_AGE=60` (`DB_CONN_MAX_AGE`) keeps a connection per gunicorn thread for a minute,
+which avoids a TLS handshake per request. `CONN_HEALTH_CHECKS=True` replaces connections Neon dropped
+while it was scaled to zero, instead of failing the request.
+
+### Free plan limits (checked 2026-12-06 on neon.com/pricing; re-check before relying on them)
+| Limit | Free |
+|---|---|
+| Compute | 100 CU-hours per project per month, autoscaling up to 2 CU |
+| Storage | 1 GB per project (20 GB across projects) |
+| Branches | 10 per project |
+| Scale to zero | after 5 minutes idle, cannot be disabled |
+| Restore window | 6 hours |
+| Egress | 5 GB per project per month |
+
+Fit: the full `seed_business` scenario (120k orders, 60k customers, 12 months) takes about **255 MB**
+in Postgres (measured on the dev database), and the RAG index is under 1 MB. Both fit in 1 GB. A
+continuously awake 0.25 CU compute uses about 180 CU-hours a month, so the free compute only lasts if
+the database actually sleeps (see the probe advice below).
+
+### Staging with branches
+A Neon branch is a copy-on-write clone of a parent branch: instant, and storage is only charged for
+changes. Suggested layout:
+- `main`: production data.
+- `staging`: branched from `main`. Run every release's migrations here first, against a
+  copy of real data. Reset it to its parent (**Branches → Reset from parent**) to start over.
+- `demo`: optional, seeded with `seed_business` for analytics demos. It stays separate, so the
+  synthetic 120k orders never mix with production.
+
+Each branch has its own pooled and direct connection strings. Point the staging app at
+`staging` and run the release steps there first.
+
+## 3. Configuration (environment variables and secrets)
+
+Set these as platform **secrets** (Azure Container Apps secrets / Key Vault references, Render secret
+env vars), never in the image or the repo:
+
+| Variable | Secret? | Production value |
+|---|---|---|
+| `DJANGO_SECRET_KEY` | **yes** | 50+ random characters (`python -c "import secrets; print(secrets.token_urlsafe(64))"`) |
+| `DATABASE_URL` | **yes** | Neon **pooled** string, `...-pooler...neon.tech/neondb?sslmode=require` |
+| `ANTHROPIC_API_KEY` | **yes** | Claude API key (read from the environment only; chatbot/providers.py) |
+| `EMAIL_HOST_PASSWORD` | **yes** | SMTP relay password (if `ARIA_EMAIL_BACKEND=smtp`) |
+| `DJANGO_ALLOWED_HOSTS` | no | the site's host names, comma-separated (e.g. `aria.example.com,aria-web.onrender.com`) |
+| `DJANGO_CSRF_TRUSTED_ORIGINS` | no | the same hosts with scheme: `https://aria.example.com` |
+| `ARIA_TRUSTED_PROXY_HOPS` | no | `1` on Azure Container Apps and Render (see below) |
+| `ARIA_TRUSTED_PROXY_CIDRS` | no | optional: the proxy's address range, if the platform documents one |
+| `ARIA_LLM_PROVIDER` / `ARIA_EMBED_PROVIDER` | no | `claude` / `fastembed` |
+| `ARIA_CLAUDE_MODEL` | no | default `claude-haiku-5-5` |
+| `ARIA_ALLOW_FAKE_GATEWAY` | no | `true` **only for a demo deployment** (see below) |
+| `ARIA_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | no | `smtp` and the relay's settings. The default `console` only logs emails, and `check --deploy` reports it (mail.E001) |
+| `WEB_CONCURRENCY`, `GUNICORN_THREADS` | no | processes × threads; default 2 × 4. Each process holds the embedding model (~100–200 MB RAM) |
+| `DJANGO_HSTS_SECONDS` | no | default one year; use `3600` for the first deploy on a new custom domain |
+
+Defaults you normally leave alone: `DJANGO_DEBUG` (unset = False), `ARIA_HTTPS` (on without DEBUG:
+SSL redirect, secure cookies, HSTS), `ARIA_CACHE_BACKEND` (`database` without DEBUG),
+`DB_CONN_MAX_AGE` (60), `ARIA_LOG_LEVEL` (WARNING). Leave the development-only variables unset:
+`SAMPLE_ACCOUNT_PASSWORD`, `DEFAULT_ADMIN_*`, `DEFAULT_STAFF_*`.
+
+**Trusted proxy.** Both platforms end TLS at their proxy, which forwards plain HTTP and appends the
+client address to `X-Forwarded-For`. With `ARIA_TRUSTED_PROXY_HOPS=1`:
+- Django trusts `X-Forwarded-Proto` for the HTTPS redirect and secure cookies. Without it, every request
+  looks like HTTP and `SECURE_SSL_REDIRECT` loops.
+- The rate limiter (`core/ratelimit.py`) uses the rightmost `X-Forwarded-For` entry instead of the proxy's
+  address. Without it, every visitor shares one rate-limit bucket.
+
+Entries a client adds itself are ignored, because they come before the proxy's entry. If a platform puts
+two proxies in front (e.g. a CDN plus a load balancer), set `2`. The container must not be reachable
+except through the proxy. Otherwise also set `ARIA_TRUSTED_PROXY_CIDRS`. The hop count of 1 for both
+platforms is our reading of their docs. It was not measured on a live deployment, so check it on the
+first deploy: two requests from different networks must not share a rate-limit bucket.
+
+**FakeGateway.** Payments are still the temporary `FakeGateway` (test cards, no money moves;
+`docs/follow-ups.md`). The app refuses to start with it unless `ARIA_ALLOW_FAKE_GATEWAY=true`. Set that
+only for a demo deployment with synthetic data, which is the only kind this project can run until a real
+gateway (Stripe) is wired.
+
+**Shared cache.** Rate limits and the analytics / popular-products caches need one cache for all
+replicas. Production uses Django's `DatabaseCache` (table `aria_cache`, created by `createcachetable`),
+so there is no Redis to run. Increments are read-then-write, so two simultaneous requests can both count
+as one. That is acceptable for abuse limits. Revisit with Redis if the limits must be exact.
+
+## 4. Release steps (every deploy, before the new revision takes traffic)
+
+Run them from the **new image** with the **direct** Neon connection string:
+
+```bash
+# DATABASE_URL = direct host (no -pooler)
+python manage.py migrate --noinput
+python manage.py createcachetable            # idempotent; creates aria_cache on first deploy
+# (re)build the RAG index when documents changed (first deploy: always)
+ARIA_EMBED_PROVIDER=fastembed python /rag/ingest_documents.py
+```
+
+- `migrate` creates the `vector` extension and the RAG tables (if the indexer hasn't already). All of
+  it is `IF NOT EXISTS`, so it is safe on databases indexed before the migration existed.
+- The chatbot answers 503 (`re-index required`) until `ingest_documents.py` has written
+  `rag_index_meta`. It fails closed and never guesses.
+- Then check: `curl https://<host>/healthz` → `{"status": "ok", ...}`, and ask the chatbot a policy
+  question.
+
+Optional, **demo/staging branch only** (never a database with real customers; the command
+refuses to run on a database that already has orders or products):
+
+```bash
+python manage.py seed_business --password '<demo password>' --scale 1   # ~120k orders, a few minutes
+```
+
+Use `--scale 0.1` for a lighter demo. Seeding runs one long transaction, so use the direct host.
+
+Before the first deploy, also run `python manage.py check --deploy` with the production environment.
+CI runs it with production-like values. `security.W021` (HSTS preload) is silenced on purpose: preload
+is a one-way commitment for a whole domain.
+
+## 5. Azure Container Apps
+
+Prerequisites: Azure CLI with `az extension add --name containerapp`. Names below are placeholders.
+
+```bash
+RG=aria-rg; LOC=eastus2; ACR=ariaregistry; ENV=aria-env; APP=aria-web
+az group create -n $RG -l $LOC
+az acr create -g $RG -n $ACR --sku Basic
+az acr build -r $ACR -t aria:$(git rev-parse --short HEAD) --build-arg PRELOAD_EMBED_MODEL=true .
+az containerapp env create -g $RG -n $ENV -l $LOC
+
+az containerapp create -g $RG -n $APP --environment $ENV \
+  --image $ACR.azurecr.io/aria:<sha> --registry-server $ACR.azurecr.io \
+  --ingress external --target-port 8000 \
+  --cpu 1.0 --memory 2.0Gi --min-replicas 0 --max-replicas 3 \
+  --secrets django-secret=<...> database-url=<pooled url> anthropic-key=<...> \
+  --env-vars DJANGO_SECRET_KEY=secretref:django-secret DATABASE_URL=secretref:database-url \
+    ANTHROPIC_API_KEY=secretref:anthropic-key ARIA_LLM_PROVIDER=claude ARIA_EMBED_PROVIDER=fastembed \
+    ARIA_TRUSTED_PROXY_HOPS=1 DJANGO_ALLOWED_HOSTS=<app>.<env-id>.<region>.azurecontainerapps.io \
+    DJANGO_CSRF_TRUSTED_ORIGINS=https://<app>.<env-id>.<region>.azurecontainerapps.io \
+    ARIA_ALLOW_FAKE_GATEWAY=true
+```
+
+- **Release job:** create a manual Container Apps **job** from the same image with
+  `DATABASE_URL=<direct url>` and command
+  `sh -c "python manage.py migrate --noinput && python manage.py createcachetable"`. Start it
+  (`az containerapp job start`) before switching traffic to the new revision. Add the ingest command
+  when documents changed.
+- **Probes:** set a **startup** probe (and optionally a readiness probe) on HTTP `/healthz`, port 8000,
+  and keep the **liveness** probe on TCP 8000. Every `/healthz` call wakes Neon, so a 10-second liveness
+  probe would keep the database awake around the clock and use up the free compute.
+- **Revisions:** single revision mode. A new image creates a new revision. Roll back by reactivating the
+  previous revision. Migrations must stay backward compatible for one release, so the old revision keeps
+  working against the new schema.
+- `.github/workflows/cd-azure.yml` is still a manual-only stub (`docs/ci-cd.md`). It targets App Service
+  today; point it at `az containerapp update --image ...` when this is set up.
+
+## 6. Render
+
+1. **New → Web Service → Deploy an existing image** (push the image to a registry first) or **Build from
+   the repo's Dockerfile**. Render sets `PORT`, and gunicorn binds to it.
+2. **Instance:** at least 1 GB RAM if the chatbot is enabled (fastembed + 2 workers). On 512 MB use
+   `WEB_CONCURRENCY=1`.
+3. **Environment:** the variables in section 3, with `ARIA_TRUSTED_PROXY_HOPS=1` and
+   `DJANGO_ALLOWED_HOSTS=<service>.onrender.com`.
+4. **Health check path:** `/healthz`.
+5. **Pre-deploy command** (paid instance types):
+   `sh -c "python manage.py migrate --noinput && python manage.py createcachetable"`, with
+   `DATABASE_URL` pointing at the direct host. Render applies the service's environment to the
+   pre-deploy command too, so either set a separate `DATABASE_URL` override for it (e.g. wrap with
+   `DATABASE_URL=$DIRECT_DATABASE_URL`, storing the direct string as `DIRECT_DATABASE_URL`) or run the
+   release steps from your machine against the direct host. On the free instance type, run them from
+   your machine.
+6. The ingest and optional seed steps (section 4) run from your machine or a Render **one-off job**
+   with the same image.
+
+## 7. Cost notes (prices checked 2026-12-06; check current pricing before deciding)
+
+| Item | Low-traffic demo | Notes |
+|---|---|---|
+| Neon | $0 on Free | 100 CU-hours/month only if the database can sleep. Launch plan is pay-as-you-go: $0.106 per CU-hour, $0.35 per GB-month storage. |
+| Azure Container Apps | ~$0 with `--min-replicas 0` | Monthly free grant per subscription: 180,000 vCPU-seconds, 360,000 GiB-seconds, 2M requests. Scale to zero means a cold start (container start + model load) on the first request. ACR Basic is a small fixed monthly fee. |
+| Render | $0 free instance (512 MB, sleeps when idle) / $7 a month (512 MB, always on) / $25 a month (1 CPU, 2 GB) | Persistent disk $0.25 per GB-month (not needed with `PRELOAD_EMBED_MODEL=true`). |
+| Claude API | per token | Haiku, `effort: low`, `max_tokens` 1024, cached instructions block. A refusal (no relevant source) never calls the model. |
+| Email | provider-dependent | Needed before real customers: order confirmations and guest order links. |
+
+The biggest hidden cost is **keeping things awake**. Health probes, uptime monitors and
+`--min-replicas 1` keep both the container and Neon compute billing. For a portfolio demo, accept
+cold starts. For real traffic (the 1M transactions/month target), expect an always-on app replica and a
+paid Neon plan.
+
+## 8. Known gaps before real customers
+
+- A real payment gateway (Stripe) replaces FakeGateway, after which `ARIA_ALLOW_FAKE_GATEWAY` is never set
+  (`docs/follow-ups.md`).
+- A real email provider (`ARIA_EMAIL_BACKEND=smtp`).
+- Chat transcript retention (90 days, then anonymised) and the Claude API's own data retention must be
+  configured and verified before the privacy notice claims them.
+- Index migrations on large tables: new indexes on `orders`/`order_items`-sized tables should use
+  `AddIndexConcurrently` (non-atomic migration) through the direct host (Task 12).

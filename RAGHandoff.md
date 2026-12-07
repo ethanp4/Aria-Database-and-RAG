@@ -137,6 +137,8 @@ MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps -v "$(pwd -W)/aria_project:
 7. **`rag_document_chunks` is not a Django model or migration.** CLAUDE.md says schema changes go through
    migrations, but the table is created by the indexer script. Consider a migration
    (`CREATE EXTENSION vector` plus the table, unmanaged model) so the schema is tracked.
+   **Resolved (Aria v2 Task 10):** `chatbot/migrations/0001_rag_index_tables.py` creates the extension and
+   both tables (raw SQL, no model; skipped with a warning where pgvector isn't installed).
 8. **CLAUDE.md is stale:** it says Postgres runs on the host and that compose has no DB service. Compose
    now runs `db` (pgvector) and `ollama`. It also lists the `sample_data` command and the `.env` location
    as `aria_project/aria/.env`, but settings read `.env` at the repo root.

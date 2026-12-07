@@ -7,7 +7,7 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 - Pass the checkout token as the Stripe idempotency key; add webhook handling and reconciliation for capture timeouts (a timeout can mean "captured but we didn't hear back").
 - Sweep for orders stuck in `PENDING_PAYMENT` (process crash between steps).
 - Test plan: Stripe test mode + test cards for success, decline, 3-D Secure, timeout; rerun the Phase 1 concurrency tests against the new gateway.
-- Add a startup guard that refuses `FakeGateway` outside local dev (use a dedicated setting, not `DEBUG` — the test runner forces `DEBUG=False`).
+- ~~Startup guard for `FakeGateway`~~ done (Task 10): the app refuses to start with it unless `ARIA_ALLOW_FAKE_GATEWAY=true` (`payments/apps.py`). Remove that variable from every environment once Stripe is wired.
 - Product rows are locked during the network capture call; set a gateway timeout and revisit for flash-sale contention.
 - An authorize timeout can leave an authorization at the gateway with no ref to void; a DB commit failure right after a successful capture marks the order PAYMENT_FAILED although money may have been captured (`capture_entered` is logged). Both need reconciliation via Stripe webhooks/idempotency.
 - A price change in the milliseconds between the checkout view's total check and `place_order`'s re-pricing is charged at the new price; pass an expected total into `place_order` when wiring Stripe.
@@ -18,7 +18,7 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 
 ## Guest checkout / email
 - Real email provider (console backend today).
-- Rate-limit `orders:lookup` (required before any public deployment); consider `Cache-Control: no-store` on the guest order page.
+- ~~Rate-limit `orders:lookup`~~ done; production shares the counters through `DatabaseCache` and reads the client IP behind a trusted proxy (`ARIA_TRUSTED_PROXY_HOPS`, Task 10). Consider `Cache-Control: no-store` on the guest order page.
 - Decide retention for guest contact/address data (Phase 5).
 - Back + resubmit of a stale checkout page after a decline lands on the failed order instead of a fresh checkout.
 
@@ -42,3 +42,10 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
   or raw SQL; add a DB trigger or revoke UPDATE/DELETE on `refund_events` for the app role in Phase 5.
 - A promotion ending between the cart total check and `place_order` charges the list price (same gap as price changes
   above); the expected-total fix covers both.
+
+## Deployment (Aria v2, Task 10; docs/deploy.md)
+- Rate-limit counters on `DatabaseCache` are read-then-write; simultaneous hits can undercount. Fine for abuse limits; use Redis if they must be exact.
+- `ARIA_TRUSTED_PROXY_HOPS=1` for Azure Container Apps and Render is from their docs, not measured; verify on the first deploy.
+- `/healthz` wakes Neon on every call; keep frequent liveness probes on TCP.
+- New indexes on large tables (orders-scale) should use `AddIndexConcurrently` in a non-atomic migration run over the direct host (Task 12).
+- Real email provider still needed (`ARIA_EMAIL_BACKEND=smtp`); `check --deploy` flags the console backend.

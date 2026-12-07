@@ -7,27 +7,44 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
 ## Stack
 - Web: Django 6.1 monolith, server-rendered templates + Bootstrap
   (`aria_project/templates/base.html`, per-app `templates/<app>/`). No separate API framework.
-- DB: PostgreSQL via `django-environ`; settings read `DB_NAME`, `DB_USER`, `DB_PASSWORD`,
-  `DB_HOST`, `DB_PORT` from `aria_project/aria/.env`. ACID matters here.
-- RAG chatbot: Claude for generation (not built yet)
-- Analytics: Plotly + Apache Spark (not built yet)
-- Infra: Docker (single Django container; Postgres runs on the host via
-  `host.docker.internal`, there is no DB service in compose), Azure later
+- DB: PostgreSQL 18 + pgvector via `django-environ`; settings read `DB_NAME`, `DB_USER`,
+  `DB_PASSWORD`, `DB_HOST`, `DB_PORT` (or one `DATABASE_URL`, used for Neon in production) from the
+  environment or the `.env` file in the repo root (template: `.env.example`). ACID matters here.
+- RAG chatbot (built): pgvector + full-text hybrid retrieval over `rag/documents/`; providers in
+  `chatbot/providers.py`: chat = Claude API in production / Ollama locally (`ARIA_LLM_PROVIDER`),
+  embeddings = fastembed in production / Ollama locally (`ARIA_EMBED_PROVIDER`). See `rag/README.md`.
+- Analytics (built): Plotly.js charts from JSON built server-side with SQL aggregates (`analytics/`).
+  Apache Spark is not used.
+- Infra: Docker Compose for development with three services: `db` (`pgvector/pgvector:pg18-trixie`,
+  host port `DB_DOCKER_PORT`, default 5433), `ollama` (local models), `django` (runserver,
+  `DJANGO_DEBUG=true`). Production: the same image runs gunicorn + WhiteNoise against Neon Postgres,
+  on Azure Container Apps or Render (`docs/deploy.md`)
 - Scale target: 1,000,000 transactions/month (design queries and indexes for this)
 
 ## Project layout (`aria_project/`)
 - `aria/`: settings, root urls
 - `accounts/`: Account (login), Profile, Address models; register/login/logout/profile and
   address-book views; `permissions.py` (role decorators); context processors that put `profile`, `account_id`, `username` in every template
-- `products/`: Category, Product, InventoryMovement; browse page, admin dashboard,
-  product/category create+edit; `create_sample_data` management command
-- `core/`: home page
+- `products/`: Category, Product, InventoryMovement, Promotion, PriceChange; browse page, admin
+  dashboard, product/category create+edit, staff product list; `create_sample_data` management command
+- `core/`: home page, contact-staff form (SupportMessage), `ratelimit.py` (cache rate limiter,
+  trusted-proxy client IP), `health.py` (`GET /healthz`), `seed_business` management command
+  (12 months of synthetic business data, `docs/seed-data.md`)
 - `cart/`: session cart (`cart.py`), cart views, cart-count context processor
 - `orders/`: Order, OrderItem, Carrier models; `services.py` (`place_order`, `mark_shipped`),
   `pricing.py` (`quote()`, placeholder tax table), checkout, customer order history, guest order
   link (`links.py`) and lookup, confirmation email (`emails.py`), staff order list/detail/mark shipped
-- `payments/`: Payment model, `gateway.py` (`PaymentGateway` protocol + `FakeGateway`),
-  `masking.py`, `test_cards.py`
+- `payments/`: Payment model, `gateway.py` (`PaymentGateway` protocol + `FakeGateway`, startup guard
+  `ARIA_ALLOW_FAKE_GATEWAY`), `masking.py`, `test_cards.py`
+- `refunds/`: Refund, RefundItem, RefundEvent (append-only), DuplicateRefundFlag; customer refund
+  request/detail/cancel, staff queue/detail/approve/decline/complete; `services.py`
+- `console/`: back-office home and staff list of support messages (staff + admin)
+- `analytics/`: admin business tabs (CSV export, Create sale, Set price) and staff refund workload
+- `chat/`: the Ask Aria page (renders only; the browser calls `assistant` and `chatbot`)
+- `assistant/`: Ask Aria shopping assistant API (catalogue facts: size, stock, price,
+  compatibility; customer's own order status); rule-based, read-only, rate limited
+- `chatbot/`: RAG policy chatbot API (`/api/chat/stream/`, SSE), retrieval, providers, consent,
+  migration for the pgvector tables, `rag_eval` and `warm_models` management commands
 - Payments and tax are TEMPORARY (FakeGateway, placeholder tax table); see docs/follow-ups.md
 
 ## Auth (custom, not django.contrib.auth)
@@ -45,14 +62,19 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   for app roles.
 
 ## Commands (run from `aria_project/` unless noted)
-- Start stack (repo root): `docker compose up --build` (needs Postgres on the host)
-- Run locally: `python manage.py runserver`
+- Start stack (repo root): `docker compose up --build` (starts `db`, `ollama` and `django`)
+- Run locally: `python manage.py runserver` (`.env` needs `DJANGO_DEBUG=true` and
+  `ARIA_ALLOW_FAKE_GATEWAY=true`, as in `.env.example`)
 - Tests: `python manage.py test`  (run before every commit)
-  Django 6.1 needs Python >= 3.12. If the host Python is older, run in the Docker image
-  (repo root, Git Bash):
-  `MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W)/aria_project:/app" -e DB_HOST=host.docker.internal django python manage.py test`
+  Django 6.1 needs Python >= 3.12. If the host Python is older, run in the compose image
+  (repo root, Git Bash, with `docker compose up -d db`):
+  `MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps -v "$(pwd -W)/aria_project:/app" django python manage.py test`
 - Migrations: `python manage.py makemigrations` / `python manage.py migrate`
-- Sample data: `python manage.py create_sample_data --password <pw>`
+- Sample data: `python manage.py create_sample_data --password <pw>`; default logins:
+  `create_default_accounts`; full business scenario: `seed_business` (`docs/seed-data.md`)
+- RAG index: `python rag/ingest_documents.py` (repo root); retrieval eval: `python manage.py rag_eval`
+  (`rag/README.md`)
+- Deploy: `docs/deploy.md` (Neon, Azure Container Apps / Render, release steps)
 - Lint (repo root): `ruff check .` (config `ruff.toml`; dev tools in `requirements-dev.txt`).
   No formatter enforced. CI (`.github/workflows/ci.yml`) runs lint, tests with coverage,
   pip-audit/bandit and a Docker build; see `docs/ci-cd.md`.
@@ -60,13 +82,17 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
 ## Database
 - Django models + migrations are the source of truth. Schema changes go through
   migrations only. Never edit the DB by hand.
-- `schema.sql`, `sample-data.sql`, `drop-and-recreate-db.ps1` (repo root) are Phase 1
-  design artifacts. `schema.sql` does not run as-is and does not match the models; use it
-  only as a reference when adding models for refunds and the other still-planned tables.
+- `docs/schema.sql`, `docs/sample-data.sql` are Phase 1 design artifacts. `schema.sql` does not
+  run as-is and does not match the models; use it only as a reference.
 - Implemented tables: `accounts`, `profiles`, `addresses`, `categories`, `products`,
-  `inventory_movements`, `carriers`, `orders`, `order_items`, `payments`.
-- Planned (designed in `schema.sql`, no models yet): `refunds`, `accounts_receivable`, `accounts_payable`,
-  `policy_documents`.
+  `inventory_movements`, `promotions`, `price_changes`, `carriers`, `orders`, `order_items`,
+  `payments`, `refunds`, `refund_items`, `refund_events`, `duplicate_refund_flags`,
+  `support_messages`; RAG index `rag_document_chunks` + `rag_index_meta` (raw SQL in
+  `chatbot/migrations/0001`, rows written only by `rag/ingest_documents.py`); cache table
+  `aria_cache` (production, `createcachetable`).
+- Policy documents are Markdown files in `rag/documents/{shared,customer,support}/`, indexed into
+  `rag_document_chunks` (no `policy_documents` table). `accounts_receivable` / `accounts_payable`
+  from the Phase 1 design are not built (an accounting system is out of scope).
 - Stock changes must write an `InventoryMovement` in the same transaction
   (see `products/views.py` `product_edit_view`, which locks the row and rejects stale
   edits, and `orders/services.py` `place_order`).
@@ -109,7 +135,7 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
 - Customers must never see another customer's data (test this on every new view).
 
 ## RAG chatbot
-- Sources: ~20 policy documents + order records.
+- Sources: the policy documents in `rag/documents/` (32 today) + order records.
 - Order records must be access-scoped to the asking user's role/identity.
 - Answers should cite the policy source used.
 - Changes to prompts, retrieval, or chunking need a before/after check on a

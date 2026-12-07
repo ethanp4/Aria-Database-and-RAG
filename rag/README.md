@@ -41,6 +41,8 @@ $env:ARIA_EMBED_PROVIDER = "fastembed"
 python rag/ingest_documents.py
 ```
 
+The indexer reads `DATABASE_URL` when it is set (otherwise `DB_*`). Against Neon use the **direct** host, not `-pooler`. The production image ships the indexer and documents at `/rag`, so the release step can run `python /rag/ingest_documents.py` (see `docs/deploy.md`).
+
 ## Start Django
 
 ```powershell
@@ -113,11 +115,11 @@ Caveats: the threshold and weights were tuned on the same 70 questions (the held
 | `ARIA_LLM_MAX_TOKENS` | integer | `1024` | same |
 | `ARIA_CLAUDE_TIMEOUT` | seconds per attempt | `60` | same |
 | `ARIA_FASTEMBED_MODEL` | fastembed model name | `sentence-transformers/all-MiniLM-L6-v2` | same |
-| `ARIA_FASTEMBED_CACHE_DIR` | directory | fastembed's temp dir | a persistent path |
+| `ARIA_FASTEMBED_CACHE_DIR` | directory | fastembed's temp dir | `/var/cache/aria/fastembed` in the image (baked in with `PRELOAD_EMBED_MODEL=true`) |
 | `ANTHROPIC_API_KEY` | secret | empty | set in the host's secret store |
 
 - **Claude (production chat):** streams with the official `anthropic` SDK. It uses the small, cheap Haiku model at `effort: low` with a bounded `max_tokens`. The stable instructions block of the system prompt is marked for prompt caching, and the per-question excerpts follow it. Current Claude models reject sampling parameters, so no `temperature` is sent; the prompt keeps answers grounded instead. The key is read from the `ANTHROPIC_API_KEY` environment variable only. Never put it in the repo; `.env` is git-ignored.
-- **fastembed (production embeddings):** runs all-MiniLM-L6-v2 in-process on the CPU (ONNX). The model downloads on first use, so point `ARIA_FASTEMBED_CACHE_DIR` at a persistent directory and warm it once at deploy time.
+- **fastembed (production embeddings):** runs all-MiniLM-L6-v2 in-process on the CPU (ONNX). The model downloads on first use. `manage.py warm_models` (run by the image before gunicorn) loads it ahead of the first question; build with `--build-arg PRELOAD_EMBED_MODEL=true` to bake it into the image, or point `ARIA_FASTEMBED_CACHE_DIR` at persistent storage.
 - `anthropic` and `fastembed` are imported only when their provider is selected, so a missing package fails only that provider.
 
 ### Interface (for new callers)
@@ -175,7 +177,7 @@ A model change also needs a fresh `ARIA_RAG_MIN_SIMILARITY` calibration and a ne
 
 ### Index tables (DDL)
 
-`rag/ingest_documents.py` creates these. A future Django migration must match them exactly:
+`python manage.py migrate` creates these (`aria_project/chatbot/migrations/0001_rag_index_tables.py`), and `rag/ingest_documents.py` runs the same statements again (all `IF NOT EXISTS`). Keep the README, the migration and the indexer identical; `chatbot/tests/test_migration.py` checks the migrated schema:
 
 ```sql
 CREATE EXTENSION IF NOT EXISTS vector;

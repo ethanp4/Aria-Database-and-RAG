@@ -104,21 +104,16 @@ All are pinned so CI results don't change under us.
 
 ## Environment variables production must set
 
-Read in `aria_project/aria/settings.py` via django-environ. Variables set in the environment
-override the `.env` file; production should use real environment variables (App Service
-application settings / Key Vault references), not a `.env` file in the image.
+The full list, with secrets and defaults, is in `docs/deploy.md` section 3. In short:
+`DJANGO_SECRET_KEY`, `DATABASE_URL` (Neon pooled), `ANTHROPIC_API_KEY`, `DJANGO_ALLOWED_HOSTS`,
+`DJANGO_CSRF_TRUSTED_ORIGINS`, `ARIA_TRUSTED_PROXY_HOPS`, `ARIA_LLM_PROVIDER=claude`,
+`ARIA_EMBED_PROVIDER=fastembed`, and SMTP settings. `DJANGO_DEBUG` defaults to False; compose,
+`.env.example` and the CI test job set it to `true`, together with `ARIA_ALLOW_FAKE_GATEWAY=true`
+(the app refuses to start with the FakeGateway otherwise).
 
-| Variable | Production value | Default if unset (dev only) |
-|---|---|---|
-| `DJANGO_SECRET_KEY` | long random secret, stored as a secret | an insecure hard-coded dev key |
-| `DJANGO_DEBUG` | `False` | `True` |
-| `DJANGO_ALLOWED_HOSTS` | comma-separated host names of the site | empty list |
-| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST` | production Postgres | none (required) |
-| `DB_PORT` | usually `5432` | `5433` |
-| `ARIA_PAYMENT_GATEWAY` | a real gateway once one exists | `payments.gateway.FakeGateway` (TEMPORARY, see `docs/follow-ups.md`) |
-
-Development-only variables that production should leave unset: `SAMPLE_ACCOUNT_PASSWORD`,
-`DEFAULT_ADMIN_*`, `DEFAULT_STAFF_*` (used by `create_sample_data` / `create_default_accounts`).
+The test job also runs `manage.py check --deploy --fail-level WARNING` with production-like values,
+so a settings change that weakens HTTPS, cookies or headers fails CI. The test database service is
+`pgvector/pgvector:pg18-trixie` (same as compose), so the RAG migration and pgvector search tests run.
 
 ## CD (Azure): not active
 
@@ -135,12 +130,12 @@ When configured, it checks out the chosen ref, builds the image, pushes it to AC
 the commit SHA, and points the Web App at that image.
 
 Things to do before turning it on:
-1. The image runs `python manage.py runserver`, which is not a production server. Add a WSGI
-   server (e.g. gunicorn, a new runtime dependency) and a production `CMD`.
-2. Static files: no `STATIC_ROOT` / `collectstatic` step yet; production needs one (e.g.
-   WhiteNoise or a storage account).
-3. Migrations: add a release step that runs `python manage.py migrate --noinput` against the
-   production database before the new image takes traffic (marked TODO in the workflow).
-4. Set the production environment variables above as App Service settings.
+1. ~~WSGI server~~ done: the image's CMD runs gunicorn (`aria_project/gunicorn.conf.py`).
+2. ~~Static files~~ done: WhiteNoise, `collectstatic` runs during `docker build`.
+3. Release step: run `migrate --noinput` and `createcachetable` against the **direct** Neon host
+   before the new image takes traffic (`docs/deploy.md` section 4; still TODO in the workflow).
+4. Set the production environment variables as secrets / settings on the host.
 5. Add a required reviewer on the `production` environment so a human approves each deploy,
    and only deploy refs that passed CI.
+6. The stub targets App Service; `docs/deploy.md` describes Azure Container Apps (and Render).
+   Switch the deploy step to `az containerapp update --image ...` when it is set up.
