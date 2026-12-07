@@ -2,8 +2,9 @@
 built from the raw orders, the refresh is idempotent and picks up late changes, and a missing
 or stale rollup falls back to the raw tables (slower, never wrong)."""
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
+from unittest import mock
 
 from django.core.management import call_command
 from django.test import TestCase, override_settings
@@ -19,6 +20,9 @@ from .filters import Filters
 from .models import DailyOrderRollup, DailyProductRollup, RollupState
 
 ADDRESSES = {'CA': ('BC', 'ON'), 'US': ('WA', 'CA')}
+# Frozen clock for the fixture tests: data, refresh ("never today") and the assertions all agree on
+# what today is, even when the suite crosses midnight. Mid-afternoon, so "today" has orders.
+FROZEN_NOW = timezone.make_aware(datetime(2026, 6, 17, 15, 30))
 
 
 def make_order(n, product_lines, country, region, status, created):
@@ -45,6 +49,13 @@ def make_order(n, product_lines, country, region, status, created):
 class RollupFixture(TestCase):
     """~80 days of orders, both countries, paid / declined / sold-out / pending statuses, orders
     at the very start and end of days, and a few today (never rolled up)."""
+
+    @classmethod
+    def setUpClass(cls):
+        clock = mock.patch('django.utils.timezone.now', return_value=FROZEN_NOW)
+        clock.start()
+        cls.addClassCleanup(clock.stop)
+        super().setUpClass()
 
     @classmethod
     def setUpTestData(cls):
