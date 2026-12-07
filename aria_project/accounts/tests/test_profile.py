@@ -1,3 +1,4 @@
+from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
@@ -5,11 +6,14 @@ from accounts.models import Account, Profile
 
 
 class ProfileTests(TestCase):
+    def setUp(self):
+        cache.clear()  # registrations are rate limited per IP
+
     def register(self, username):
         return self.client.post(reverse('accounts:register'), {
             'username': username,
-            'password': 'secret-pass',
-            'confirm_password': 'secret-pass',
+            'password': 'Reef-Lantern-2048',
+            'confirm_password': 'Reef-Lantern-2048',
         }, follow=True)
 
     def test_two_users_can_register_before_filling_profile(self):

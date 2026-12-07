@@ -10,6 +10,7 @@ from accounts.models import Account
 
 class SessionSecurityTests(TestCase):
     def setUp(self):
+        cache.clear()
         Account.objects.create(username='diver', password_hash=make_password('secret-pass'))
 
     def start_anonymous_session(self):
@@ -31,8 +32,8 @@ class SessionSecurityTests(TestCase):
 
         self.client.post(reverse('accounts:register'), {
             'username': 'newbie',
-            'password': 'secret-pass',
-            'confirm_password': 'secret-pass',
+            'password': 'Reef-Lantern-2048',
+            'confirm_password': 'Reef-Lantern-2048',
         })
 
         self.assertIn('account_id', self.client.session)
@@ -137,3 +138,27 @@ class AdminLoginRateLimitTests(TestCase):
         statuses = [self.client.post(url, {'username': 'root', 'password': 'nope'}).status_code
                     for _ in range(3)]
         self.assertEqual(statuses, [200, 200, 429])
+
+
+class PasswordPolicyTests(TestCase):
+    """M1: registration enforces settings.AUTH_PASSWORD_VALIDATORS."""
+
+    def setUp(self):
+        cache.clear()
+
+    def register(self, username, password):
+        return self.client.post(reverse('accounts:register'), {
+            'username': username, 'password': password, 'confirm_password': password})
+
+    def test_weak_passwords_are_rejected(self):
+        for n, weak in enumerate(('aaaa', 'password123', '12345678901', 'short1!', 'reefdiver42x')):
+            with self.subTest(password=weak):
+                response = self.register('reefdiver42x' if weak == 'reefdiver42x' else f'diver{n}', weak)
+                self.assertEqual(response.status_code, 200)
+                self.assertFalse(Account.objects.exists())
+                self.assertTrue(response.context['form'].errors.get('password'))
+
+    def test_strong_password_is_accepted(self):
+        response = self.register('newdiver', 'Reef-Lantern-2048')
+        self.assertRedirects(response, reverse('accounts:update_profile'), fetch_redirect_response=False)
+        self.assertTrue(Account.objects.filter(username='newdiver').exists())

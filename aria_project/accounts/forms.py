@@ -1,4 +1,5 @@
 from django import forms
+from django.contrib.auth.password_validation import validate_password
 
 from .models import Account, Address, Profile
 from .regions import normalize_region
@@ -17,7 +18,7 @@ class RegisterForm(forms.Form):
             'class': 'form-control',
             'autocomplete': 'new-password',
         }),
-        min_length=4,
+        help_text='At least 8 characters, not only numbers, not a common password and not like your username.',
     )
     confirm_password = forms.CharField(
         widget=forms.PasswordInput(attrs={
@@ -38,6 +39,12 @@ class RegisterForm(forms.Form):
         confirm_password = cleaned.get('confirm_password')
         if password and confirm_password and password != confirm_password:
             raise forms.ValidationError('Passwords do not match.')
+        if password:
+            # settings.AUTH_PASSWORD_VALIDATORS: length, common passwords, all-numeric, too like the username
+            try:
+                validate_password(password, user=Account(username=cleaned.get('username', '')))
+            except forms.ValidationError as error:
+                self.add_error('password', error)
         return cleaned
 
 

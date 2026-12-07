@@ -1,6 +1,8 @@
 import os
 
 from django.contrib.auth.hashers import make_password
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
@@ -17,7 +19,8 @@ DEFAULT_ACCOUNTS = (
 class Command(BaseCommand):
     help = (
         'Create the default admin and staff accounts from the .env file if they do not exist yet. '
-        'Safe to run on every startup: existing accounts are never changed.'
+        'Safe to run on every startup: existing accounts are never changed. A password that fails '
+        'AUTH_PASSWORD_VALIDATORS is refused (the account is not created).'
     )
 
     @transaction.atomic
@@ -33,6 +36,16 @@ class Command(BaseCommand):
                     f'Skipping default {role} account: set {prefix}_USERNAME and {prefix}_PASSWORD in .env.'
                 )
                 continue
+
+            if not Account.objects.filter(username=username).exists():
+                try:
+                    validate_password(password, user=Account(username=username))
+                except ValidationError as error:
+                    self.stderr.write(self.style.ERROR(
+                        f'Refusing to create default {role} account "{username}": {" ".join(error.messages)} '
+                        f'Set a stronger {prefix}_PASSWORD in .env.'
+                    ))
+                    continue
 
             account, was_created = Account.objects.get_or_create(
                 username=username,
