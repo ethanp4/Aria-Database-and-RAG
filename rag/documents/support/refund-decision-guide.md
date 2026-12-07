@@ -30,4 +30,4 @@ These are standard rules, not grounds to deny a defective, unsafe, misdescribed,
 
 ## Data interpretation notes
 
-The schema records `orders.delivered_at`, but a missing delivery timestamp means the database does not establish delivery; it is not proof the customer received the parcel. `refunds.status` values are `REQUESTED`, `APPROVED`, `DENIED`, and `COMPLETED`. A requested or approved refund is not necessarily paid. `order_items.unit_price` is the price at checkout. Never use or disclose `risk_score` as the reason for a customer-facing decision.
+The schema records `orders.delivered_at`, but a missing delivery timestamp means the database does not establish delivery; it is not proof the customer received the parcel. `refunds.status` values are `requested`, `approved`, `declined`, `refunded`, and `cancelled` (cancelled by the customer while still requested). A requested or approved refund is not paid; only `refunded` means the money was returned. `order_items.unit_price` is the price at checkout. Never use or disclose `risk_score` as the reason for a customer-facing decision.

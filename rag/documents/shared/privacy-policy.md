@@ -1,4 +1,4 @@
-# Privacy policy (sample)
+# Privacy policy (sample): the personal information we collect and how we use it
 
 Effective date: October 27, 2026. This sample is for the Aria demo ecommerce site and must be adapted to the laws and actual practices of the production business.
 
