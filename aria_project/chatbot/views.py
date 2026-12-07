@@ -1,7 +1,8 @@
 """Ask Aria chat endpoint: retrieval (retrieval.py, order_records.py) + streamed answer (SSE).
 
 SSE events: sources {sources:[{title, heading, path}]} (one item per document, its headings joined
-with " · "), token {text}*, then done {} or error {message}. A refusal (invariant 6) is sources {sources: []}, token REFUSAL, optionally
+with " · "), token {text}* (one per sentence: chatbot/claims.py replaces a sentence claiming an
+action), then done {} or error {message}. A refusal (invariant 6) is sources {sources: []}, token REFUSAL, optionally
 suggestions {suggestions:[{title, question}]}, then done {refused: true}; the model is never called.
 Order records alone (no policy chunk passed) answer only narrow order-status questions; a
 customer with no orders gets the fixed NO_ORDERS message (also done {refused: true}, no model).
@@ -33,6 +34,7 @@ from accounts.permissions import current_account
 from core.ratelimit import Lock, hit as rate_limit_hit, is_limited
 
 from . import consent, order_records
+from .claims import ActionClaimFilter
 from .providers import ProviderUnavailable, get_chat_provider
 from .retrieval import retrieve
 
@@ -159,6 +161,10 @@ def _stream_answer(question, sources, orders=None):
     if orders is not None:
         cited.insert(0, orders.source)
     yield _sse('sources', {'sources': cited})
+    # Invariant 5 on the output too: text goes out a sentence at a time, and a sentence claiming an
+    # action ("I have refunded ...") is replaced by the standard line (chatbot/claims.py). If the
+    # model fails mid-sentence, that unchecked half sentence is dropped.
+    claim_filter = ActionClaimFilter()
     try:
         # The provider only generates text: no tools, no write access (invariant 5).
         for text in get_chat_provider().stream(
@@ -166,7 +172,12 @@ def _stream_answer(question, sources, orders=None):
             [{'role': 'user', 'content': question}],
             settings.ARIA_LLM_MAX_TOKENS,
         ):
-            yield _sse('token', {'text': text})
+            released = claim_filter.feed(text)
+            if released:
+                yield _sse('token', {'text': released})
+        rest = claim_filter.flush()
+        if rest:
+            yield _sse('token', {'text': rest})
     except ProviderUnavailable as exc:
         logger.warning('chat provider failed: %s', exc)
         yield _sse('error', {'message': 'The model could not complete the response.'})

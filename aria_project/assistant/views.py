@@ -12,8 +12,10 @@ POST assistant:ask  JSON {message, product_id?, refine?} -> text/event-stream:
     done {}
 
 Access (ruling R3): catalogue facts are public read-only (guests included), rate limited per
-session and IP (core/ratelimit.py, scope 'assistant'); at most one AI-wording call per session
-(or per IP without a session) runs at a time. Order status needs sign-in and shows only
+session and IP (core/ratelimit.py, scope 'assistant'); guests also have a daily cap per session
+and IP (scope 'assistant_guest_daily', ARIA_ASSISTANT_GUEST_DAILY_LIMIT). At most one AI-wording
+call per session (or per IP without a session) runs at a time; its lock is released by the
+wording worker when the model call has ended (assistant/phrasing.py). Order status needs sign-in and shows only
 the customer's own orders (chatbot/order_records.py). Nothing here writes (invariant 5): adding
 to the cart is a separate, user-approved POST to the normal cart endpoint from the page.
 """
@@ -29,7 +31,7 @@ from accounts.permissions import current_account
 from chatbot import consent
 from chatbot.providers import ProviderUnavailable
 from chatbot.views import IDENTITY_HEADER, MAX_QUESTION_LENGTH, identity
-from core.ratelimit import Lock, client_ip, hit as rate_limit_hit
+from core.ratelimit import Lock, client_ip, hit as rate_limit_hit, ip_bucket
 from products.models import Product
 
 from . import phrasing
@@ -38,6 +40,8 @@ from .answers import compose
 logger = logging.getLogger(__name__)
 
 MSG_RATE_LIMITED = 'You have asked a lot of questions in a short time. Please wait a few minutes and try again.'
+MSG_GUEST_DAILY_LIMIT = ("You have reached today's limit of questions for Ask Aria. Sign in to keep asking, "
+                         "try again tomorrow, or contact our dive staff.")
 
 
 def _sse(event, payload):
@@ -46,9 +50,11 @@ def _sse(event, payload):
 
 def _phrasing_lock(request):
     session_key = getattr(request, 'session', None) and request.session.session_key
-    who = f's:{session_key}' if session_key else f'ip:{client_ip(request)}'
-    # held for at most the phrasing timeout (plus slack), so a dead worker can't block the session
-    return Lock(f'assistant-phrasing:{who}', int(settings.ARIA_PHRASING_TIMEOUT) + 10)
+    who = f's:{session_key}' if session_key else f'ip:{ip_bucket(client_ip(request))}'
+    # released by the wording worker when the model call ends (it may outlive the phrasing
+    # timeout); the TTL, as long as a chatbot stream's, only frees the lock of a dead process
+    ttl = max(settings.ARIA_CHAT_STREAM_LOCK_SECONDS, int(settings.ARIA_PHRASING_TIMEOUT) + 10)
+    return Lock(f'assistant-phrasing:{who}', ttl)
 
 
 def _stream(answer, question, refine, consented, lock):
@@ -60,7 +66,8 @@ def _stream(answer, question, refine, consented, lock):
             yield _sse('phrasing_unavailable', {'reason': 'busy'})
         else:
             try:
-                worded = phrasing.phrase(answer, question)
+                # phrase() owns the lock from here and releases it when the model call ends
+                worded = phrasing.phrase(answer, question, lock=lock)
             except phrasing.PhrasingTimeout as exc:
                 logger.warning('assistant phrasing timed out: %s', exc)
                 worded, reason = None, 'timeout'
@@ -72,8 +79,6 @@ def _stream(answer, question, refine, consented, lock):
                 worded, reason = None, 'unavailable'
             else:
                 reason = 'unchecked'
-            finally:
-                lock.release()
             if worded:
                 yield _sse('phrasing', {'text': f"{worded['spoken']} {worded['explanation']}".strip()})
             else:
@@ -92,6 +97,9 @@ def ask_view(request):
 def _ask(request):
     if not rate_limit_hit(request, 'assistant'):
         return JsonResponse({'error': MSG_RATE_LIMITED}, status=429)
+    account = current_account(request)
+    if account is None and not rate_limit_hit(request, 'assistant_guest_daily'):
+        return JsonResponse({'error': MSG_GUEST_DAILY_LIMIT}, status=429)
     try:
         payload = json.loads(request.body)
     except (UnicodeDecodeError, json.JSONDecodeError):
@@ -110,7 +118,6 @@ def _ask(request):
     if isinstance(product_id, int) and not isinstance(product_id, bool) and product_id > 0:
         product = Product.objects.filter(pk=product_id, is_active=True).first()
 
-    account = current_account(request)
     can_shop = account is None or account.account_type == ROLE_CUSTOMER
     answer = compose(question, account=account, product=product, can_shop=can_shop)
     response = StreamingHttpResponse(

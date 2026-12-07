@@ -8,6 +8,9 @@ the catalogue facts themselves never need the model, so they work without consen
 
 The local Ollama provider also asks (design parity), but is labelled as running on Aria's own
 servers. Changing ARIA_LLM_PROVIDER invalidates earlier consent: it was given for another service.
+
+Each POST writes the session, so the endpoint is rate limited per session and IP
+(core/ratelimit.py scope 'chat_consent'; 429 {error}).
 """
 import json
 
@@ -16,7 +19,10 @@ from django.http import JsonResponse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
+from core.ratelimit import hit as rate_limit_hit
+
 SESSION_KEY = 'ai_consent'
+MSG_RATE_LIMITED = 'Too many changes to this setting in a short time. Please wait a few minutes and try again.'
 
 PROVIDERS = {
     'ollama': {
@@ -56,6 +62,8 @@ def withdraw(request):
 @require_POST
 def consent_view(request):
     """{"consent": true|false} -> {"consent": bool, "provider": {...}}. Guests may consent too."""
+    if not rate_limit_hit(request, 'chat_consent'):
+        return JsonResponse({'error': MSG_RATE_LIMITED}, status=429)
     try:
         payload = json.loads(request.body)
     except (UnicodeDecodeError, json.JSONDecodeError):

@@ -532,6 +532,56 @@ class ConsentAndPhrasingTests(AssistantTestCase):
         finally:
             stop.set()
 
+    @override_settings(ARIA_PHRASING_TIMEOUT=0.1)
+    def test_lock_is_held_until_a_timed_out_worker_stops_streaming(self):
+        # Final review B-M5: the lock was released on timeout while the worker still streamed
+        self.give_consent()
+        release, finished = threading.Event(), threading.Event()
+
+        class SlowProvider:
+            def stream(self, system, messages, max_tokens):
+                try:
+                    yield 'SPOKEN: Medium-Tall fits you.'
+                    release.wait(5)
+                    yield '\nEXPLANATION: The row matches.'
+                finally:
+                    finished.set()
+
+        name = f'assistant-phrasing:s:{self.client.session.session_key}'
+        try:
+            with mock.patch.object(phrasing, 'get_chat_provider', return_value=SlowProvider()):
+                parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+                self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'timeout'}))
+                # the worker is still inside the model call: a second wording call must wait
+                self.assertFalse(ratelimit.Lock(name, 30).acquire())
+                parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+                self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'busy'}))
+        finally:
+            release.set()
+        self.assertTrue(finished.wait(5))
+        deadline = time.monotonic() + 5
+        probe = ratelimit.Lock(name, 30)
+        while not probe.acquire() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertIsNotNone(probe.token, 'the worker released the lock when it finished')
+        probe.release()
+
+    def test_lock_is_released_after_a_normal_wording_call(self):
+        self.give_consent()
+        provider = FakeProvider('SPOKEN: Medium-Tall fits you.\nEXPLANATION: The 175–183 cm row matches.')
+        with mock.patch.object(phrasing, 'get_chat_provider', return_value=provider):
+            events(ask(self.client, FIGMA_QUESTION, refine=True))
+        lock = ratelimit.Lock(f'assistant-phrasing:s:{self.client.session.session_key}', 30)
+        self.assertTrue(lock.acquire())
+        lock.release()
+
+    def test_an_action_claim_in_the_wording_is_discarded(self):
+        self.give_consent()
+        provider = FakeProvider('SPOKEN: I have added Medium-Tall to your cart.\nEXPLANATION: The 175–183 cm row matches.')
+        with mock.patch.object(phrasing, 'get_chat_provider', return_value=provider):
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'unchecked'}))
+
     def test_order_answers_are_never_sent_to_the_model(self):
         self.give_consent()
         login(self.client, account('carol'))
@@ -591,6 +641,23 @@ class NoWritePathTests(AssistantTestCase):
         response = ask(self.client, 'show me fins')
         self.assertEqual(response.status_code, 429)
         self.assertIn('error', response.json())
+
+    @override_settings(ARIA_ASSISTANT_GUEST_DAILY_LIMIT=2)
+    def test_guests_have_a_daily_cap_per_session_and_ip(self):
+        # Final review B-M6: the 10-minute limit alone let a guest ask all day
+        self.assertEqual(ask(self.client, 'show me fins').status_code, 200)
+        self.assertEqual(ask(self.client, 'show me fins').status_code, 200)
+        response = ask(self.client, 'show me fins')
+        self.assertEqual(response.status_code, 429)
+        self.assertIn('today', response.json()['error'])
+        # a fresh session on the same IP is still capped
+        self.assertEqual(ask(Client(), 'show me fins').status_code, 429)
+
+    @override_settings(ARIA_ASSISTANT_GUEST_DAILY_LIMIT=1)
+    def test_signed_in_customers_are_not_on_the_guest_cap(self):
+        login(self.client, account('regular'))
+        for _ in range(3):
+            self.assertEqual(ask(self.client, 'show me fins').status_code, 200)
 
 
 class AdminRoleTests(AssistantTestCase):

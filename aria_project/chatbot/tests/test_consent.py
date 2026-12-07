@@ -74,6 +74,15 @@ class ConsentEndpointTests(IndexedTestCase):
         self.assertTrue(provider['external'])
         self.assertIn('Anthropic', provider['label'])
 
+    @override_settings(ARIA_RATE_LIMITS={'chat_consent': (2, 600)})
+    def test_rate_limited_per_session_and_ip(self):
+        self.assertEqual(set_consent(self.client, True).status_code, 200)
+        self.assertEqual(set_consent(self.client, False).status_code, 200)
+        response = set_consent(self.client, True)
+        self.assertEqual(response.status_code, 429)
+        self.assertIn('error', response.json())
+        self.assertNotIn(consent.SESSION_KEY, self.client.session)  # the refused POST changed nothing
+
     def test_bad_bodies(self):
         for body in ('nope', '{"consent": "yes"}', '[]', '{}'):
             with self.subTest(body=body):
