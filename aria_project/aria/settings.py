@@ -214,6 +214,8 @@ ARIA_EMBED_PROVIDER = env('ARIA_EMBED_PROVIDER', default='ollama')        # olla
 ARIA_LLM_MAX_TOKENS = env.int('ARIA_LLM_MAX_TOKENS', default=1024)        # hard cap per answer
 ARIA_CLAUDE_MODEL = env('ARIA_CLAUDE_MODEL', default='claude-haiku-5-5')  # small, cheap current model
 ARIA_CLAUDE_TIMEOUT = env.float('ARIA_CLAUDE_TIMEOUT', default=60.0)      # seconds per attempt
+# Ask Aria's optional AI wording of a catalogue answer gives up after this many seconds (wall clock)
+ARIA_PHRASING_TIMEOUT = env.float('ARIA_PHRASING_TIMEOUT', default=20.0)
 # same model as Ollama's all-minilm:l6-v2 (384 dims); vectors match, see rag/README.md
 ARIA_FASTEMBED_MODEL = env('ARIA_FASTEMBED_MODEL', default='sentence-transformers/all-MiniLM-L6-v2')
 ARIA_FASTEMBED_CACHE_DIR = env('ARIA_FASTEMBED_CACHE_DIR', default='')    # '' = fastembed's default

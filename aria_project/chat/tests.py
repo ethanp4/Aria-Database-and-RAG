@@ -94,6 +94,14 @@ class AskAriaShoppingPageTests(TestCase):
         self.assertIn('error.status === 409', source)
         self.assertNotIn('Remove item', source)
 
+    def test_page_script_always_explains_missing_ai_wording(self):
+        # E2E A4: a slow model ended with no AI wording and no message; pin the timeout text
+        # and the fallback for a stream that ends without a phrasing event
+        source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+        self.assertIn('AI wording unavailable — the answer above is from Aria’s catalogue', source)
+        self.assertIn("timeout: 'The AI took too long", source)
+        self.assertIn("if (!worded && !consentAsked) { wordingUnavailable('unavailable'); }", source)
+
     def test_feature_card_lists_what_aria_cannot_check(self):
         response = self.client.get(ASK)
         for text in ('Dive certification or medical fitness', 'Suitability for a dive plan or depth',

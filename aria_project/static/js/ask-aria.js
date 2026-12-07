@@ -699,7 +699,7 @@
     state.controller = new AbortController();
     setBusy(true);
     var refine = state.consent;
-    var answer = null, policy = false;
+    var answer = null, policy = false, worded = false, consentAsked = false;
 
     function onEvent(name, payload) {
       if (name === 'facts') {
@@ -712,13 +712,24 @@
         li.insertBefore(card('In plain words · worded by ' + data.providerLabel + ' from the facts above',
           [payload.text].filter(Boolean), 'ai'), li.querySelector('.ask-actions'));
       } else if (name === 'phrasing_unavailable') {
-        li.insertBefore(card('AI wording unavailable', [payload.reason === 'unchecked'
-          ? 'The AI wording didn’t match the catalogue facts, so it isn’t shown. The facts above come straight from the catalogue.'
-          : 'Aria’s AI service isn’t responding. The facts above come straight from the catalogue.'], 'warning'),
-        li.querySelector('.ask-actions'));
+        wordingUnavailable(payload.reason);
       } else if (name === 'consent_required') {
+        consentAsked = true;
         setConsent(false);
       }
+      if (name === 'phrasing' || name === 'phrasing_unavailable') { worded = true; }
+    }
+
+    // every AI-wording request ends with a visible outcome, even if the stream ended without one
+    function wordingUnavailable(reason) {
+      var why = {
+        unchecked: 'The AI wording didn’t match the catalogue facts, so it isn’t shown.',
+        timeout: 'The AI took too long, so Aria stopped waiting.'
+      }[reason] || 'Aria’s AI service isn’t responding.';
+      li.insertBefore(card('AI wording unavailable — the answer above is from Aria’s catalogue',
+        [why + ' The facts above come straight from the catalogue.'], 'warning'),
+      li.querySelector('.ask-actions'));
+      announce('AI wording unavailable. The answer above is from Aria’s catalogue.');
     }
 
     postJson(data.assistUrl, { message: question, product_id: state.productId, refine: refine },
@@ -736,7 +747,10 @@
           if (!state.signedIn) { modelDown(li, question); return; }
           return runPolicy(li, question);
         }
-        if (refine && answer.refine) { spokenReply(li, answer.spoken); }
+        if (refine && answer.refine) {
+          if (!worded && !consentAsked) { wordingUnavailable('unavailable'); }
+          spokenReply(li, answer.spoken);
+        }
       });
     }).catch(function (error) {
       if (error && error.name === 'AbortError') { stopped(li, question); } else { modelDown(li, question); }

@@ -8,8 +8,13 @@ compatible, ...) that is not in the facts, a spelled-out number, or drops a qual
 state (adapter needed, out of stock, ...), it is discarded. Even when it passes, the page never
 uses it as the headline or the spoken line: those stay the deterministic answer; the model's
 text is shown only in a labelled "In plain words" card.
+
+The model call has a wall-clock limit (settings.ARIA_PHRASING_TIMEOUT, default 20 s): a slow
+local model must not keep the shopper waiting on wording that adds nothing to the facts. Past
+the limit phrase() raises PhrasingTimeout and the page says the AI wording is unavailable.
 """
 import re
+import threading
 
 from django.conf import settings
 
@@ -124,11 +129,47 @@ def check(output, facts, question):
     return {'spoken': spoken, 'explanation': explanation}
 
 
-def phrase(answer, question):
-    """Ask the model to word the answer. Raises ProviderUnavailable; returns None when the output
+class PhrasingTimeout(Exception):
+    """The model didn't finish its wording within ARIA_PHRASING_TIMEOUT seconds."""
+
+
+def _generate(provider, user, cancel, result):
+    """Worker thread: read the model's stream until it ends or the caller gives up (cancel).
+
+    Closing the generator closes the provider's HTTP response, so a cancelled call stops
+    generating instead of running on in the background.
+    """
+    stream = provider.stream(INSTRUCTIONS, [{'role': 'user', 'content': user}],
+                             min(MAX_TOKENS, settings.ARIA_LLM_MAX_TOKENS))
+    parts = []
+    try:
+        for chunk in stream:
+            if cancel.is_set():
+                return
+            parts.append(chunk)
+        result['output'] = ''.join(parts)
+    except Exception as exc:  # handed to the caller, which decides what it means
+        result['error'] = exc
+    finally:
+        stream.close()
+
+
+def phrase(answer, question, timeout=None):
+    """Ask the model to word the answer. Raises ProviderUnavailable, or PhrasingTimeout after
+    `timeout` seconds (default settings.ARIA_PHRASING_TIMEOUT); returns None when the output
     fails check() (the page then keeps the deterministic wording)."""
     facts = facts_text(answer)
     user = f'<question>{_clean(question, 500)}</question>\n<facts>\n{facts}\n</facts>'
-    output = ''.join(get_chat_provider().stream(INSTRUCTIONS, [{'role': 'user', 'content': user}],
-                                                min(MAX_TOKENS, settings.ARIA_LLM_MAX_TOKENS)))
-    return check(output, facts, question)
+    timeout = settings.ARIA_PHRASING_TIMEOUT if timeout is None else timeout
+    cancel, result = threading.Event(), {}
+    # a daemon thread, so a model that never answers can't keep the request (or the process) waiting
+    worker = threading.Thread(target=_generate, args=(get_chat_provider(), user, cancel, result),
+                              name='aria-phrasing', daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        cancel.set()
+        raise PhrasingTimeout(f'no wording after {timeout:g} s')
+    if 'error' in result:
+        raise result['error']
+    return check(result.get('output', ''), facts, question)

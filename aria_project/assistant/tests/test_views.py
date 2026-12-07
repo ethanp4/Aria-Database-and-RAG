@@ -1,5 +1,7 @@
 import json
 import re
+import threading
+import time
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -322,6 +324,52 @@ class ConsentAndPhrasingTests(AssistantTestCase):
             parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
         self.assertEqual([e for e, _ in parsed], ['facts', 'phrasing_unavailable', 'done'])
         self.assertEqual(parsed[0][1]['answer']['proposal']['product_id'], self.seven['MT'].pk)
+
+    @override_settings(ARIA_PHRASING_TIMEOUT=0.2)
+    def test_a_slow_model_times_out_with_a_reason_and_keeps_the_facts(self):
+        # E2E A4: a ~52 s local model left the shopper waiting and then showed nothing new
+        self.give_consent()
+        release = threading.Event()
+
+        class SlowProvider:
+            def stream(self, system, messages, max_tokens):
+                yield 'SPOKEN: Medium-Tall fits you.'
+                release.wait(5)
+                yield '\nEXPLANATION: The row matches.'
+
+        started = time.monotonic()
+        try:
+            with mock.patch.object(phrasing, 'get_chat_provider', return_value=SlowProvider()):
+                parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        finally:
+            release.set()
+        self.assertLess(time.monotonic() - started, 3)
+        self.assertEqual([e for e, _ in parsed], ['facts', 'phrasing_unavailable', 'done'])
+        self.assertEqual(parsed[1][1], {'reason': 'timeout'})
+        self.assertEqual(parsed[0][1]['answer']['title'], 'Medium-Tall is the chart match')
+
+    def test_phrase_raises_timeout_and_stops_reading_the_stream(self):
+        stop = threading.Event()
+        read = []
+
+        class EndlessProvider:
+            def stream(self, system, messages, max_tokens):
+                while not stop.is_set():
+                    read.append(1)
+                    time.sleep(0.01)
+                    yield 'x'
+
+        answer = answer_of(ask(self.client, FIGMA_QUESTION))
+        try:
+            with mock.patch.object(phrasing, 'get_chat_provider', return_value=EndlessProvider()):
+                with self.assertRaises(phrasing.PhrasingTimeout):
+                    phrasing.phrase(answer, FIGMA_QUESTION, timeout=0.1)
+            time.sleep(0.2)
+            count = len(read)
+            time.sleep(0.2)
+            self.assertEqual(len(read), count)  # the worker gave up the stream after the deadline
+        finally:
+            stop.set()
 
     def test_order_answers_are_never_sent_to_the_model(self):
         self.give_consent()

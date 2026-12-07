@@ -115,6 +115,7 @@ Caveats: the threshold and weights were tuned on the same 70 questions (the held
 | `ARIA_CLAUDE_MODEL` | a Claude model id | `claude-haiku-5-5` | same |
 | `ARIA_LLM_MAX_TOKENS` | integer | `1024` | same |
 | `ARIA_CLAUDE_TIMEOUT` | seconds per attempt | `60` | same |
+| `ARIA_PHRASING_TIMEOUT` | seconds Ask Aria waits for the optional AI wording of a catalogue answer before showing "AI wording unavailable" | `20` | same |
 | `ARIA_FASTEMBED_MODEL` | fastembed model name | `sentence-transformers/all-MiniLM-L6-v2` | same |
 | `ARIA_FASTEMBED_CACHE_DIR` | directory | fastembed's temp dir | `/var/cache/aria/fastembed` in the image (baked in with `PRELOAD_EMBED_MODEL=true`) |
 | `ANTHROPIC_API_KEY` | secret | empty | set in the host's secret store |

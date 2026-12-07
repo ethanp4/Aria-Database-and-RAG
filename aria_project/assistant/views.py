@@ -5,7 +5,8 @@ POST assistant:ask  JSON {message, product_id?, refine?} -> text/event-stream:
     phrasing {text}                      refine requested, consent given, model output checked;
                                          shown only in the "In plain words" card: the headline and
                                          spoken line always stay the deterministic answer
-    phrasing_unavailable {reason}        model down, or its wording failed the facts check
+    phrasing_unavailable {reason}        'unavailable' (model down), 'timeout' (no wording within
+                                         ARIA_PHRASING_TIMEOUT) or 'unchecked' (failed the facts check)
     consent_required {provider}          refine requested without consent: nothing was sent
     done {}
 
@@ -48,6 +49,9 @@ def _stream(answer, question, refine, consented):
         else:
             try:
                 worded = phrasing.phrase(answer, question)
+            except phrasing.PhrasingTimeout as exc:
+                logger.warning('assistant phrasing timed out: %s', exc)
+                worded, reason = None, 'timeout'
             except ProviderUnavailable as exc:
                 logger.warning('assistant phrasing failed: %s', exc)
                 worded, reason = None, 'unavailable'
