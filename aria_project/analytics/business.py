@@ -96,6 +96,28 @@ def _stock_status(stock, reorder):
     return 'ok', 'In stock'
 
 
+# --- Comparison coverage ---------------------------------------------------------------------
+
+# a comparison window needs paid orders on at least this share of the number of days the
+# current window has them; below that a % change says more about missing data than the business
+MIN_COMPARISON_COVERAGE = 0.5
+
+
+def apply_comparison_coverage(f):
+    """Mark the filters' comparison as missing when its window has too little data (1 query).
+
+    The seeded store's data starts about 12 months back, so "same dates last year" on a
+    year-to-date view covers a few December days and showed +27,914 %.
+    """
+    f.comparison_missing = False
+    cmp = f.requested_comparison
+    if cmp is None:
+        return f
+    cur_days, cmp_days = q.days_with_orders(f, [f.current, cmp])
+    f.comparison_missing = cmp_days == 0 or cmp_days < cur_days * MIN_COMPARISON_COVERAGE
+    return f
+
+
 # --- Overview ------------------------------------------------------------------------------
 
 def overview(f):
@@ -143,7 +165,13 @@ def overview(f):
     multi_year = len({m[0] for m in months}) > 1
     labels = [_month_label(m, multi_year) for m in months]
     best = max(months, key=lambda m: this_year[m]) if any(this_year.values()) else None
-    ahead = sum(1 for m in months if this_year[m] > last_year[m])
+    # a month with no revenue last year has nothing to compare with (the data may not go back
+    # that far): it shows "—" and isn't counted as "ahead"
+    for m in months:
+        if not last_year[m]:
+            last_year[m] = None
+    compared = [m for m in months if last_year[m] is not None]
+    ahead = sum(1 for m in compared if this_year[m] > last_year[m])
     monthly = [{'label': labels[i], 'this_year': this_year[m], 'last_year': last_year[m]}
                for i, m in enumerate(months)]
     charts = {
@@ -153,7 +181,7 @@ def overview(f):
               'slot': 1, 'type': 'bar'},
              {'name': 'Same month last year', 'values': [last_year[m] for m in months],
               'slot': 2, 'type': 'line'}],
-            fmt='money', summary=f'Net revenue by month, {len(months)} months, compared with last year.',
+            fmt='money', summary=f'Net revenue by month, {len(months)} months, compared with last year where it had sales.',
             highlight=months.index(best) if best else None),
     }
 
@@ -233,7 +261,7 @@ def overview(f):
     ]
     return {
         'kpis': kpis, 'pnl': pnl_rows, 'monthly': monthly, 'best_month': monthly[months.index(best)] if best else None,
-        'ahead': ahead, 'month_count': len(months), 'top_products': top_products,
+        'ahead': ahead, 'month_count': len(compared), 'top_products': top_products,
         'categories': categories[:6], 'slow': slow, 'who': who, 'attention': attention,
         'stock': stock, 'charts': charts, 'tables': tables, 'net': p, 'compare': pc,
     }

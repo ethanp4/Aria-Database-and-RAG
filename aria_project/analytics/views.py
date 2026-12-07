@@ -64,7 +64,15 @@ def _filters(request, tab):
 
 
 def tab_data(tab, f):
-    return cached(f.cache_key(tab), lambda: TAB_INFO[tab][2](f), settings.ANALYTICS_CACHE_SECONDS)
+    """The tab's figures (cached). Also decides, once per cache entry, whether the comparison
+    window has enough data to compare with (business.apply_comparison_coverage), and sets
+    f.comparison_missing from it so the labels match the cached figures."""
+    def build():
+        business.apply_comparison_coverage(f)
+        return {**TAB_INFO[tab][2](f), 'comparison_missing': f.comparison_missing}
+    data = cached(f.cache_key(tab), build, settings.ANALYTICS_CACHE_SECONDS)
+    f.comparison_missing = data.get('comparison_missing', False)
+    return data
 
 
 def _shell(tab, f, data):

@@ -5,8 +5,8 @@
         <span class="analytics-kpi__label">{{ k.label }}</span>
         <span class="analytics-kpi__value">{{ k.value|kpi:k.kind }}</span>
         <span class="analytics-kpi__note">
-            {% if k.delta %}<span class="analytics-delta analytics-delta--{{ k.delta.tone }}">{{ k.delta|delta_text }}{% if k.kind == 'hours' %} h{% endif %}<span class="visually-hidden"> ({{ k.delta|delta_words }})</span></span>{% if compare_short %} vs {{ compare_short }}{% endif %}{% endif %}
-            {% if k.note %}{% if k.delta %} · {% endif %}{{ k.note }}{% endif %}
+            {% if k.delta %}<span class="analytics-delta analytics-delta--{{ k.delta.tone }}">{{ k.delta|delta_text }}{% if k.kind == 'hours' %} h{% endif %}<span class="visually-hidden"> ({{ k.delta|delta_words }})</span></span>{% if compare_short %} vs {{ compare_short }}{% endif %}{% elif filters.comparison_missing %}No comparison data{% endif %}
+            {% if k.note %}{% if k.delta or filters.comparison_missing %} · {% endif %}{{ k.note }}{% endif %}
         </span>
     </div>
     {% endfor %}

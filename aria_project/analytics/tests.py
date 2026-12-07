@@ -230,6 +230,62 @@ class AggregateTests(Fixture):
         self.assertEqual(kpi(team, 'Team decisions')['value'], 1)
 
 
+class ComparisonCoverageTests(Fixture):
+    """E2E AN1: data starts ~12 months back, so "same dates last year" is nearly empty and the
+    overview showed +27,914 % and "ahead 12 of 12 months". A comparison window with too few days
+    with orders shows "No comparison data" instead of a percentage."""
+
+    def test_previous_period_with_data_is_kept(self):
+        f = self.filters()                       # prior 30 days: 1 day with orders vs 2 now
+        business.apply_comparison_coverage(f)
+        self.assertFalse(f.comparison_missing)
+        self.assertIsNotNone(f.comparison)
+
+    def test_empty_last_year_is_no_comparison(self):
+        f = self.filters(compare='yoy')          # nothing a year ago
+        business.apply_comparison_coverage(f)
+        self.assertTrue(f.comparison_missing)
+        self.assertIsNone(f.comparison)
+        self.assertIn('no comparison data', f.compare_label)
+        self.assertEqual(f.compare_short, '')
+        data = business.overview(f)
+        self.assertIsNone(kpi(data, 'Net revenue')['delta'])
+        self.assertIsNone(kpi(data, 'Orders')['delta'])
+
+    def test_sparse_comparison_is_no_comparison(self):
+        # 1 day with orders against 10 now: under half, so no percentage
+        for days in range(4, 12):
+            buy(self.bob, [Line(self.fins, 1)], US, self.now - timedelta(days=days, hours=1))
+        f = self.filters()
+        business.apply_comparison_coverage(f)
+        self.assertTrue(f.comparison_missing)
+
+    def test_no_comparison_requested_is_not_missing(self):
+        f = self.filters(compare='none')
+        business.apply_comparison_coverage(f)
+        self.assertFalse(f.comparison_missing)
+
+    def test_months_without_last_year_revenue_are_not_counted_as_ahead(self):
+        data = business.overview(self.filters(compare='yoy'))
+        self.assertTrue(all(m['last_year'] is None for m in data['monthly']))
+        self.assertEqual((data['ahead'], data['month_count']), (0, 0))
+        # one order on the same dates last year makes that month comparable
+        buy(self.bob, [Line(self.fins, 1)], US, self.now - timedelta(days=367))
+        data = business.overview(self.filters(compare='yoy'))
+        compared = [m for m in data['monthly'] if m['last_year'] is not None]
+        self.assertEqual(len(compared), 1)
+        self.assertEqual(data['month_count'], 1)
+
+    def test_page_says_no_comparison_data(self):
+        login(self.client, self.admin)
+        response = self.client.get(reverse('analytics:dashboard') + '?period=30d&compare=yoy')
+        self.assertContains(response, 'No comparison data')
+        self.assertContains(response, 'no comparison data for')
+        self.assertNotContains(response, 'vs last year')
+        export = self.client.get(reverse('analytics:export', args=['overview']) + '?period=30d&compare=yoy')
+        self.assertIn('no comparison data for', export.content.decode())
+
+
 class QueryBoundTests(Fixture):
     """Each tab is a fixed number of aggregate queries, whatever the data size."""
 
@@ -266,7 +322,8 @@ class QueryBoundTests(Fixture):
             self.client.get(url)
         with CaptureQueriesContext(connection) as second:
             response = self.client.get(url)
-        self.assertEqual(len(first) - len(second), 4)
+        # 4 sales queries + 1 comparison-coverage query, all served from the cache the second time
+        self.assertEqual(len(first) - len(second), 5)
         self.assertContains(response, 'refreshes every 10 min')
 
     def test_cache_key_differs_per_filter(self):

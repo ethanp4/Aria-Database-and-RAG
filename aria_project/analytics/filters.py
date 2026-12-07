@@ -80,6 +80,10 @@ class Filters:
     date_to: date | None = None
     now: datetime = None
     errors: list = field(default_factory=list)
+    # set by business.apply_comparison_coverage when the requested comparison window has too
+    # little data to compare with (e.g. last year before the store's data starts): every tab
+    # then shows "No comparison data" instead of a misleading percentage
+    comparison_missing: bool = False
 
     @classmethod
     def from_query(cls, params, now=None, default_period='qtd'):
@@ -126,6 +130,13 @@ class Filters:
     # window (whose last day may still be in progress)
     @property
     def comparison(self):
+        if self.comparison_missing:
+            return None
+        return self.requested_comparison
+
+    @property
+    def requested_comparison(self):
+        """The comparison window the filters ask for, whether or not it has data."""
         if self.compare == 'none':
             return None
         if self.compare == 'yoy':
@@ -159,11 +170,15 @@ class Filters:
 
     @property
     def compare_label(self):
+        if self.comparison_missing:
+            return f'no comparison data for {self.requested_comparison.label()}'
         cmp = self.comparison
         return f'compared with {cmp.label()}' if cmp else 'no comparison'
 
     @property
     def compare_short(self):
+        if self.comparison_missing:
+            return ''
         return {'prev': 'prior period', 'yoy': 'last year'}.get(self.compare, '')
 
     @property
@@ -173,7 +188,7 @@ class Filters:
     def cache_key(self, tab, extra=''):
         cur = self.current
         # the window end moves with "now"; the 10-minute TTL bounds how stale it gets
-        return (f'analytics:v1:{tab}:{self.period}:{self.compare}:{self.country}:'
+        return (f'analytics:v2:{tab}:{self.period}:{self.compare}:{self.country}:'
                 f'{cur.first_day:%Y%m%d}:{cur.last_day:%Y%m%d}:{extra}')
 
     def querystring(self):

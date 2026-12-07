@@ -46,6 +46,16 @@ def orders_by_day(f, start, end):
     return {r['day']: r for r in rows}
 
 
+def days_with_orders(f, windows):
+    """[count of distinct days with a paid order in each window] (one query, at most one row per day)."""
+    windows = [w for w in windows if w is not None]
+    if not windows:
+        return []
+    qs = _country(Order.objects.filter(status__in=PAID_STATUSES).filter(_either(windows, 'created_at')), f)
+    days = set(qs.annotate(day=TruncDate('created_at')).values_list('day', flat=True).distinct().order_by())
+    return [sum(1 for d in days if w.first_day <= d <= w.last_day) for w in windows]
+
+
 def items_by_product(f, windows=None):
     """Per product: units / revenue / cost of goods in the current and comparison windows
     (paid orders only). At most one row per product in the catalogue."""

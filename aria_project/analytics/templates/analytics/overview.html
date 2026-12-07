@@ -13,7 +13,7 @@
         {% include "analytics/_chart.html" with spec=charts.monthly chart_id="chart-monthly" table_href=data_url|add:"?tab=overview&"|add:query|add:"#table-monthly" %}
         <div class="analytics-callouts">
             <div><span class="console-muted">Best month</span><strong>{% if best_month %}{{ best_month.label }} · {{ best_month.this_year|money_short }}{% else %}No sales yet{% endif %}</strong></div>
-            <div><span class="console-muted">Ahead of last year</span><strong>{{ ahead }} of {{ month_count }} month{{ month_count|pluralize }}</strong></div>
+            <div><span class="console-muted">Ahead of last year</span><strong>{% if month_count %}{{ ahead }} of {{ month_count }} month{{ month_count|pluralize }} with last-year sales{% else %}No comparison data{% endif %}</strong></div>
         </div>
     </section>
 
