@@ -23,7 +23,7 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 - ~~Back + resubmit of a stale checkout page after a decline lands on the failed order instead of a fresh checkout.~~ done (Task 17): the stale token shows a fresh checkout with neutral wording.
 
 ## Scale
-- Staff order list runs COUNT(*) on every page load; switch to keyset/next-prev paging near the 1M orders/month target.
+- ~~Staff order list runs COUNT(*) on every page load; switch to keyset/next-prev paging near the 1M orders/month target.~~ done (Task 15): keyset paging, count on the first page only (capped).
 - Payments/order_items have explicit indexes duplicating Django's FK indexes; drop one in the Phase 5 index review.
 
 ## Refunds and promotions (Aria v2, Task 2)

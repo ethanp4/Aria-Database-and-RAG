@@ -200,7 +200,7 @@ the never-built case. A deliberate bug (rolling up today) makes them fail.
 ### Scheduling the rollups
 
 `python manage.py refresh_analytics_rollups` recomputes the last 3 complete days plus any gap since the
-last run, in one transaction (~2.5 s at this volume). `--rebuild` recomputes everything (~10 s at 120k
+last run, in one transaction (3.6 s at 120k orders, including the 90-day status re-count; see above). `--rebuild` recomputes everything (~10 s at 120k
 orders; minutes at 12M, so run it once at the first deploy and after a restore). Run it daily shortly
 after midnight site time, against the **direct** (non-pooled) Neon host like migrations:
 

@@ -14,8 +14,11 @@ Counting is global across processes and replicas because it lives in the shared 
 BaseCache.incr; docs/deploy.md "Shared cache"), so it is not used for this count. Instead each call
 claims slot n with cache.add('llm-calls:<day>:<n>'): add() is atomic (DatabaseCache relies on the
 table's primary key, locmem on its lock), so two replicas can never claim the same slot and at most
-ARIA_LLM_DAILY_CALLS calls are made per UTC day. A "next" hint only says where to start looking; a
-stale or lost hint costs a few extra add() attempts, never an extra call. Keys live two days.
+ARIA_LLM_DAILY_CALLS calls are made per UTC day. A "next" hint only says where to start looking
+(it only ever moves up); a stale or lost hint costs extra add() attempts, not an extra call. Keys
+live two days. Two limits: the cap is site-wide only with a shared cache (locmem without DEBUG
+makes it per process), and DatabaseCache culling past MAX_ENTRIES can delete slot keys that add()
+then claims again, so on a busy cache the day's total can go somewhat over the cap.
 
 The day is the UTC date (same as the per-account ARIA_CHAT_DAILY_LIMIT), so the cap resets at
 00:00 UTC, which is 16:00 or 17:00 the previous evening in Vancouver.

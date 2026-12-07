@@ -14,7 +14,8 @@ Tables (analytics/models.py):
 `manage.py refresh_analytics_rollups` builds them (docs/performance-and-scale.md, "Scheduling").
 Days are calendar days in the site timezone (TruncDate, same as the raw queries). Only complete
 days are rolled up; today and any day outside the covered range is read from the raw tables, so
-a missed refresh makes the tabs slower, never wrong. Orders only change between "paid" and
+a missed refresh makes the tabs slower, never wrong, except for the status snapshot below. Orders
+only change between "paid" and
 "not paid" while their checkout runs (seconds), so a day's rows are final once it is over;
 the refresh still recomputes the last few days to absorb late writes. Shipping rows are keyed by
 the day the order shipped (or was delivered), which is also final once that day is over: an order

@@ -26,7 +26,7 @@ ALL DATA IS SYNTHETIC. Never load real personal data into any of these environme
 | Static files | WhiteNoise, `collectstatic` at **build** time | Hashed file names, gzip/brotli copies, `Cache-Control: immutable`. No bucket or CDN needed at this scale. |
 | Startup | `python manage.py warm_models && exec gunicorn ...` | `warm_models` downloads and test-loads the fastembed model before gunicorn starts (in its own process: each worker still loads it from disk on its first chat question). It only warns on failure, so the shop still starts; the chatbot answers 503 until the model loads. |
 | User | `aria` (uid 1000), not root | |
-| Health | `GET /healthz` | `SELECT 1` on the database: `200 {"status":"ok"}` or `503`. No auth. It answers before host validation and the HTTPS redirect, so probes can call the container by IP over HTTP. With `ARIA_HEALTHZ_TOKEN` set, only a request sending it in the `X-Aria-Healthz-Token` header gets the database check; anyone else gets `200 {"status":"ok"}` and the database is not touched. |
+| Health | `GET /healthz` | `SELECT 1` on the database: `200 {"status":"ok"}` or `503`. No auth. It answers before host validation and the HTTPS redirect, so probes can call the container by IP over HTTP. With `ARIA_HEALTHZ_TOKEN` set, only a request sending it in the `X-Aria-Healthz-Token` header gets the database check; anyone else gets `200 {"status":"ok"}` and the database is not touched. Render's health check can't send custom headers, so on Render with the token set the probe is liveness-only (it never checks the database); leave the token unset there if you want the database check. |
 | Guards | `DEBUG` off by default; `DJANGO_SECRET_KEY` required without DEBUG, and with DEBUG unless every `DJANGO_ALLOWED_HOSTS` entry is `localhost` / `127.0.0.1`; FakeGateway refused unless `ARIA_ALLOW_FAKE_GATEWAY=true` | The app stops at startup with a clear `ImproperlyConfigured` message. |
 | Back-office sessions | `accounts/middleware.py` | Staff and admin are signed out after `ARIA_BACKOFFICE_IDLE_MINUTES` (default 30) without a request; customers keep the default session. |
 | Content-Security-Policy | `SECURE_CSP` in settings (Django's CSP middleware) | No inline script or style: page scripts are static files; the head theme script uses the per-request nonce; bars use `.u-w-*` classes. Third parties are pinned to the exact jsDelivr paths (Bootstrap 5.3.8, Plotly 3.7.0 script and `dist/plotly.css`) plus Google Fonts. Changing a CDN version means changing the template SRI hash **and** `ARIA_CDN_*` in settings. Violations are reported to `POST /csp-report/` (`report-uri` and `report-to`; `core/csp_report.py`): rate limited per IP, 16 KB cap, one `WARNING` log line per report (directive, blocked URL and page without query strings); the body is never stored. |
@@ -237,14 +237,16 @@ python manage.py refresh_analytics_rollups
   | When | Command | Why |
   |---|---|---|
   | daily, after midnight site time | `python manage.py refresh_analytics_rollups` | analytics rollups + warm tab caches (below) |
-  | every 15 minutes | `python manage.py sweep_pending_payments --older-than 30m` | closes orders stuck in `PENDING_PAYMENT` (a crash or lost request mid-checkout): voids any authorization it finds, marks the order `PAYMENT_FAILED` and writes an `order_events` row. Never touches confirmed orders, skips rows a running checkout holds, idempotent (`orders/sweep.py`). A void the gateway does not confirm leaves the payment `VOID_FAILED` on the admin **Payment follow-ups** page (`/staff/payments/follow-ups/`). `--dry-run` lists without changing anything |
+  | every 15 minutes (hourly on a demo, section 8) | `python manage.py sweep_pending_payments --older-than 30m` | closes orders stuck in `PENDING_PAYMENT` (a crash or lost request mid-checkout): voids any authorization it finds, marks the order `PAYMENT_FAILED` and writes an `order_events` row. Never touches confirmed orders, skips rows a running checkout holds, idempotent (`orders/sweep.py`). A void the gateway does not confirm leaves the payment `VOID_FAILED` on the admin **Payment follow-ups** page (`/staff/payments/follow-ups/`). `--dry-run` lists without changing anything |
   | daily | `python manage.py clearsessions` | Django never deletes expired sessions by itself; the `django_session` table grows with every visitor |
-  | hourly | `python manage.py shell -c "from django.db import connection; from django.utils import timezone; connection.cursor().execute('DELETE FROM aria_cache WHERE expires < %s', [timezone.now()])"` | optional: `DatabaseCache` deletes an expired row only when that key is read again or when a write finds the table over `MAX_ENTRIES` (it then removes expired rows first, and a third of the live ones if still over). Rate-limit buckets are never read again once their window has passed, so they pile up until a cull; this removes them early. Keys with no timeout (sign-in generations) never expire and stay |
+  | hourly (skip on a demo, section 8) | `python manage.py shell -c "from django.db import connection; from django.utils import timezone; connection.cursor().execute('DELETE FROM aria_cache WHERE expires < %s', [timezone.now()])"` | optional: `DatabaseCache` deletes an expired row only when that key is read again or when a write finds the table over `MAX_ENTRIES` (it then removes expired rows first, and a third of the live ones if still over). Rate-limit buckets are never read again once their window has passed, so they pile up until a cull; this removes them early. Keys with no timeout (sign-in generations) never expire and stay |
 
 - Schedule `python manage.py refresh_analytics_rollups` **daily** shortly after midnight site time,
   with the direct connection string (Container Apps scheduled job, Render Cron Job or cron; commands in
-  docs/performance-and-scale.md, "Scheduling the rollups"). If it stops running, analytics stays
-  correct but long-range tabs get slower. It also warms the admin analytics caches for the default
+  docs/performance-and-scale.md, "Scheduling the rollups"). If it stops running, most tabs stay
+  correct but get slower, with one exception: the Operations pipeline counts for orders placed more
+  than 3 days ago stay frozen at the last refresh (a status snapshot; the tab shows when it was last
+  refreshed), so they can disagree with the live "Waiting to ship" figure. It also warms the admin analytics caches for the default
   filters afterwards, so give the job a timeout of several minutes at full scale.
 - **Index migrations run `CREATE INDEX CONCURRENTLY`** (non-atomic migrations: accounts 0007, orders
   0005, 0006 and 0007, products 0006, refunds 0004). They don't block writes, but if one is interrupted (timeout,
@@ -319,15 +321,22 @@ az containerapp create -g $RG -n $APP --environment $ENV \
   secrets), then `--env-vars DATABASE_URL=secretref:database-url-direct`.
 - **Release job:** create a manual Container Apps **job** from the same image with
   `DATABASE_URL=secretref:database-url-direct` and command
-  `sh -c "python manage.py migrate --noinput && python manage.py createcachetable"`. Start it
+  `sh -c "python manage.py migrate --noinput && python manage.py createcachetable && python manage.py refresh_analytics_rollups"`
+  (add `--rebuild` to the refresh on the first deploy or after a restore, section 4). Start it
   (`az containerapp job start`) before switching traffic to the new revision. Add the ingest command
   when documents changed.
 - **Probes:** set a **startup** probe (and optionally a readiness probe) on HTTP `/healthz`, port 8000,
-  and keep the **liveness** probe on TCP 8000. Every `/healthz` call wakes Neon, so a 10-second liveness
-  probe would keep the database awake around the clock and use up the free compute.
+  and keep the **liveness** probe on TCP 8000. Every `/healthz` call that reaches the database wakes
+  Neon, so an HTTP liveness probe every 10 seconds would keep the database awake for as long as a
+  replica runs. (Unverified expectation: Container Apps probes go to running replicas, not through
+  ingress, so they should not by themselves stop a min-0 app from scaling to zero; external uptime
+  monitors do. Check the replica count on the first deploy.)
 - **Revisions:** single revision mode. A new image creates a new revision. Roll back by reactivating the
   previous revision. Migrations must stay backward compatible for one release, so the old revision keeps
-  working against the new schema.
+  working against the new schema. In practice: a new NOT NULL column needs a database default
+  (`db_default=`, not only `default=`, which Django drops after the AddField), or the old revision's
+  INSERTs fail between `migrate` and the traffic switch and after a rollback
+  (`core/test_rollback_defaults.py` lists this release's columns).
 - `.github/workflows/cd-azure.yml` is still a manual-only stub (`docs/ci-cd.md`). It targets App Service
   today; point it at `az containerapp update --image ...` when this is set up.
 
@@ -342,8 +351,11 @@ az containerapp create -g $RG -n $APP --environment $ENV \
 4. **Health check path:** `/healthz`. Render calls it every few seconds and every call wakes Neon, so
    the database never sleeps and the free compute hours run out; on a demo either clear the health
    check path (Render then checks only that the port answers) or accept the always-on Neon cost.
+   Render's health check can't send custom headers, so with `ARIA_HEALTHZ_TOKEN` set it gets the
+   token-less `200` and never checks the database; leave the token unset on Render if you want it to.
 5. **Pre-deploy command** (paid instance types):
-   `sh -c "python manage.py migrate --noinput && python manage.py createcachetable"`, with
+   `sh -c "python manage.py migrate --noinput && python manage.py createcachetable && python manage.py refresh_analytics_rollups"`
+   (`--rebuild` on the first deploy or after a restore), with
    `DATABASE_URL` pointing at the direct host. Render applies the service's environment to the
    pre-deploy command too, so either set a separate `DATABASE_URL` override for it (e.g. wrap with
    `DATABASE_URL=$DIRECT_DATABASE_URL`, storing the direct string as `DIRECT_DATABASE_URL`) or run the
@@ -405,8 +417,9 @@ Know the limits of budgets (from the Cost Management page above):
   on the same day.
 - A new subscription can take up to 48 hours before budgets can be created.
 
-Credit offers often come with their own spending limit, which disables resources when the credit
-runs out. Whether yours has one, and whether it is on, depends on the offer. Check it under **Cost
+Some credit offers may come with their own spending limit that disables resources when the credit
+runs out (unverified: not from a cited source). Whether yours has one, and whether it is on, depends
+on the offer. Check it under **Cost
 Management + Billing** for your subscription; don't assume it.
 
 ### Container Apps: scale to zero, at most 2 replicas, smallest size that fits
@@ -443,9 +456,11 @@ az containerapp update -g $RG -n $APP --cpu 0.5 --memory 1.0Gi --min-replicas 0 
 
   A 0.5-vCPU replica handles only a fraction of the measured 2-vCPU throughput, which is plenty for
   a demo. Before real traffic, follow the performance doc instead.
-- **Things that keep it awake.** Uptime monitors, a short liveness probe on `/healthz`, or a bot hitting
-  the site all stop scale-to-zero, and `/healthz` also wakes Neon. Keep the liveness probe on TCP
-  (section 5) and don't add external pingers to a demo.
+- **Things that keep it awake.** Uptime monitors or a bot hitting the site through ingress stop
+  scale-to-zero, and `/healthz` also wakes Neon. Platform probes go straight to running replicas, so
+  they shouldn't keep a min-0 app awake, but an HTTP probe on `/healthz` queries Neon for as long as a
+  replica runs (an expectation, not verified on Azure; section 5). Keep the liveness probe on TCP and
+  don't add external pingers to a demo.
 - **Logs.** `az containerapp env create` sends logs to Azure Monitor by default. A Log Analytics
   workspace (`--logs-destination log-analytics`) can add ingestion charges (the CLI reference says
   "Extra billing may apply"). Keep `ARIA_LOG_LEVEL=WARNING` (the default).
@@ -478,7 +493,16 @@ on the credit.
 Every chat-model call counts against one site-wide number per **UTC day** (default 300): policy
 answers and the optional "Explain this answer with AI" wording. The count is kept in the shared cache, so it
 holds across gunicorn processes and replicas. Each call claims a numbered slot with an atomic
-`cache.add`, so two replicas can't both take the last call (`chatbot/budget.py`). At the cap:
+`cache.add`, so two replicas can't both take the last call (`chatbot/budget.py`). Two caveats:
+
+- The cap is only site-wide with a **shared** cache. The production default is `DatabaseCache`;
+  `ARIA_CACHE_BACKEND=locmem` without `DJANGO_DEBUG` makes it a cap per gunicorn process (and per
+  replica), so the real limit is the cap times the number of processes.
+- `DatabaseCache` culls a third of its rows when the table passes `MAX_ENTRIES`, and a culled slot key
+  can be claimed again. On a busy cache the day's total can then go somewhat over the cap. Watch the
+  Anthropic usage page rather than treating the cap as exact.
+
+At the cap:
 
 - Policy questions return the cited source excerpts without model wording. The note reads "AI
   answers are paused for today — here are the policy sections."
@@ -517,7 +541,26 @@ command and does not count against the cap.
 The database is Neon Postgres (section 2), billed by Neon and not by Azure, so it uses none of the
 Azure credit. The free plan is enough for a demo if the database can sleep. Its limits are in section 2;
 the main thing that breaks them is something querying the database around the clock (health checks,
-monitors).
+monitors, scheduled jobs).
+
+### Scheduled jobs on a demo
+
+Neon suspends an idle compute: "When your database is inactive, it automatically scales to zero
+after 5 minutes", and on the Free plan "this setting is fixed"; the next query wakes it again
+([Neon: Scale to zero](https://neon.com/docs/introduction/scale-to-zero), checked 2026-12-07). You pay
+only for the time the compute is awake, which on the Free plan comes out of the monthly CU-hours in
+section 2. So every scheduled job run wakes the database for at least those 5 minutes, and every
+Container Apps job run also costs its own start-up (image start plus Django import) out of the
+vCPU-second grant. The section 4 schedule is sized for real traffic. On the $100 demo:
+
+- Run `sweep_pending_payments --older-than 30m` **hourly** (or every few hours), not every 15 minutes.
+  A job every 15 minutes keeps Neon awake at least a third of the time before any visitor arrives.
+  Stuck orders just wait a little longer to be closed; nothing else depends on it.
+- **Skip** the hourly `aria_cache` cleanup. `DatabaseCache` culls by itself when the table fills up.
+- Run the **daily** jobs back to back in one job, so the database wakes once a day for them:
+  `sh -c "python manage.py refresh_analytics_rollups && python manage.py clearsessions"`.
+- Count the job runs in both budgets: Neon compute hours (weekly checklist item 7) and Container Apps
+  vCPU-seconds (item 3).
 
 ## 9. Known gaps before real customers
 
