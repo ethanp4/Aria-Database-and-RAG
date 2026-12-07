@@ -5,9 +5,9 @@ was slow, what was changed, and how to size production. All measurements were ta
 (below) against the full synthetic seed (`seed_business`, docs/seed-data.md). ALL DATA IS SYNTHETIC.
 
 **Short version.** One 2-vCPU app container with the default 2 gunicorn processes x 4 threads served
-the expected peak (about 4 checkouts/s plus 20x that in browsing, ~113 requests/s) for 5 minutes at
+the expected peak (about 4 checkouts/s plus 20x that in browsing, ~109 HTTP requests/s) for 5 minutes at
 p50 190 ms / p95 480 ms with no errors, using about 0.2 of a CPU core on Postgres. Before this work
-the same container could not keep up (88 req/s served, p50 1.4 s, p95 2.4 s). The app tier, not the
+the same container could not keep up (84 req/s served, p50 1.4 s, p95 2.4 s). The app tier, not the
 database, is the limit: it is CPU bound on Django template rendering. For production: 2 replicas of
 2 vCPU (autoscale to 4) and Neon autoscaling 1-4 CU, with the daily analytics rollup job scheduled.
 The step-up stress and 10-minute soak runs did not complete in this round (section 6). Details and
@@ -19,7 +19,7 @@ caveats below.
 |---|---|---|
 | Transactions (checkouts) | 1,000,000 / month = 0.39/s | ~4/s sustained |
 | Storefront pages (~20x checkouts) | ~8/s | ~80/s |
-| All requests in the load mix | ~10/s | ~106-113/s |
+| HTTP requests in the load mix | ~10/s | ~102-109/s |
 | Orders stored | 12M / year | |
 
 Today the business does ~10,000 orders/month, so the target is 100x current volume.
@@ -67,7 +67,9 @@ comparisons ran 2 minutes each.
 ## 3. Database: query plans and indexes
 
 EXPLAIN (ANALYZE, BUFFERS) of every query each hot page runs, on the 120k-order copy, warm cache. Times
-are the sum over the page's queries.
+are the sum of the plans' execution times over the page's queries. EXPLAIN ANALYZE times every plan node,
+which adds overhead on big aggregates, so these run higher than the same queries in a normal request
+(compare section 4, which measures wall-clock time).
 
 | Page | Before | After | Change |
 |---|---|---|---|
@@ -125,7 +127,9 @@ hold one row per combination per day. They grow with days x regions x products, 
 16,935 + 79,537 rows (2.4 + 11 MB) for 12 months, and about the same at 100x the orders. Long-range
 tab queries read whole days from the rollups; today, partial days at the range edges, and any day the
 rollups don't cover are read raw, so a missed refresh makes a tab slower, never wrong. Cold tab builds
-at 120k orders (whole tab, all queries, Python included):
+at 120k orders, measured differently from section 3: wall-clock time of the whole admin page request
+in Django's test client (all queries without EXPLAIN instrumentation, Python and template rendering),
+analytics cache cleared before each request, best of 2:
 
 | Tab, 12 months | Raw | Rollups |
 |---|---|---|
@@ -183,6 +187,13 @@ confirmed order without payment, or a negative stock level.
 "Before" is the code at the start of this work (and `max_requests` 2000); "after" has every change in
 this document. Latency in ms.
 
+How the totals are counted: req/s is HTTP requests only (the sum of the endpoint rows). These runs
+used a locustfile that also logged business outcomes (orders confirmed) as zero-time pseudo-requests,
+~3.5 % of entries; they are excluded from req/s here, but Locust's aggregate percentiles still
+included them, so the "All HTTP requests" p50 / p95 / p99 are really about the 48th / 95th / 99th
+percentile of HTTP requests (slightly optimistic). Per-endpoint rows are exact. The locustfile now
+counts outcomes outside the request stats.
+
 | Endpoint | Before req/s | Before p50 / p95 / p99 (ms) | After req/s | After p50 / p95 / p99 (ms) | Errors after |
 |---|---|---|---|---|---|
 | `GET /` | 10.7 | 1400 / 1800 / 2000 | 15.2 | 210 / 470 / 570 | 0 |
@@ -208,32 +219,32 @@ this document. Latency in ms.
 | `GET /staff/orders/[id]/` | 0.8 | 1500 / 1800 / 2000 | 0.8 | 240 / 510 / 620 | 0 |
 | `GET /staff/refunds/?[filters]` | 1.3 | 1500 / 1800 / 2100 | 1.4 | 220 / 540 / 610 | 0 |
 | `GET /staff/refunds/[id]/` | 1.3 | 1400 / 1800 / 2100 | 1.4 | 240 / 540 / 620 | 0 |
-| All requests | 87.6 | 1400 / 2400 / 3200 | 112.8 | 190 / 480 / 600 | 0 |
+| All HTTP requests | 84.0 | 1400 / 2400 / 3200 | 108.9 | 190 / 480 / 600 | 0 |
 
 | | Before | After |
 |---|---|---|
-| Requests/s | 87.6 | 112.8 (all offered load served) |
+| HTTP requests/s | 84.0 | 108.9 (all offered load served) |
 | Checkouts confirmed/s | 3.64 | 3.87 (1,160 confirmed, 0 sold out) |
 | Errors | 0 | 0 |
 | App container CPU (of 200 %) | avg 109 %, max 201 % | avg 133 %, max 178 % |
 | Postgres CPU (100 % = one core) | avg 25 %, max 58 % | avg 20 %, max 33 % |
 | DB connections (max / active avg) | 10 / 0.3 | 9 / 0.2 |
 
-Before, the replica was saturated: it could not keep up with the offered load (87.6 of ~106 req/s), so
+Before, the replica was saturated: it could not keep up with the offered load (84 of ~109 req/s), so
 every request queued (p50 1.4 s on pages that take ~30-70 ms alone). The database was nearly idle: the
 app tier is the bottleneck.
 
 ### Tuning (140 users, 2 minutes each, same code)
 
-| Container CPUs | Processes x threads | Other | Req/s | p50 / p95 / p99 (ms) | App CPU avg |
+| Container CPUs | Processes x threads | Other | HTTP req/s | p50 / p95 / p99 (ms) | App CPU avg |
 |---|---|---|---|---|---|
-| 2 | 2 x 4 | max_requests 2000 | 91.8 | 910 / 1,700 / 3,000 | 118 % |
-| 2 | 4 x 2 | max_requests 2000 | 48.0 | 2,300 / 5,000 / 7,200 | 183 % |
-| 2 | 4 x 4 | max_requests 2000 | 39.0 | 3,000 / 6,200 / 8,500 | 192 % |
-| 2 | 2 x 4 | max_requests 20000, keepalive 5 | **105.8** | **180 / 440 / 620** | 138 % |
-| 2 | 2 x 4 | max_requests 20000, keepalive 0 | 105.0 | 220 / 740 / 960 | 160 % |
-| 4 | 2 x 4 | max_requests 2000 | 92.5 | 1,100 / 1,600 / 2,700 | 90 % |
-| 4 | 4 x 4 | max_requests 2000 | 106.0 | 95 / 260 / 420 | 110 % |
+| 2 | 2 x 4 | max_requests 2000 | 88.3 | 910 / 1,700 / 3,000 | 118 % |
+| 2 | 4 x 2 | max_requests 2000 | 46.1 | 2,300 / 5,000 / 7,200 | 183 % |
+| 2 | 4 x 4 | max_requests 2000 | 37.4 | 3,000 / 6,200 / 8,500 | 192 % |
+| 2 | 2 x 4 | max_requests 20000, keepalive 5 | **102.1** | **180 / 440 / 620** | 138 % |
+| 2 | 2 x 4 | max_requests 20000, keepalive 0 | 101.4 | 220 / 740 / 960 | 160 % |
+| 4 | 2 x 4 | max_requests 2000 | 89.0 | 1,100 / 1,600 / 2,700 | 90 % |
+| 4 | 4 x 4 | max_requests 2000 | 102.3 | 95 / 260 / 420 | 110 % |
 
 What the numbers say:
 - **More processes than CPUs hurts.** On 2 CPUs, 4 processes were twice as slow as 2: they compete for
@@ -262,9 +273,9 @@ there is **no measured breaking point or soak result** yet. Run them with the co
 free memory, or on the staging platform.
 
 What the measurements so far do support, as an estimate only:
-- The tuned 2-vCPU replica served 113 req/s at an average of 133 % of its 200 % CPU, so CPU-bound
-  capacity is roughly 150-170 req/s (about 5-6 checkouts/s with the same mix) before latency climbs
-  sharply. Untuned, it saturated at ~88-92 req/s.
+- The tuned 2-vCPU replica served 109 req/s at an average of 133 % of its 200 % CPU, so CPU-bound
+  capacity is roughly 145-165 req/s (about 5-6 checkouts/s with the same mix) before latency climbs
+  sharply. Untuned, it saturated at ~84-89 req/s.
 - No errors at all in the baseline and tuning runs (one failed sign-in in two runs came from a stray
   `staff` username in the input file, since removed).
 - Five minutes at peak showed no growth in latency or memory (app container ~230-280 MB of 3 GB). A
@@ -283,7 +294,7 @@ What the measurements so far do support, as an estimate only:
 
 ## 8. Sizing for 1,000,000 transactions per month
 
-From the tuned measurements: one 2-vCPU replica serves peak (~113 req/s) at ~65 % of its CPU; the
+From the tuned measurements: one 2-vCPU replica serves peak (~109 req/s) at ~65 % of its CPU; the
 database needs well under one core for this traffic.
 
 | Component | Recommendation | Why |
@@ -312,6 +323,10 @@ instances plus Neon at 1-2 CU around the clock; check current pricing (docs/depl
 - **Redundant foreign-key indexes**: `order_items_product_id` and `orders_account_id` are covered by
   composite indexes; dropping them saves write time and space but needs a migration that removes Django's
   automatic FK index (`db_index=False`). Left for a later migration.
+- **Overlapping refund risk indexes**: `idx_refunds_risk_sort` (all refunds) and the partial
+  `idx_refunds_open_risk` (open ones) overlap. Both are tiny at 4.9k refunds (0.2 MB / 16 kB) and the
+  partial one keeps the open-queue sort cheap as closed refunds pile up; revisit (keep one) if refund
+  volume or write cost grows.
 - **Template rendering** is the main per-request cost: cached template fragments for navigation and
   category menus, or fewer `{% url %}` calls in the base template, would raise throughput per vCPU.
 - **Partitioning** `orders` / `order_items` by month becomes worthwhile beyond a few years of data at

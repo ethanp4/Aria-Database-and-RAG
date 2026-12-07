@@ -70,5 +70,6 @@ locust -f loadtest/locustfile.py --host http://127.0.0.1:8100 --headless -u 140 
 Watch the server while it runs: `docker stats aria-sut django-db` and
 `select state, count(*) from pg_stat_activity where datname='aria_load' group by 1`.
 
-Rows named `OUTCOME ...` in the results are business outcomes (confirmed, sold out with no charge), not
-HTTP requests.
+Business outcomes (orders confirmed, sold out with no charge) are printed at the end as
+`OUTCOME <name>: <count> (<rate>/s)` lines; they are not in Locust's request stats, so the
+"Aggregated" row is HTTP requests only.

@@ -28,6 +28,8 @@ Example (see loadtest/README.md):
 import os
 import random
 import re
+import time
+from collections import Counter
 
 from locust import HttpUser, constant_throughput, events, task
 
@@ -67,10 +69,20 @@ def _csrf(client):
     return client.cookies.get('csrftoken', '')
 
 
+OUTCOMES = Counter()
+
+
 def _outcome(name):
-    """Count a business outcome (not an HTTP error) as a zero-time row in the stats table."""
-    events.request.fire(request_type='OUTCOME', name=name, response_time=0, response_length=0,
-                        exception=None, context={})
+    """Count a business outcome (confirmed, sold out with no charge, ...). Kept out of Locust's
+    request stats so "Aggregated" counts and percentiles are real HTTP requests only."""
+    OUTCOMES[name] += 1
+
+
+@events.test_stop.add_listener
+def _report_outcomes(environment, **kwargs):
+    seconds = max(time.time() - environment.stats.total.start_time, 1)
+    for name, count in sorted(OUTCOMES.items()):
+        print(f'OUTCOME {name}: {count} ({count / seconds:.2f}/s)', flush=True)
 
 
 class Browser(HttpUser):

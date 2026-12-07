@@ -8,7 +8,7 @@ failure ratio since the start of that step is above FAIL_LIMIT, or after MAX_USE
       --csv out/stress --csv-full-history
 
 Environment: ARIA_STEP_USERS (35), ARIA_STEP_SECONDS (60), ARIA_STEP_MAX_USERS (1050),
-ARIA_STEP_START (35).
+ARIA_STEP_START (70: half of the 140-user peak).
 """
 import os
 
@@ -17,7 +17,7 @@ from locust import LoadTestShape
 STEP = int(os.environ.get('ARIA_STEP_USERS', '35'))
 STEP_SECONDS = int(os.environ.get('ARIA_STEP_SECONDS', '60'))
 MAX_USERS = int(os.environ.get('ARIA_STEP_MAX_USERS', '1050'))
-START = int(os.environ.get('ARIA_STEP_START', str(STEP)))
+START = int(os.environ.get('ARIA_STEP_START', '70'))
 P95_LIMIT_MS = 2000
 FAIL_LIMIT = 0.01
 

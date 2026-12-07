@@ -21,8 +21,8 @@ graceful_timeout = 30
 keepalive = int(os.environ.get('GUNICORN_KEEPALIVE', '5'))
 # Recycle workers now and then so a slow leak can't grow forever. Each restart re-imports Django
 # and starts with cold caches; at 2000 a worker restarted every ~20-40 s under peak load and the
-# 2-vCPU load test saturated at ~90 req/s (p95 1.7 s). At 20000 the same test served the full
-# ~106 req/s at p95 0.44 s (docs/performance-and-scale.md, "Tuning"). Still a restart every few
+# 2-vCPU load test saturated at ~88 req/s (p95 1.7 s). At 20000 the same test served the full
+# ~102 req/s at p95 0.44 s (docs/performance-and-scale.md, "Tuning"). Still a restart every few
 # minutes at peak, hours when quiet.
 max_requests = int(os.environ.get('GUNICORN_MAX_REQUESTS', '20000'))
 max_requests_jitter = max_requests // 10
