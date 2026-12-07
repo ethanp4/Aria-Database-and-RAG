@@ -100,7 +100,7 @@ jobs:
       - name: Run tests with coverage
         run: >-
           coverage run --branch --source=.
-          --omit="*/migrations/*,*/tests/*,*/tests.py,manage.py"
+          --omit="*/migrations/*,*/tests/*,*/tests.py,*/test_*.py,manage.py"
           manage.py test --noinput
       - name: Coverage report
         if: always()

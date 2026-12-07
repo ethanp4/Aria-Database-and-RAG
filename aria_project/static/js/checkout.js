@@ -24,12 +24,14 @@
     // leave-checkout dialog: ask before dropping edited shipping/payment details
     var dialog = document.getElementById('leave-checkout');
     var dirty = false;
+    var opener = null;
     form.addEventListener('input', function () { dirty = true; });
     form.addEventListener('change', function () { dirty = true; });
     document.querySelectorAll('[data-leave-checkout]').forEach(function (link) {
         link.addEventListener('click', function (event) {
             if (!dirty || !dialog || typeof dialog.showModal !== 'function') { return; }
             event.preventDefault();
+            opener = link;  // the link actually used (there can be more than one)
             dialog.showModal();
         });
     });
@@ -37,8 +39,8 @@
         dialog.querySelector('[data-dialog-close]').addEventListener('click', function () { dialog.close(); });
         // Esc closes (native); focus goes back to the link that opened it
         dialog.addEventListener('close', function () {
-            var opener = document.querySelector('[data-leave-checkout]');
-            if (opener) { opener.focus(); }
+            if (opener && document.contains(opener)) { opener.focus(); }
+            opener = null;
         });
     }
 })();

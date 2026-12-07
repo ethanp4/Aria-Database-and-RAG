@@ -24,7 +24,7 @@ The four jobs run in parallel. A newer push to the same branch or PR cancels the
   migration. Migrations are the only way the schema changes (see CLAUDE.md), so a missing one
   is a build failure.
 - `coverage run ... manage.py test --noinput` with branch coverage, measuring app code only
-  (migrations, tests and `manage.py` are omitted).
+  (migrations, tests (`tests.py`, `tests/`, `test_*.py`) and `manage.py` are omitted).
 - The coverage report is printed in the log and uploaded as the `coverage-report` artifact
   (HTML + `coverage.xml`, kept 14 days), even when tests fail.
 - No coverage threshold is enforced yet (currently about 95%). See open decisions.
@@ -71,7 +71,7 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/repo" -w /repo \
     cd aria_project &&
     python manage.py check &&
     python manage.py makemigrations --check --dry-run &&
-    coverage run --branch --source=. --omit="*/migrations/*,*/tests/*,*/tests.py,manage.py" manage.py test --noinput &&
+    coverage run --branch --source=. --omit="*/migrations/*,*/tests/*,*/tests.py,*/test_*.py,manage.py" manage.py test --noinput &&
     coverage report --skip-covered'
 ```
 
