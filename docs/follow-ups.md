@@ -110,3 +110,7 @@ Low impact, recorded rather than fixed in the final fix wave:
 - Claim filter buffer cap: flush unpunctuated model output at whitespace after ~300 characters (after the claim check), so it doesn't stream late (T16).
 - Remeasure `refresh_analytics_rollups` at full scale, including the 90-day status re-count, before sizing the job timeout (T15).
 - Figma structural differences (slim checkout header, staff order cards at 390, product gallery, product edit cards) are listed in docs/design/figma-parity.md, "Follow-ups".
+- Claim filter: a compound sentence like "We have updated our policy and refunded your order" slips past the `_OUR_DOCS` lookahead (the claim after "and" isn't re-checked); split clauses before checking if it matters.
+- Refund payouts: a concurrent `complete()` whose gateway call timed out, plus a third refund filling the same payment before this attempt's overflow check, could let `_clear_unsent_marker` clear a marker that call used (three overlapping payouts on one payment; final fix wave 4b).
+- Refund payouts: an APPROVED refund whose marker may have been sent (timeout) and whose payment then overflows still has no admin action; it stays in the follow-ups "unknown outcome" list until reconciled with the gateway by hand.
+- Analytics "Needs attention" can lag up to `ANALYTICS_CACHE_SECONDS` after an admin reconciles a hold or resolves a payout (cached tab figures).

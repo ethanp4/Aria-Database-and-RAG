@@ -33,6 +33,10 @@ class ClaimDetectionTests(SimpleTestCase):
             'Your refund has been processed by Aria.',
             'Your order AR-1234 has just been cancelled by Aria for you.',
             'The address was changed by me.',
+            # re-review: an adverb after "been", and was/is passives naming Aria (the bot itself)
+            'Your refund has been successfully processed by Aria.',
+            'Your refund was processed by Aria today.',
+            'Your order is now cancelled by Aria.',
         ):
             with self.subTest(sentence=sentence):
                 self.assertTrue(claims.claims_action(sentence))

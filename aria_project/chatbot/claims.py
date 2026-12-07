@@ -45,9 +45,13 @@ _CLAIMS = (
                r"(?:\s+(?:now|just|also|go ahead and|right away))*\s+(?:" + _DO + r')\b', re.I),
     # "... cancelled by me"
     re.compile(r'\b(?:' + _DONE + r")\s+(?:\w+\s+){0,3}?by\s+me\b", re.I),
-    # "... has been cancelled by Aria": only a done-to-you perfect passive. "Returns are processed by
-    # Aria within 5 days", "Orders shipped by Aria arrive ..." and "approved by Aria staff" are policy
-    re.compile(r'\b(?:has|have)\s+(?:\w+\s+)?been\s+(?:' + _DONE + r")\s+(?:\w+\s+){0,3}?by\s+Aria\b"
+    # "... has (just) been (successfully) cancelled by Aria", "... was processed by Aria", "... is now
+    # cancelled by Aria": Aria is the bot's own name, so a singular passive is a self-claim (a policy
+    # line phrased "A refund is processed by Aria ..." is replaced too: the safe direction). Plural
+    # "Returns are processed by Aria within 5 days", bare "Orders shipped by Aria arrive ..." and
+    # "approved by Aria staff" are policy
+    re.compile(r'\b(?:(?:has|have)\s+(?:\w+\s+)?been|was|is)' + _ADVERBS + r'\s+(?:' + _DONE
+               + r")\s+(?:\w+\s+){0,3}?by\s+Aria\b"
                r"(?!['’]s)(?!\s+(?:staff|team|support|agents?|people|employees)\b)", re.I),
 )
 # a claim word right after one of these is a condition or a description of policy, not a claim

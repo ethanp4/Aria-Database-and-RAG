@@ -129,7 +129,9 @@ out-of-stock attempts) and `analytics_daily_products` (day x ship country x prod
 hold one row per combination per day. They grow with days x regions x products, **not with orders**:
 16,935 + 79,537 rows (2.4 + 11 MB) for 12 months, and about the same at 100x the orders. Long-range
 tab queries read whole days from the rollups; today, partial days at the range edges, and any day the
-rollups don't cover are read raw, so a missed refresh makes a tab slower, never wrong. Cold tab builds
+rollups don't cover are read raw, so a missed refresh makes a tab slower, never wrong, with one
+exception: the Operations pipeline counts for orders placed more than 3 days ago are a status
+snapshot and stay frozen at the last refresh (the tab shows when; docs/deploy.md section 4). Cold tab builds
 at 120k orders, measured differently from section 3: wall-clock time of the whole admin page request
 in Django's test client (all queries without EXPLAIN instrumentation, Python and template rendering),
 analytics cache cleared before each request, best of 2:
