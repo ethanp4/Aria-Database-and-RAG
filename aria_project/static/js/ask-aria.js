@@ -1,6 +1,7 @@
 // Ask Aria: posts a question to chatbot:stream and renders the server-sent events.
 // Events from chatbot/views.py: sources {sources:[{title, heading, path}]}, token {text},
-// done {refused?}, error {message}. All model output is inserted with textContent, never as HTML.
+// suggestions {suggestions:[{title, question}]} (refusals only), done {refused?}, error {message}.
+// All server text is inserted with textContent, never as HTML.
 (function () {
   'use strict';
 
@@ -40,11 +41,35 @@
     li.appendChild(link);
   }
 
-  function fail(li, text, refused) {
+  function fail(li, text, refused, suggestions) {
     li.className = 'sf-bubble sf-bubble--refusal';
     var body = li.querySelector('.sf-bubble__text') || li.appendChild(el('p', 'sf-bubble__text'));
     body.textContent = text;
+    if (suggestions) { showSuggestions(li, suggestions); }
     if (refused !== false) { humanHelp(li); }
+  }
+
+  // "Did you mean" topics sent with a refusal: each button asks about that topic
+  function showSuggestions(li, suggestions) {
+    var usable = suggestions.filter(function (s) {
+      return s && typeof s.title === 'string' && typeof s.question === 'string';
+    });
+    if (!usable.length) { return; }
+    li.appendChild(el('p', 'sf-bubble__note', 'Did you mean:'));
+    var list = el('ul', 'sf-sources');
+    list.setAttribute('aria-label', 'Suggested topics');
+    usable.slice(0, 3).forEach(function (s) {
+      var item = el('li');
+      var button = el('button', 'btn btn-secondary btn-sm', s.title);
+      button.type = 'button';
+      button.addEventListener('click', function () {
+        if (send.disabled) { return; }
+        ask(s.question);
+      });
+      item.appendChild(button);
+      list.appendChild(item);
+    });
+    li.appendChild(list);
   }
 
   function showSources(li, sources) {
@@ -94,6 +119,7 @@
     setBusy(true);
 
     var sources = [];
+    var suggestions = [];
     var started = false;
     var finished = false;
 
@@ -103,10 +129,12 @@
       } else if (name === 'token') {
         if (!started) { text.textContent = ''; started = true; }
         text.textContent += data.text || '';
+      } else if (name === 'suggestions') {
+        suggestions = data.suggestions || [];
       } else if (name === 'done') {
         finished = true;
         if (data.refused) {
-          fail(li, text.textContent);
+          fail(li, text.textContent, true, suggestions);
         } else {
           showSources(li, sources);
           li.appendChild(el('p', 'sf-bubble__note', 'Aria explains only. It hasn’t changed any order or refund.'));
