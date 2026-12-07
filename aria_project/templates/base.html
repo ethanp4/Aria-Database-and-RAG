@@ -133,9 +133,9 @@
         </div>
     </header>
     {# Help bar (Figma 2325:340): same place on every storefront screen, under the nav, top right. #}
-    {# Location label from core.context_processors.HELP_LOCATIONS; a page may override the block. #}
+    {# Location label from core.context_processors.HELP_LOCATIONS; omitted for unmapped views. #}
     <div class="aria-helpbar">
-        <p class="aria-helpbar__location"><span class="visually-hidden">You are on: </span>{% block help_location %}{{ help_location }}{% endblock %}</p>
+        {% if help_location %}<p class="aria-helpbar__location"><span class="visually-hidden">You are on: </span>{{ help_location }}</p>{% endif %}
         <a class="aria-helpbtn" href="{% url 'core:help' %}"{% if current_view == 'core:help' %} aria-current="page"{% endif %}>
             <img src="{% static 'img/icons/help.svg' %}" width="20" height="20" alt="">
             Help

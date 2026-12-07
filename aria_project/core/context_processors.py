@@ -14,7 +14,7 @@ CONSOLE_TABS = (
 
 
 # help bar (templates/base.html, Figma 2325:340): where the shopper is, by view name.
-# Unlisted views fall back to the site name; a template can override {% block help_location %}.
+# Unlisted views get no label (the bar shows only the Help button).
 HELP_LOCATIONS = {
     'core:home': 'Home',
     'core:contact': 'Contact staff',
@@ -66,5 +66,5 @@ def site_nav(request):
         'current_view': view_name,
         'console_tab': '' if shopper else _console_tab(view_name),
         'viewer_name': account.username if account is not None else '',
-        'help_location': HELP_LOCATIONS.get(view_name, 'Aria') if shopper else '',
+        'help_location': HELP_LOCATIONS.get(view_name, '') if shopper else '',
     }

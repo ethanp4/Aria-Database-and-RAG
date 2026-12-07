@@ -115,6 +115,19 @@ class HelpBarTests(TestCase):
         for name, label in expect.items():
             self.assertEqual(location(self.client.get(reverse(name))), f'You are on: {label}', name)
 
+    def test_unmapped_view_has_no_location_label_but_keeps_the_button(self):
+        from unittest import mock
+
+        from core import context_processors
+        with mock.patch.dict(context_processors.HELP_LOCATIONS, clear=True):
+            page = self.client.get(reverse('core:home'))
+        self.assertEqual(len(help_buttons(page)), 1)
+        self.assertNotContains(page, 'aria-helpbar__location')
+        self.assertNotContains(page, 'You are on:')
+
+    def test_help_sections_have_no_labelledby_landmarks(self):
+        self.assertNotContains(self.client.get(HELP), 'aria-labelledby="help-')
+
     def test_staff_and_admin_get_the_console_nav_without_a_help_bar(self):
         for role in (ROLE_STAFF, ROLE_ADMIN):
             login(self.client, make_account(f'{role}-bar', role))
