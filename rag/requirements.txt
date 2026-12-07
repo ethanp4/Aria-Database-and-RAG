@@ -1,2 +1,4 @@
 python-dotenv
 psycopg2-binary
+# only needed with ARIA_EMBED_PROVIDER=fastembed (indexing without Ollama)
+fastembed==0.9.1

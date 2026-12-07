@@ -12,6 +12,9 @@ from dotenv import load_dotenv
 DOCUMENTS_DIR = Path(__file__).parent / "documents"
 PROJECT_ROOT = Path(__file__).parent.parent
 EMBEDDING_MODEL = "all-minilm:l6-v2"
+# fastembed's copy of the same model. Its vectors match Ollama's (see rag/README.md), so an
+# index built with either provider can be searched with the other.
+FASTEMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 EMBEDDING_DIMENSIONS = 384
 MAX_CHUNK_WORDS = 150
 
@@ -69,6 +72,27 @@ def split_document(text):
   return chunks
 
 
+def embed_with_ollama(texts, ollama_base_url):
+  embedding_request = Request(
+    f"{ollama_base_url}/api/embed",
+    data=json.dumps({
+      "model": EMBEDDING_MODEL,
+      "input": texts,
+    }).encode("utf-8"),
+    headers={"Content-Type": "application/json"},
+    method="POST",
+  )
+  with urlopen(embedding_request, timeout=120) as response:
+    return json.loads(response.read().decode("utf-8"))["embeddings"]
+
+
+def embed_with_fastembed(texts):
+  # imported here so the Ollama path works without fastembed installed
+  from fastembed import TextEmbedding
+  model = TextEmbedding(model_name=FASTEMBED_MODEL, cache_dir=os.getenv("ARIA_FASTEMBED_CACHE_DIR") or None)
+  return [[float(x) for x in vector] for vector in model.embed(texts)]
+
+
 def main():
   load_dotenv(PROJECT_ROOT / ".env")
   ollama_base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
@@ -92,17 +116,14 @@ def main():
   if not rows:
     raise SystemExit("The Markdown files contain no indexable text")
 
-  embedding_request = Request(
-    f"{ollama_base_url}/api/embed",
-    data=json.dumps({
-      "model": EMBEDDING_MODEL,
-      "input": [f"{row[2]}\n{row[3]}\n{row[4]}" for row in rows],
-    }).encode("utf-8"),
-    headers={"Content-Type": "application/json"},
-    method="POST",
-  )
-  with urlopen(embedding_request, timeout=120) as response:
-    embeddings = json.loads(response.read().decode("utf-8"))["embeddings"]
+  texts = [f"{row[2]}\n{row[3]}\n{row[4]}" for row in rows]
+  embed_provider = os.getenv("ARIA_EMBED_PROVIDER", "ollama")
+  if embed_provider == "fastembed":
+    embeddings = embed_with_fastembed(texts)
+  elif embed_provider == "ollama":
+    embeddings = embed_with_ollama(texts, ollama_base_url)
+  else:
+    raise SystemExit(f"Unknown ARIA_EMBED_PROVIDER {embed_provider!r} (use ollama or fastembed)")
   if len(embeddings) != len(rows):
     raise ValueError(f"Expected {len(rows)} embeddings, got {len(embeddings)}")
   if any(len(embedding) != EMBEDDING_DIMENSIONS for embedding in embeddings):
@@ -169,7 +190,7 @@ def main():
   finally:
     connection.close()
 
-  print(f"Indexed {len(rows)} chunks from {len(documents)} documents into rag_document_chunks")
+  print(f"Indexed {len(rows)} chunks from {len(documents)} documents into rag_document_chunks ({embed_provider})")
 
 
 if __name__ == "__main__":
