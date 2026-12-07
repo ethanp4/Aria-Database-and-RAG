@@ -189,6 +189,24 @@ class AggregateTests(Fixture):
         self.assertEqual(kpi(ca, 'Net revenue')['value'], self.o_ca.subtotal + self.o_ca.shipping_cost)
         self.assertEqual(kpi(us, 'Net revenue')['value'], self.o_us.subtotal + self.o_us.shipping_cost)
 
+    def test_open_refund_counts_follow_the_country_filter(self):
+        # B-M3: a high-risk US refund waiting 30 h is not a CA problem
+        from analytics import queries
+        waiting = Refund.objects.create(order=self.o_us, account=self.bob, payment=self.o_us.confirmed_payment,
+                                        amount=Decimal('5.00'), reason='other', idempotency_key=uuid.uuid4(),
+                                        risk_level=Refund.RiskLevel.HIGH)
+        Refund.objects.filter(pk=waiting.pk).update(created_at=self.now - timedelta(hours=30))
+        ca = queries.refund_money_and_open(self.filters(country='CA'), self.now)
+        us = queries.refund_money_and_open(self.filters(country='US'), self.now)
+        self.assertEqual((ca['open'], ca['open_high_late'], ca['oldest_high']), (0, 0, None))
+        self.assertEqual((us['open'], us['open_high_late']), (1, 1))
+
+    def test_refund_lines_say_whether_tax_is_included(self):
+        # B-M2: overview subtracts refunds excl. tax; the Refunds tab reports money refunded incl. tax
+        overview = business.overview(self.filters())
+        self.assertIn('Refunds & returns (excl. tax)', [r['label'] for r in overview['pnl']])
+        self.assertEqual(kpi(business.refunds(self.filters()), 'Amount refunded')['note'], 'incl. tax')
+
     def test_sales_payment_success_counts_declines(self):
         data = business.sales(self.filters())
         self.assertEqual(kpi(data, 'Orders')['value'], 2)

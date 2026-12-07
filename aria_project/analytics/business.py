@@ -197,7 +197,8 @@ def overview(f):
         line('Staff & overhead', -p['overhead'], estimate=True),
         line('Marketing', -p['marketing'], estimate=True),
         line('Payment fees', -p['fees'], estimate=True),
-        line('Refunds & returns', -p['refunds']),
+        # items refunded, excl. tax (tax refunded is not revenue); the Refunds tab shows money incl. tax
+        line('Refunds & returns (excl. tax)', -p['refunds']),
         line('Net profit (estimate)', p['net'], total=True),
     ]
 

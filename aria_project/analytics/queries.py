@@ -252,12 +252,13 @@ def refund_money_and_open(f, now):
     value = F('items__amount') - F('items__tax_amount')
     aggs = {
         'refunded_cur': Sum(value, filter=Q(status=Refund.Status.REFUNDED) & cur.q('refunded_at') & country),
-        'open': Count('pk', distinct=True, filter=Q(status=Refund.Status.REQUESTED)),
+        # the open queue follows the country filter too (by the order's ship country)
+        'open': Count('pk', distinct=True, filter=Q(status=Refund.Status.REQUESTED) & country),
         'open_high_late': Count('pk', distinct=True, filter=Q(
             status=Refund.Status.REQUESTED, risk_level=Refund.RiskLevel.HIGH,
-            created_at__lt=now - timedelta(hours=24))),
+            created_at__lt=now - timedelta(hours=24)) & country),
         'oldest_high': Min('created_at', filter=Q(status=Refund.Status.REQUESTED,
-                                                  risk_level=Refund.RiskLevel.HIGH)),
+                                                  risk_level=Refund.RiskLevel.HIGH) & country),
     }
     if cmp is not None:
         aggs['refunded_cmp'] = Sum(value, filter=Q(status=Refund.Status.REFUNDED)
