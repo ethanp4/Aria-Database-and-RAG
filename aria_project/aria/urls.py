@@ -28,5 +28,6 @@ urlpatterns = [
     path('', include('chat.urls')),
     path('', include('console.urls')),
     path('api/chat/', include('chatbot.urls')),
+    path('api/assistant/', include('assistant.urls')),
     path('admin/', admin.site.urls),
 ]

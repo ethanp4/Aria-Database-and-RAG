@@ -60,6 +60,7 @@ INSTALLED_APPS = [
     'analytics',
     'chat',
     'chatbot',
+    'assistant',
     'console',
 ]
 

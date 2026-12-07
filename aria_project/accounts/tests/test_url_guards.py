@@ -102,11 +102,16 @@ POLICY = {
     'chat:ask': PUBLIC,
     # RAG chatbot stream: any signed-in role; sources are role-scoped inside the view
     'chatbot:stream': API_LOGIN,
+    # AI consent (Figma AI-09): anyone may agree or withdraw for their own session
+    'chatbot:consent': PUBLIC,
+    # Ask Aria shopping assistant: public read-only catalogue facts, rate limited; order status
+    # only for the signed-in customer's own orders (assistant/tests)
+    'assistant:ask': PUBLIC,
 }
 
 # views the spec says are POST only; they are probed with POST
 POST_ONLY = {'accounts:logout', 'accounts:address_delete', 'cart:add', 'cart:update',
-             'orders:staff_mark_shipped', 'chatbot:stream', 'refunds:cancel',
+             'orders:staff_mark_shipped', 'chatbot:stream', 'chatbot:consent', 'assistant:ask', 'refunds:cancel',
              'refunds:staff_approve', 'refunds:staff_undo', 'refunds:staff_decline',
              'refunds:staff_complete', 'refunds:staff_bulk', 'refunds:staff_bulk_undo',
              'refunds:staff_assist', 'refunds:flag_review'}

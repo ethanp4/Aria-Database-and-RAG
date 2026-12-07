@@ -13,6 +13,8 @@ from django.core.cache import cache
 DEFAULT_LIMITS = {
     'orders_lookup': (10, 15 * 60),
     'contact_guest': (5, 60 * 60),
+    # Ask Aria shopping assistant (public catalogue questions): per session and per IP
+    'assistant': (40, 10 * 60),
 }
 
 
