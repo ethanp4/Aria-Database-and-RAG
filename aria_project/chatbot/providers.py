@@ -20,25 +20,31 @@ Interface (everything a caller needs):
         (rag_index_meta) and refuse on mismatch; see chatbot/views.py.
 
 Every failure (provider down, timeout, bad response, missing optional dependency or API key,
-unknown provider name, Claude refusing) is raised as ProviderUnavailable, so callers handle a
-single error type: 503 before streaming starts, an `error` SSE event once it has.
+unknown provider name, Claude refusing, Azure's content filter) is raised as ProviderUnavailable,
+so callers handle a single error type: 503 before streaming starts, an `error` SSE event once it has.
 
-Settings: ARIA_LLM_PROVIDER (ollama | claude | off), ARIA_EMBED_PROVIDER (ollama | fastembed),
-ARIA_CLAUDE_MODEL, ARIA_CLAUDE_TIMEOUT, ARIA_FASTEMBED_MODEL, ARIA_FASTEMBED_CACHE_DIR,
-OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL, OLLAMA_EMBED_MODEL. The Claude key is read from the
-ANTHROPIC_API_KEY environment variable only (never from settings or the repo).
+Settings: ARIA_LLM_PROVIDER (ollama | claude | azure | off), ARIA_EMBED_PROVIDER (ollama | fastembed),
+ARIA_CLAUDE_MODEL, ARIA_CLAUDE_TIMEOUT, ARIA_AZURE_OPENAI_ENDPOINT, ARIA_AZURE_OPENAI_DEPLOYMENT,
+ARIA_AZURE_OPENAI_API_VERSION, ARIA_AZURE_OPENAI_MODEL, ARIA_AZURE_OPENAI_TIMEOUT,
+ARIA_FASTEMBED_MODEL, ARIA_FASTEMBED_CACHE_DIR, OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL,
+OLLAMA_EMBED_MODEL. API keys are read from the environment only (never from settings or the
+repo): ANTHROPIC_API_KEY for Claude, ARIA_AZURE_OPENAI_API_KEY for Azure OpenAI.
 
 The `anthropic` and `fastembed` packages are imported lazily, so a missing optional dependency
-only fails when that provider is selected. Providers are read-only text generators: no tools,
-no function calling, no database access (invariant 5).
+only fails when that provider is selected; Ollama and Azure OpenAI use urllib only. Providers are
+read-only text generators: no tools, no function calling, no database access (invariant 5).
 """
 import json
 import os
+import re
 import threading
-from urllib.parse import urlsplit
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 
 EMBEDDING_DIMENSIONS = 384
 
@@ -193,6 +199,204 @@ class ClaudeChatProvider:
             yield TRUNCATION_NOTE
 
 
+# --- Azure OpenAI (chat completions over HTTPS, urllib only) ----------------------------
+#
+# POST {endpoint}/openai/deployments/{deployment}/chat/completions?api-version=<version>, header
+# `api-key`, body {"stream": true, ...}; the answer comes back as server-sent events, one
+# `data: {json}` line per chunk (choices[0].delta.content), ending with `data: [DONE]`.
+#
+# api-version: 2024-10-21 is the latest GA *dated* release of the data-plane inference API
+# (Microsoft Learn, "Azure OpenAI image and audio REST API reference (2024-10-21)",
+# https://learn.microsoft.com/azure/foundry/openai/reference, page dated 2026-05-19, checked
+# 2026-12-07; the API-specs table there lists dated GA 2024-10-21 next to the newer `v1` API,
+# which drops api-version). Override with ARIA_AZURE_OPENAI_API_VERSION.
+#
+# Token cap: `max_tokens`. The v1 reference (learn.microsoft.com/rest/api/microsoft-foundry/
+# azureopenai/chat, checked 2026-12-07) marks it deprecated in favour of `max_completion_tokens`
+# but still accepted, and incompatible only with reasoning (o-series) models; gpt-4.1-mini is
+# not a reasoning model, and `max_tokens` is the field the 2024-10-21 GA release documents.
+# A reasoning-model deployment would need max_completion_tokens and no temperature: not supported.
+
+AZURE_HOST_SUFFIXES = ('.openai.azure.com', '.cognitiveservices.azure.com')
+AZURE_KEY_ENV = 'ARIA_AZURE_OPENAI_API_KEY'
+AZURE_TEMPERATURE = 0.2          # grounded, repeatable answers
+AZURE_MAX_ATTEMPTS = 3           # like the Claude client's max_retries=2
+AZURE_RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+AZURE_MAX_RETRY_WAIT = 4.0       # seconds; a longer Retry-After gives up instead of holding the worker
+_AZURE_RESOURCE = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$')
+_AZURE_DEPLOYMENT = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+_AZURE_API_VERSION = re.compile(r'^\d{4}-\d{2}-\d{2}(?:-preview)?$')
+_AZURE_ERROR_CODE = re.compile(r'^[A-Za-z_]{1,40}$')
+
+
+def azure_endpoint(value):
+    """'https://<resource>.openai.azure.com' (or .cognitiveservices.azure.com), else ValueError.
+
+    Only Azure OpenAI hosts, over https, with nothing but the host: the request carries the API
+    key, so a mistyped or hostile setting must never send it (or the prompt) anywhere else."""
+    try:
+        parts = urlsplit((value or '').strip())
+        port = parts.port
+    except ValueError:
+        raise ValueError('ARIA_AZURE_OPENAI_ENDPOINT is not a valid URL') from None
+    if parts.scheme != 'https':
+        raise ValueError('ARIA_AZURE_OPENAI_ENDPOINT must be an https:// URL')
+    if parts.username or parts.password or port not in (None, 443) or parts.query or parts.fragment \
+            or parts.path not in ('', '/'):
+        raise ValueError('ARIA_AZURE_OPENAI_ENDPOINT must be just https://<resource>.openai.azure.com/')
+    host = parts.hostname or ''
+    for suffix in AZURE_HOST_SUFFIXES:
+        if host.endswith(suffix) and _AZURE_RESOURCE.match(host[:-len(suffix)]):
+            return f'https://{host}'
+    raise ValueError('ARIA_AZURE_OPENAI_ENDPOINT must be on *.openai.azure.com or *.cognitiveservices.azure.com')
+
+
+def _azure_config_errors():
+    """What is wrong with the Azure OpenAI settings (never including the key itself)."""
+    errors = []
+    try:
+        azure_endpoint(settings.ARIA_AZURE_OPENAI_ENDPOINT)
+    except ValueError as exc:
+        errors.append(str(exc))
+    if not _AZURE_DEPLOYMENT.match(settings.ARIA_AZURE_OPENAI_DEPLOYMENT or ''):
+        errors.append('ARIA_AZURE_OPENAI_DEPLOYMENT must be a deployment name (letters, digits, . _ -)')
+    if not _AZURE_API_VERSION.match(settings.ARIA_AZURE_OPENAI_API_VERSION or ''):
+        errors.append('ARIA_AZURE_OPENAI_API_VERSION must look like 2024-10-21')
+    if not os.environ.get(AZURE_KEY_ENV, '').strip():
+        errors.append(f'{AZURE_KEY_ENV} is not set')
+    return errors
+
+
+def check_azure_config():
+    """Refuse to start with ARIA_LLM_PROVIDER=azure and an incomplete or unsafe configuration.
+
+    Called from ChatbotConfig.ready() (like payments' FakeGateway guard), so manage.py, runserver
+    and gunicorn stop before serving instead of failing every answer."""
+    if settings.ARIA_LLM_PROVIDER != 'azure':
+        return
+    errors = _azure_config_errors()
+    if errors:
+        raise ImproperlyConfigured('ARIA_LLM_PROVIDER=azure: ' + '; '.join(errors) + ' (docs/deploy.md)')
+
+
+def _azure_retry_delay(headers, attempt):
+    """Seconds to wait before the next attempt: the server's retry-after(-ms) hint or a backoff."""
+    for name, scale in (('retry-after-ms', 0.001), ('retry-after', 1.0)):
+        value = headers.get(name) if headers is not None else None
+        if value is not None:
+            try:
+                return max(0.0, float(value) * scale)
+            except ValueError:
+                pass
+    return 0.5 * (2 ** (attempt - 1))
+
+
+def _azure_error_code(error):
+    """The `error.code` of an Azure error body (e.g. content_filter), if it is a plain word."""
+    try:
+        body = json.loads(error.read(4096).decode('utf-8'))
+        code = body['error']['code']
+    except Exception:  # no body, not JSON, other shape: the status code alone is enough
+        return ''
+    return f' ({code})' if isinstance(code, str) and _AZURE_ERROR_CODE.match(code) else ''
+
+
+def _open_azure(request, timeout):
+    """urlopen() with up to AZURE_MAX_ATTEMPTS tries on throttling, server errors and network
+    failures. Every failure becomes ProviderUnavailable naming the status or the error type only:
+    the request carries the API key, so no message ever includes the request or its headers."""
+    # the URL was built from azure_endpoint(): https on an Azure OpenAI host (bandit B310)
+    for attempt in range(1, AZURE_MAX_ATTEMPTS + 1):
+        try:
+            return urlopen(request, timeout=timeout)  # nosec B310
+        except HTTPError as exc:
+            status, code = exc.code, _azure_error_code(exc)
+            delay = _azure_retry_delay(exc.headers, attempt)
+            exc.close()
+            if status not in AZURE_RETRY_STATUSES or attempt == AZURE_MAX_ATTEMPTS or delay > AZURE_MAX_RETRY_WAIT:
+                raise ProviderUnavailable(f'Azure OpenAI request failed: HTTP {status}{code}') from None
+        except (URLError, OSError) as exc:  # connection refused, DNS, TLS, timeout
+            if attempt == AZURE_MAX_ATTEMPTS:
+                raise ProviderUnavailable(f'Azure OpenAI request failed: {type(exc).__name__}') from None
+            delay = _azure_retry_delay(None, attempt)
+        time.sleep(delay)
+    raise ProviderUnavailable('Azure OpenAI request failed')  # not reached
+
+
+def _content_filtered(choice):
+    results = choice.get('content_filter_results')
+    return isinstance(results, dict) and any(
+        isinstance(result, dict) and result.get('filtered') for result in results.values())
+
+
+class AzureOpenAIChatProvider:
+    name = 'azure'
+
+    def stream(self, system, messages, max_tokens):
+        if errors := _azure_config_errors():
+            raise ProviderUnavailable('Azure OpenAI is not configured: ' + '; '.join(errors))
+        url = (f'{azure_endpoint(settings.ARIA_AZURE_OPENAI_ENDPOINT)}/openai/deployments/'
+               f'{quote(settings.ARIA_AZURE_OPENAI_DEPLOYMENT, safe="")}/chat/completions'
+               f'?api-version={quote(settings.ARIA_AZURE_OPENAI_API_VERSION, safe="")}')
+        system_text = '\n\n'.join(_system_blocks(system))
+        request = Request(url, method='POST', data=json.dumps({
+            'messages': [*([{'role': 'system', 'content': system_text}] if system_text else []), *messages],
+            'stream': True,
+            'max_tokens': max_tokens,
+            'temperature': AZURE_TEMPERATURE,
+            # no tools / functions: the model can only write text (invariant 5)
+        }).encode('utf-8'), headers={
+            'Content-Type': 'application/json',
+            'Accept': 'text/event-stream',
+            'api-key': os.environ[AZURE_KEY_ENV].strip(),
+        })
+        with _open_azure(request, settings.ARIA_AZURE_OPENAI_TIMEOUT) as response:
+            yield from _azure_events(response)
+
+
+def _azure_events(response):
+    """Text chunks from Azure's SSE stream. Ends cleanly only on a finish_reason or [DONE]: a cut
+    connection must not pass for a complete answer, and a content-filter stop is an error, so
+    the visitor gets the standard failure message instead of a half answer (the page replaces
+    any text already shown when the error event arrives; Ask Aria wording discards it)."""
+    finished = False
+    try:
+        for raw in response:
+            line = raw.decode('utf-8').strip()
+            if not line.startswith('data:'):
+                continue  # blank separators, `: keep-alive` comments, event:/id: lines
+            data = line[len('data:'):].strip()
+            if data == '[DONE]':
+                break
+            chunk = json.loads(data)
+            if not isinstance(chunk, dict):
+                raise ValueError('chunk is not an object')
+            if chunk.get('error'):
+                raise ProviderUnavailable('Azure OpenAI reported an error mid-stream')
+            # the first chunk can carry only prompt_filter_results, with no choices
+            for choice in chunk.get('choices') or []:
+                if not isinstance(choice, dict) or choice.get('index', 0) != 0:
+                    continue
+                reason = choice.get('finish_reason')
+                if reason == 'content_filter' or _content_filtered(choice):
+                    raise ProviderUnavailable('Azure OpenAI content filter stopped the answer')
+                text = (choice.get('delta') or {}).get('content')
+                if isinstance(text, str) and text:
+                    yield text
+                if reason == 'length':
+                    finished = True
+                    yield TRUNCATION_NOTE
+                elif reason == 'stop':
+                    finished = True
+                elif reason is not None:  # tool_calls / function_call: never requested
+                    raise ProviderUnavailable(f'Azure OpenAI stopped unexpectedly: {reason}'[:80])
+    # read timeouts and dropped connections are OSErrors; bad JSON or shapes are ValueError/etc.
+    except (OSError, ValueError, AttributeError, TypeError) as exc:
+        raise ProviderUnavailable(f'Azure OpenAI stream failed: {type(exc).__name__}') from None
+    if not finished:
+        raise ProviderUnavailable('Azure OpenAI stream ended before the answer was complete')
+
+
 # --- fastembed (production embeddings, in-process, CPU) ---------------------------------
 
 _fastembed_model = None
@@ -243,7 +447,7 @@ def _checked(embeddings, expected_count):
 
 # --- selection --------------------------------------------------------------------------
 
-CHAT_PROVIDERS = {'ollama': OllamaChatProvider, 'claude': ClaudeChatProvider}
+CHAT_PROVIDERS = {'ollama': OllamaChatProvider, 'claude': ClaudeChatProvider, 'azure': AzureOpenAIChatProvider}
 EMBEDDERS = {'ollama': OllamaEmbedder, 'fastembed': FastEmbedEmbedder}
 
 

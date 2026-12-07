@@ -274,14 +274,24 @@ ARIA_RAG_MIN_SIMILARITY = env.float('ARIA_RAG_MIN_SIMILARITY', default=0.41)
 ARIA_RAG_SUGGEST_FLOOR = env.float('ARIA_RAG_SUGGEST_FLOOR', default=0.30)
 
 # Chatbot providers (chatbot/providers.py). Local default is the Ollama compose service for both.
-# Production (no model server): ARIA_LLM_PROVIDER=claude, ARIA_EMBED_PROVIDER=fastembed.
-# The Claude key is read from the ANTHROPIC_API_KEY environment variable only, never stored here.
+# Production (no model server): ARIA_LLM_PROVIDER=azure or claude, ARIA_EMBED_PROVIDER=fastembed.
+# API keys are read from the environment only, never stored here: ANTHROPIC_API_KEY (claude),
+# ARIA_AZURE_OPENAI_API_KEY (azure).
 # `off` = no chat model at all: policy questions get the cited source excerpts, no consent is asked.
-ARIA_LLM_PROVIDER = env('ARIA_LLM_PROVIDER', default='ollama')            # ollama | claude | off
+ARIA_LLM_PROVIDER = env('ARIA_LLM_PROVIDER', default='ollama')            # ollama | claude | azure | off
 ARIA_EMBED_PROVIDER = env('ARIA_EMBED_PROVIDER', default='ollama')        # ollama | fastembed
 ARIA_LLM_MAX_TOKENS = env.int('ARIA_LLM_MAX_TOKENS', default=350)         # cap per answer (~3 sentences + cite)
 ARIA_CLAUDE_MODEL = env('ARIA_CLAUDE_MODEL', default='claude-haiku-5-5')  # small, cheap current model
 ARIA_CLAUDE_TIMEOUT = env.float('ARIA_CLAUDE_TIMEOUT', default=60.0)      # seconds per attempt
+# Azure OpenAI (ARIA_LLM_PROVIDER=azure; docs/deploy.md section 8). The endpoint must be
+# https://<resource>.openai.azure.com/ (or .cognitiveservices.azure.com); anything else is refused
+# at startup (chatbot/apps.py). 2024-10-21 = latest GA dated data-plane api-version (providers.py).
+ARIA_AZURE_OPENAI_ENDPOINT = env('ARIA_AZURE_OPENAI_ENDPOINT', default='')
+ARIA_AZURE_OPENAI_DEPLOYMENT = env('ARIA_AZURE_OPENAI_DEPLOYMENT', default='aria-chat')
+ARIA_AZURE_OPENAI_API_VERSION = env('ARIA_AZURE_OPENAI_API_VERSION', default='2024-10-21')
+# the model behind the deployment, named to visitors before they consent (chatbot/consent.py)
+ARIA_AZURE_OPENAI_MODEL = env('ARIA_AZURE_OPENAI_MODEL', default='gpt-4.1-mini')
+ARIA_AZURE_OPENAI_TIMEOUT = env.float('ARIA_AZURE_OPENAI_TIMEOUT', default=60.0)  # seconds per attempt
 # Ask Aria's optional AI wording of a catalogue answer gives up after this many seconds (wall clock)
 ARIA_PHRASING_TIMEOUT = env.float('ARIA_PHRASING_TIMEOUT', default=20.0)
 # Chatbot cost/abuse caps (chatbot/views.py; per-minute limits are in core/ratelimit.py, override
