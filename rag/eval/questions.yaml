@@ -230,6 +230,26 @@
   category: misspelled
   expect: answer
   docs: [shared/delivery-delays-and-lost-parcels.md, shared/shipping-and-delivery.md]
+- id: typo-12
+  question: how do i get my mony bak
+  category: misspelled
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md]
+- id: typo-13
+  question: can i excange a wetsuit for a difrent size
+  category: misspelled
+  expect: answer
+  docs: [shared/exchanges-and-wrong-sizes.md]
+- id: typo-14
+  question: my parsel is lat where is it
+  category: misspelled
+  expect: answer
+  docs: [shared/delivery-delays-and-lost-parcels.md]
+- id: typo-15
+  question: how do i chang my pasword
+  category: misspelled
+  expect: answer
+  docs: [shared/account-and-password-help.md]
 
 # --- vague: short or underspecified --------------------------------------------------------
 - id: vague-01

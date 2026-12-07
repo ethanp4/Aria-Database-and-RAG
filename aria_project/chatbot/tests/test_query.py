@@ -50,6 +50,21 @@ class NormaliseTests(SimpleTestCase):
         self.assertEqual(normalise('I want my money back', vocab()), 'i want my refund')
         self.assertEqual(normalise('my reg free flows', vocab()), 'my regulator free flows')
 
+    def test_corrects_short_words_against_common_english_and_phrases(self):
+        # E2E A2: "mony bak" stayed misspelled, so the refund question was refused
+        v = Vocabulary.from_texts([DOC_TEXT + ' Many items. Bank card. Money order.'])
+        self.assertEqual(normalise('how do i get my mony bak', v), 'how do i get my refund')
+        self.assertEqual(normalise('i want my mony bak', vocab()), 'i want my refund')
+        self.assertEqual(normalise('can i send it bak', vocab()), 'can i return')
+
+    def test_stop_words_lose_ties(self):
+        # "many" (a stop word) must not beat "money" for "mony"
+        v = Vocabulary.from_texts(['many many many items', 'money order'])
+        self.assertEqual(normalise('mony', v), 'money')
+
+    def test_short_words_are_only_corrected_into_common_words_or_phrases(self):
+        self.assertEqual(normalise('my dog ate it', vocab()), 'my dog ate it')
+
     def test_leaves_unrelated_words_alone(self):
         # off-topic words must not be "corrected" into shop vocabulary (invariant 6)
         self.assertEqual(normalise('What is the capital of France?', vocab()), 'what is the capital of france')

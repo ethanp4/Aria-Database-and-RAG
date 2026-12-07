@@ -8,6 +8,7 @@ are corrected, so off-topic questions keep their own words and still refuse (inv
 import re
 from collections import Counter
 from dataclasses import dataclass
+from functools import cached_property
 
 _TOKEN = re.compile(r"ar-?\d+|[a-z0-9]+")
 _WORD = re.compile(r'[a-z]{3,}')
@@ -57,7 +58,7 @@ capital car city country daughter day days different does early easy else end en
 family father fine first friend friends gave good great guess happy hard head home hope hour house idea
 important job keep kind last late left life little live long look looking lot love mean money month
 morning mother name never new next nice night old open part people person place point present problem
-put question quite read ready real reason right said same saw say school second see seem sent set show
+put question quite read ready real reason right said same saw say school second see seem send sent set show
 side since sister small son sorry start started still stop story sure talk team than thought time today
 told tomorrow took tried try trying turn understand use used using wait week weekend well went whole
 wife work world write wrong year years yesterday young
@@ -88,20 +89,35 @@ class Vocabulary:
     def correctable(self, token):
         """An unknown word that might be a misspelling (not a stop, common or document word form)."""
         return not (not self.words or token in self.words or token in STOP_WORDS or token in COMMON_WORDS
-                    or len(token) < 4 or not token.isalpha() or self.is_word_form(token))
+                    or len(token) < 3 or not token.isalpha() or self.is_word_form(token))
 
-    def correct(self, token):
-        """The closest document word for an unknown token, or the token itself."""
+    @cached_property
+    def targets(self):
+        """Words a misspelling may become: document words and common English."""
+        return self.words | COMMON_WORDS
+
+    def correct(self, token, previous=()):
+        """The closest document or common word for an unknown token, or the token itself.
+
+        previous: the tokens before it (already corrected). A candidate that completes a phrase
+        in PHRASES with them wins a tie ("money bak" -> "money back"). Three-letter tokens are
+        corrected only into such a phrase: too many short real words sit one edit from others.
+        """
         if not self.correctable(token):
             return token
         limit = 1 if len(token) <= 6 else 2
         best, best_key = token, None
-        for word in self.words:
+        for word in self.targets:
             if abs(len(word) - len(token)) > limit:
                 continue
             d = distance(token, word, limit)
             if d <= limit:
-                key = (d, -self.chunk_share[word], word)  # closest, then most common, then a-z
+                phrase = _completes_phrase(previous, word)
+                if len(token) == 3 and not phrase:
+                    continue
+                # closest, then completes a phrase, then not a stop word ("mony" is "money", not
+                # "many"), then most common in the documents, then a-z
+                key = (d, not phrase, word in STOP_WORDS, -self.chunk_share.get(word, 0), word)
                 if best_key is None or key < best_key:
                     best, best_key = word, key
         return best
@@ -138,6 +154,15 @@ def distance(a, b, limit=None):
     return previous[-1]
 
 
+def _completes_phrase(previous, word):
+    """True when previous + [word] ends with a whole PHRASES key ("money" + "back")."""
+    for key in PHRASES:
+        head = key[:-1]
+        if key[-1] == word and len(head) <= len(previous) and tuple(previous[len(previous) - len(head):]) == head:
+            return True
+    return False
+
+
 def _apply_synonyms(tokens):
     out, i = [], 0
     while i < len(tokens):
@@ -166,6 +191,6 @@ def normalise(question, vocabulary):
         # each attempt scans the vocabulary; a long question only gets its first few corrected
         if attempts < MAX_CORRECTIONS and vocabulary.correctable(token):
             attempts += 1
-            token = vocabulary.correct(token)
+            token = vocabulary.correct(token, corrected)
         corrected.append(token)
     return ' '.join(_apply_synonyms(corrected))
