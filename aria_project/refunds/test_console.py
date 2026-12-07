@@ -532,10 +532,11 @@ class FlagsAndHomeTests(ConsoleTestBase):
     def test_admin_reviews_a_duplicate_flag_once(self):
         refund = self.new_refund()
         flag = DuplicateRefundFlag.objects.create(order=self.order, account=self.alice, matched_refund=refund,
-                                                  reason='items_already_refunded', attempt={'items': [[1, 2]]})
+                                                  reason='items_already_refunded', attempt={'items': [[1, 2]], 'repeats': 3})
         login(self.client, self.admin)
         page = self.client.get(reverse('refunds:flags'))
         self.assertContains(page, self.order.reference)
+        self.assertContains(page, '+3 repeats')
         self.client.post(reverse('refunds:flag_review', args=[flag.pk]))
         flag.refresh_from_db()
         self.assertTrue(flag.reviewed)

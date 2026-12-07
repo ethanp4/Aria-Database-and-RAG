@@ -28,7 +28,7 @@
             <tbody>
                 {% for flag in rows %}
                 <tr>
-                    <td class="console-nowrap">{{ flag.created_at|date:"M j, H:i" }}</td>
+                    <td class="console-nowrap">{{ flag.created_at|date:"M j, H:i" }}{% if flag.attempt.repeats %}<br><span class="console-muted">+{{ flag.attempt.repeats }} repeat{{ flag.attempt.repeats|pluralize }}</span>{% endif %}</td>
                     <th scope="row"><a href="{% url 'orders:staff_detail' flag.order_id %}">{{ flag.order.reference }}</a></th>
                     <td>{{ flag.customer }}</td>
                     <td>{% if flag.matched_refund %}<a href="{% url 'refunds:staff_detail' flag.matched_refund_id %}">{{ flag.matched_refund.reference }}</a> · {{ flag.matched_refund.get_status_display }}{% else %}-{% endif %}</td>
