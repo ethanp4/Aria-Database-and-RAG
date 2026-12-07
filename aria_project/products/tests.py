@@ -905,6 +905,53 @@ class PopularProductsCacheTests(TestCase):
         # products + promotions only
         self.assertEqual(len(second.captured_queries), 2)
 
+    def _aggregates(self, call):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as ctx:
+            result = [p.pk for p in call()]
+        return result, sum(1 for q in ctx.captured_queries if 'order_items' in q['sql'])
+
+    def test_expired_list_is_served_stale_while_another_worker_rebuilds(self):
+        """B-M10: when the list goes stale only the worker holding the short rebuild lock runs the
+        aggregate; the others keep serving the stale list instead of all rebuilding at once."""
+        from datetime import timedelta
+        from unittest import mock
+
+        from django.core.cache import cache
+        from django.utils import timezone
+        from products import display
+        self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.b.pk, self.a.pk], 1))
+        later = timezone.now() + timedelta(seconds=display.POPULAR_CACHE_SECONDS + 1)
+        lock = display._popular_cache_key(2, 7) + ':rebuild'
+        with mock.patch('django.utils.timezone.now', return_value=later):
+            self.assertTrue(cache.add(lock, 'other worker', 60))   # another worker is rebuilding
+            Product.objects.filter(pk=self.b.pk).update(is_active=False)
+            # stale ids, read fresh (b deactivated), and no aggregate
+            self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.a.pk], 0))
+            cache.delete(lock)
+            # lock free: this worker rebuilds once, then the list is fresh again
+            self.assertEqual(self._aggregates(lambda: display.popular_products(2))[1], 1)
+            self.assertIsNone(cache.get(lock))
+            self.assertEqual(self._aggregates(lambda: display.popular_products(2))[1], 0)
+
+    def test_cold_cache_with_a_rebuild_in_progress_shows_nothing_rather_than_piling_on(self):
+        from django.core.cache import cache
+        from products import display
+        cache.add(display._popular_cache_key(2, 7) + ':rebuild', 'other worker', 60)
+        self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([], 0))
+
+    def test_a_failed_rebuild_releases_the_lock(self):
+        from unittest import mock
+
+        from django.core.cache import cache
+        from products import display
+        with mock.patch.object(display, '_popular_ids', side_effect=RuntimeError('db down')):
+            with self.assertRaises(RuntimeError):
+                display.popular_products(2)
+        self.assertIsNone(cache.get(display._popular_cache_key(2, 7) + ':rebuild'))
+        self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.b.pk, self.a.pk], 1))
+
 
 class ConsoleProductListTests(TestCase):
     """Console Products (Task 4): staff read-only (no edit, no cost), admin gets Edit."""

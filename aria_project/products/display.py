@@ -86,10 +86,35 @@ def card_subtitle(product, limit=2):
 # not run per page view. Only the product ids are cached; the products themselves (active
 # flag, stock, promotion price) are read fresh on every render.
 POPULAR_CACHE_SECONDS = 30 * 60
+# B-M10: once the ids are older than POPULAR_CACHE_SECONDS one worker rebuilds them under a short
+# lock while the others keep serving the stale ids (kept this long past their freshness)
+POPULAR_STALE_SECONDS = 24 * 60 * 60
+POPULAR_LOCK_SECONDS = 60
 
 
 def _popular_cache_key(limit, days):
-    return f'products:popular:v1:{limit}:{days}'
+    return f'products:popular:v2:{limit}:{days}'
+
+
+def cached_stale_while_rebuild(key, build, fresh_seconds, stale_seconds=POPULAR_STALE_SECONDS,
+                               lock_seconds=POPULAR_LOCK_SECONDS, cold=list):
+    """build() at most once at a time across workers: the cache holds the value with its fresh-until
+    time; when it is stale, the worker that wins `cache.add` of `key:rebuild` (atomic in the
+    database and local-memory caches) rebuilds, and every other worker serves the stale value.
+    With nothing cached yet and a rebuild in progress, others get cold() instead of piling on."""
+    entry = cache.get(key)
+    now = timezone.now().timestamp()
+    if entry is not None and entry['fresh_until'] > now:
+        return entry['value']
+    lock = f'{key}:rebuild'
+    if not cache.add(lock, 1, lock_seconds):
+        return entry['value'] if entry is not None else cold()
+    try:
+        value = build()
+        cache.set(key, {'value': value, 'fresh_until': now + fresh_seconds}, fresh_seconds + stale_seconds)
+    finally:
+        cache.delete(lock)
+    return value
 
 
 def _popular_ids(limit, days):
@@ -117,11 +142,8 @@ def _popular_ids(limit, days):
 
 # best sellers of the last `days` days (by units), topped up with photographed products
 def popular_products(limit=4, days=7):
-    key = _popular_cache_key(limit, days)
-    ids = cache.get(key)
-    if ids is None:
-        ids = _popular_ids(limit, days)
-        cache.set(key, ids, POPULAR_CACHE_SECONDS)
+    ids = cached_stale_while_rebuild(_popular_cache_key(limit, days), lambda: _popular_ids(limit, days),
+                                     POPULAR_CACHE_SECONDS)
     # fresh read: a product deactivated since the ids were cached is left out
     found = {p.pk: p for p in Product.objects.filter(pk__in=ids, is_active=True).select_related('category')}
     return with_prices([found[pk] for pk in ids if pk in found])
