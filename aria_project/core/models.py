@@ -34,6 +34,11 @@ class SupportMessage(models.Model):
     subject = models.CharField(max_length=20, choices=Subject.choices, default=Subject.OTHER)
     body = models.TextField()
     status = models.CharField(max_length=20, choices=Status.choices, default=Status.NEW)
+    # the last status change in the console (console:support_status): who and when
+    status_changed_by = models.ForeignKey(
+        'accounts.Account', on_delete=models.RESTRICT, null=True, blank=True, related_name='+',
+    )
+    status_changed_at = models.DateTimeField(null=True, blank=True)
     submission_key = models.UUIDField(unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

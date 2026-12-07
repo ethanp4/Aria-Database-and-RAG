@@ -1,9 +1,13 @@
 """Back-office console Home (Figma Data Screen 2141:190) and the staff list of customer
-support messages. Staff and admin only; read-only.
+support messages. Staff and admin only. The only write is a message's status (who and when kept).
 """
-from django.shortcuts import render
+from django.contrib import messages
+from django.db import transaction
+from django.http import Http404, HttpResponseBadRequest
+from django.shortcuts import redirect, render
+from django.urls import reverse
 from django.utils import timezone
-from django.views.decorators.http import require_GET
+from django.views.decorators.http import require_GET, require_POST
 
 from accounts.models import ROLE_ADMIN, ROLE_STAFF
 from accounts.permissions import current_account, role_required
@@ -38,7 +42,7 @@ def support_list_view(request):
     status = request.GET.get('status', SupportMessage.Status.NEW)
     if status not in SupportMessage.Status.values and status != 'all':
         status = SupportMessage.Status.NEW
-    qs = SupportMessage.objects.select_related('order').order_by('-created_at', '-message_id')
+    qs = SupportMessage.objects.select_related('order', 'status_changed_by').order_by('-created_at', '-message_id')
     if status != 'all':
         qs = qs.filter(status=status)
     try:
@@ -55,3 +59,30 @@ def support_list_view(request):
         'first_row': (page - 1) * SUPPORT_PER_PAGE + 1,
         'last_row': (page - 1) * SUPPORT_PER_PAGE + len(rows),
     })
+
+
+@role_required(ROLE_STAFF, ROLE_ADMIN)
+@require_POST
+def support_status_view(request, message_id):
+    """Moves a message to new / in progress / closed. Not a decision on money, so no confirm step;
+    the row lock keeps two staff from recording a change over each other."""
+    status = request.POST.get('status', '')
+    if status not in SupportMessage.Status.values:
+        return HttpResponseBadRequest('Unknown status.')
+    back = request.POST.get('return_status', SupportMessage.Status.NEW)
+    if back not in SupportMessage.Status.values and back != 'all':
+        back = SupportMessage.Status.NEW
+    with transaction.atomic():
+        message = SupportMessage.objects.select_for_update().filter(pk=message_id).first()
+        if message is None:
+            raise Http404
+        label = SupportMessage.Status(status).label.lower()
+        if message.status == status:
+            messages.info(request, f'{message.reference} is already {label}.')
+        else:
+            message.status = status
+            message.status_changed_by = current_account(request)
+            message.status_changed_at = timezone.now()
+            message.save(update_fields=['status', 'status_changed_by', 'status_changed_at', 'updated_at'])
+            messages.success(request, f'{message.reference} marked {label}.')
+    return redirect(f"{reverse('console:support')}?status={back}")

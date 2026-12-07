@@ -75,6 +75,8 @@ POLICY = {
     # back-office console (Task 4): staff + admin; decisions need confirm=1 (refunds/test_console.py)
     'console:home': STAFF,
     'console:support': STAFF,
+    # customer message status (new / in progress / closed): staff + admin, POST only
+    'console:support_status': STAFF,
     'products:staff_list': STAFF,
     'refunds:staff_queue': STAFF,
     'refunds:staff_detail': STAFF,
@@ -118,7 +120,7 @@ POST_ONLY = {'accounts:logout', 'accounts:address_delete', 'cart:add', 'cart:upd
              'orders:staff_mark_shipped', 'chatbot:stream', 'chatbot:consent', 'assistant:ask', 'refunds:cancel',
              'refunds:staff_approve', 'refunds:staff_undo', 'refunds:staff_decline',
              'refunds:staff_complete', 'refunds:staff_bulk', 'refunds:staff_bulk_undo',
-             'refunds:staff_assist', 'refunds:flag_review'}
+             'refunds:staff_assist', 'refunds:flag_review', 'console:support_status'}
 
 LOGIN_URL = reverse('accounts:login')
 
@@ -202,6 +204,7 @@ class UrlGuardTests(TestCase):
             'refunds:staff_decline': [999999],
             'refunds:staff_complete': [999999],
             'refunds:flag_review': [999999],
+            'console:support_status': [999999],
             'analytics:export': ['overview'],
             'analytics:set_price': [self.product.pk],
         }.get(name, [])

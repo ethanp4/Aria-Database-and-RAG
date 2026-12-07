@@ -31,6 +31,16 @@
             <p class="console-muted mb-0">{{ m.name }} · <a href="mailto:{{ m.email }}">{{ m.email }}</a> · {{ m.created_at|date:"M j, H:i" }}{% if m.account_id %} · Customer account{% else %} · Guest{% endif %}
                 {% if m.order %} · Order <a href="{% url 'orders:staff_detail' m.order_id %}">{{ m.order.reference }}</a>{% elif m.order_reference %} · Typed order number “{{ m.order_reference }}” (not linked){% endif %}</p>
             <p class="message-list__body mb-0">{{ m.body|linebreaksbr }}</p>
+            <div class="console-card__actions">
+                {% if m.status_changed_by %}<p class="console-muted mb-0">{{ m.get_status_display }} by {{ m.status_changed_by.username }} · {{ m.status_changed_at|date:"M j, H:i" }}</p>{% endif %}
+                <form method="post" action="{% url 'console:support_status' m.message_id %}" class="console-actions console-actions--row">
+                    {% csrf_token %}
+                    <input type="hidden" name="return_status" value="{{ status }}">
+                    {% if m.status == 'new' %}<button type="submit" name="status" value="in_progress" class="btn btn-secondary">Mark in progress</button>{% endif %}
+                    {% if m.status != 'closed' %}<button type="submit" name="status" value="closed" class="btn btn-secondary">Close<span class="visually-hidden"> {{ m.reference }}</span></button>
+                    {% else %}<button type="submit" name="status" value="in_progress" class="btn btn-secondary">Reopen<span class="visually-hidden"> {{ m.reference }}</span></button>{% endif %}
+                </form>
+            </div>
         </li>
         {% endfor %}
     </ul>
