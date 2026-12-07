@@ -234,6 +234,13 @@ class ConsoleOrderTests(TestCase):
         from django.utils.html import escape
         self.assertContains(first, f'?{escape(link)}&amp;after={first.context["next_cursor"]}')
 
+    def test_a_cursor_past_the_end_offers_the_first_page(self):
+        self._orders_at(3)
+        response = self._page(status='CONFIRMED', after='1-1')     # older than every order
+        self.assertEqual(list(response.context['rows']), [])
+        self.assertContains(response, 'Back to first page')
+        self.assertContains(response, 'href="?status=CONFIRMED"')
+
     def test_a_bad_cursor_shows_the_first_page(self):
         expected = self._orders_at(3)
         for bad in ('x', '123', '1-2-3', '-5-1', '99999999999999999999-1'):

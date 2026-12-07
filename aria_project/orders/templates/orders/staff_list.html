@@ -100,9 +100,15 @@
     {% endif %}
     {% else %}
     <section class="console-state">
+        {% if paged %}
+        <h2 class="h3">No more orders</h2>
+        <p>Nothing is left past this point with these filters.</p>
+        <p class="console-state__actions"><a class="btn btn-secondary" href="?{{ query }}">Back to first page</a></p>
+        {% else %}
         <h2 class="h3">No orders match</h2>
         <p>Try another search, status, payment or date range.</p>
-        {% if query %}<p class="console-state__actions"><a class="btn btn-secondary" href="{% url 'orders:staff_list' %}">Clear filters</a></p>{% endif %}
+        {% endif %}
+        {% if query and not paged %}<p class="console-state__actions"><a class="btn btn-secondary" href="{% url 'orders:staff_list' %}">Clear filters</a></p>{% endif %}
     </section>
     {% endif %}
 </div>

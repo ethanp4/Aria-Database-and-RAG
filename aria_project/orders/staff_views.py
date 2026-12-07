@@ -198,7 +198,7 @@ def staff_list_view(request):
         params.pop(key, None)
     return render(request, 'orders/staff_list.html', {
         'rows': rows, 'form': form, 'query': params.urlencode(),
-        'has_next': has_next, 'has_prev': has_prev,
+        'has_next': has_next, 'has_prev': has_prev, 'paged': not first_page,
         'next_cursor': _cursor(rows[-1]) if has_next else '',
         'prev_cursor': _cursor(rows[0]) if has_prev and rows else '',
         'total': total, 'capped': capped, 'loaded_at': timezone.now(),
