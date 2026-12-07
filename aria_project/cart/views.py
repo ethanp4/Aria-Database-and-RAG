@@ -3,7 +3,7 @@ import uuid
 
 from django.contrib import messages
 from django.core.exceptions import ValidationError
-from django.http import Http404
+from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_http_methods, require_POST
@@ -50,15 +50,28 @@ def cart_detail_view(request):
     })
 
 
+def _wants_json(request):
+    # Ask Aria's approve / undo buttons (static/js/ask-aria.js) post the same form with
+    # Accept: application/json and read the result instead of following a redirect
+    return request.headers.get('Accept', '').startswith('application/json')
+
+
 @customer_or_guest
 @require_POST
 def cart_add_view(request, product_id):
     product = get_object_or_404(Product, pk=product_id, is_active=True)
     form = AddToCartForm(request.POST)
     if form.is_valid():
-        Cart(request).add(product.pk, form.cleaned_data['quantity'])
+        cart = Cart(request)
+        previous = cart.quantity_of(product.pk)
+        cart.add(product.pk, form.cleaned_data['quantity'])
+        if _wants_json(request):
+            return JsonResponse({'product_id': product.pk, 'name': product.name, 'previous': previous,
+                                 'quantity': cart.quantity_of(product.pk), 'cart_count': cart.count()})
         messages.success(request, f'{product.name} was added to your cart.')
     else:
+        if _wants_json(request):
+            return JsonResponse({'error': 'Please enter a quantity between 1 and 99.'}, status=400)
         messages.error(request, 'Please enter a quantity between 1 and 99.')
     return redirect('products:detail', product_id=product.pk)
 
@@ -67,6 +80,15 @@ def cart_add_view(request, product_id):
 @require_POST
 def cart_update_view(request, product_id):
     form = UpdateCartForm(request.POST)
+    if form.is_valid() and _wants_json(request):
+        # Ask Aria undo: set the quantity back; no flash message or "removed" banner
+        qty = form.cleaned_data['quantity']
+        if qty > 0:
+            get_object_or_404(Product, pk=product_id, is_active=True)
+        cart = Cart(request)
+        cart.set(product_id, qty)
+        return JsonResponse({'product_id': product_id, 'quantity': cart.quantity_of(product_id),
+                             'cart_count': cart.count()})
     if form.is_valid():
         qty = form.cleaned_data['quantity']
         cart = Cart(request)
@@ -86,6 +108,8 @@ def cart_update_view(request, product_id):
                 # D-04 item removed: the cart page shows "X removed" with an Undo button
                 request.session[REMOVED_KEY] = {'id': product_id, 'name': product.name, 'qty': previous}
     else:
+        if _wants_json(request):
+            return JsonResponse({'error': 'Please enter a quantity between 0 and 99.'}, status=400)
         messages.error(request, 'Please enter a quantity between 0 and 99.')
     return redirect('cart:detail')
 
