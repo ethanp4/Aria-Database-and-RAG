@@ -29,6 +29,10 @@ class ClaimDetectionTests(SimpleTestCase):
             'Done! I updated your order.',
             'I have successfully submitted the return request.',
             'I approved your refund.',
+            # B-M1: "by Aria" still counts on a done-to-you passive; "by me" always does
+            'Your refund has been processed by Aria.',
+            'Your order AR-1234 has just been cancelled by Aria for you.',
+            'The address was changed by me.',
         ):
             with self.subTest(sentence=sentence):
                 self.assertTrue(claims.claims_action(sentence))
@@ -44,6 +48,11 @@ class ClaimDetectionTests(SimpleTestCase):
             'Once we have received the item, we refund it within 5 days.',
             'Once we have issued your refund, it can take 5 days to appear [Returns and refunds].',
             'If we cancelled your order, you were not charged.',
+            # B-M1: third-person policy paraphrases that name Aria are not claims
+            'Returns are processed by Aria within 5 business days.',
+            'Orders shipped by Aria arrive in 3-5 days.',
+            'Refunds approved by Aria staff go to the original card.',
+            'We have updated our returns policy this year.',
         ):
             with self.subTest(sentence=sentence):
                 self.assertFalse(claims.claims_action(sentence))

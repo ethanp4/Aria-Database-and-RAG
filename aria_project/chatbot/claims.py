@@ -28,19 +28,27 @@ _DO = (r'refund|cancel|change|update|modify|process|issue|initiate|submit|place|
        r'remove|add|apply|credit|reverse|reschedule|edit|send|return|reimburse|void|arrange|'
        r'book|request|escalate|reset|unlock|put through|take care of|go ahead')
 _ADVERBS = r'(?:\s+(?:just|already|now|also|successfully|personally|gone ahead and|went ahead and|been able to))*'
+# "... our returns policy / our terms / our FAQ": a change to Aria's own documents, not to the user's things
+_OUR_DOCS = (r'(?!\s+our\s+(?:\w+\s+){0,2}?(?:polic(?:y|ies)|terms|guides?|faqs?|website|site|pages?|'
+             r'hours|documents?|prices|catalogue|catalog)\b)')
 
 # case-insensitive: a model writing "i have refunded ..." is making the same claim
 _CLAIMS = (
     # "I have refunded", "I've cancelled", "I just processed", "I went ahead and changed", "I updated"
     re.compile(r"\bI(?:\s*['’]ve|\s+have|\s+had)?" + _ADVERBS + r'\s+(?:' + _DONE + r')\b', re.I),
-    # "we have issued", "we've cancelled", "we just refunded" (simple "we refund ..." is policy talk)
+    # "we have issued", "we've cancelled", "we just refunded" (simple "we refund ..." is policy talk,
+    # and so is "we have updated our returns policy")
     re.compile(r"\bwe(?:\s*['’]ve|\s+have|\s+just|\s+went ahead and|\s+have gone ahead and)" + _ADVERBS
-               + r'\s+(?:' + _DONE + r')\b', re.I),
+               + r'\s+(?:' + _DONE + r')\b' + _OUR_DOCS, re.I),
     # "I'll cancel", "I will refund", "I'm going to change", "let me cancel"
     re.compile(r"\b(?:I\s*['’]ll|I\s+will|I\s*['’]m\s+going\s+to|I\s+am\s+going\s+to|let\s+me)"
                r"(?:\s+(?:now|just|also|go ahead and|right away))*\s+(?:" + _DO + r')\b', re.I),
-    # "... has been cancelled by me / by Aria"
-    re.compile(r'\b(?:' + _DONE + r")\s+(?:\w+\s+){0,3}?by\s+(?:me|Aria)\b(?!['’]s)", re.I),
+    # "... cancelled by me"
+    re.compile(r'\b(?:' + _DONE + r")\s+(?:\w+\s+){0,3}?by\s+me\b", re.I),
+    # "... has been cancelled by Aria": only a done-to-you perfect passive. "Returns are processed by
+    # Aria within 5 days", "Orders shipped by Aria arrive ..." and "approved by Aria staff" are policy
+    re.compile(r'\b(?:has|have)\s+(?:\w+\s+)?been\s+(?:' + _DONE + r")\s+(?:\w+\s+){0,3}?by\s+Aria\b"
+               r"(?!['’]s)(?!\s+(?:staff|team|support|agents?|people|employees)\b)", re.I),
 )
 # a claim word right after one of these is a condition or a description of policy, not a claim
 _CONDITION = re.compile(r'\b(?:once|when|after|if|until|before|as soon as|unless|whenever)\s+$', re.I)
