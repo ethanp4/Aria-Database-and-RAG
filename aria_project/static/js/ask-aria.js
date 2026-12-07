@@ -178,7 +178,12 @@
       body: body
     }).then(function (response) {
       return response.json().catch(function () { return {}; }).then(function (json) {
-        if (!response.ok) { throw new Error(json.error || 'request failed'); }
+        if (!response.ok) {
+          var error = new Error(json.error || 'request failed');
+          error.status = response.status;
+          error.body = json;
+          throw error;
+        }
         return json;
       });
     });
@@ -484,7 +489,8 @@
     var remaining = UNDO_SECONDS;
     var undo = button('Undo · ' + remaining + ' s remaining', 'btn btn-primary', function () { revert(); });
     row.appendChild(undo);
-    row.appendChild(link('View cart', data.cartUrl, 'btn btn-secondary'));
+    var cartLink = link('View cart', data.cartUrl, 'btn btn-secondary');
+    row.appendChild(cartLink);
     spokenReply(li, 'Added. You can undo for thirty seconds.');
     announce('Added one ' + result.name + '. Undo available. ' + UNDO_SECONDS + ' seconds remaining.');
 
@@ -493,26 +499,45 @@
       fill.style.transform = 'scaleX(' + Math.max(remaining, 0) / UNDO_SECONDS + ')';
       if (remaining === 10) { announce('10 seconds left to undo.'); }
       if (remaining > 0) { undo.textContent = 'Undo · ' + remaining + ' s remaining'; return; }
+      // the window ends for good: no later "remove" that could wipe cart changes made since
       window.clearInterval(timer);
       timerHeading.textContent = 'Undo window ended';
-      help.textContent = 'You can still remove the item from your cart';
-      undo.textContent = 'Remove item';
-      undo.className = 'btn btn-secondary';
+      bar.remove();
+      help.textContent = 'The item stays in your cart';
+      cartLink.textContent = 'Added — view cart';
+      undo.remove();
+      cartLink.className = 'btn btn-primary';
       spokenReply(li, 'Your cart has the item.');
-      announce('Quick undo window ended. Item remains in cart. Remove item available.');
+      announce('Undo window ended. The item stays in your cart. View cart to change it.');
     }, 1000);
 
     function revert() {
       undo.disabled = true;
       window.clearInterval(timer);
-      postForm(urlFor(data.cartUpdateUrl, result.product_id), { quantity: result.previous }).then(function (back) {
+      // expected: the quantity our Add left; the server refuses (409) if the cart changed since
+      postForm(urlFor(data.cartUpdateUrl, result.product_id),
+        { quantity: result.previous, expected: result.quantity }).then(function (back) {
         updateCartBadge(back.cart_count);
         var done = panelIn(li);
         heading(done, 'Cart updated', 'Removed from your cart', 'Your cart is back to how it was');
         done.appendChild(card(result.name, ['In your cart: ' + result.quantity + ' → ' + back.quantity]));
         spokenReply(li, 'Removed. Your cart is back to how it was.');
         announce('Removed ' + result.name + ' from your cart.');
-      }).catch(function () {
+      }).catch(function (error) {
+        if (error && error.status === 409) {
+          if (error.body && typeof error.body.cart_count === 'number') { updateCartBadge(error.body.cart_count); }
+          var changed = panelIn(li);
+          heading(changed, 'Cart unchanged', 'Your cart changed', 'Nothing was undone');
+          changed.appendChild(card(result.name, ['Your cart was changed somewhere else since you added this, '
+            + 'so Aria didn’t undo anything. Check your cart to make changes.'], 'warning'));
+          var row2 = actions(changed);
+          var view = link('View cart', data.cartUrl, 'btn btn-primary');
+          row2.appendChild(view);
+          spokenReply(li, 'Your cart changed, so nothing was undone. Please check your cart.');
+          announce('Your cart changed since you added this. Nothing was undone. View cart to make changes.');
+          view.focus();
+          return;
+        }
         undo.disabled = false;
         setStatus('Couldn’t undo. Open your cart to remove the item.');
       });
@@ -674,7 +699,7 @@
     state.controller = new AbortController();
     setBusy(true);
     var refine = state.consent;
-    var answer = null, worded = null, policy = false;
+    var answer = null, policy = false;
 
     function onEvent(name, payload) {
       if (name === 'facts') {
@@ -682,9 +707,10 @@
         if (answer.kind === 'policy') { policy = true; return; }
         renderAnswer(li, answer, question, { deferSpeech: refine && answer.refine });
       } else if (name === 'phrasing') {
-        worded = payload;
+        // the model's wording is only ever this labelled card; the headline and the spoken
+        // line stay the deterministic answer (a checked model line can still be wrong)
         li.insertBefore(card('In plain words · worded by ' + data.providerLabel + ' from the facts above',
-          [payload.explanation].filter(Boolean), 'ai'), li.querySelector('.ask-actions'));
+          [payload.text].filter(Boolean), 'ai'), li.querySelector('.ask-actions'));
       } else if (name === 'phrasing_unavailable') {
         li.insertBefore(card('AI wording unavailable', [payload.reason === 'unchecked'
           ? 'The AI wording didn’t match the catalogue facts, so it isn’t shown. The facts above come straight from the catalogue.'
@@ -710,7 +736,7 @@
           if (!state.signedIn) { modelDown(li, question); return; }
           return runPolicy(li, question);
         }
-        if (refine && answer.refine) { spokenReply(li, worded ? worded.spoken : answer.spoken); }
+        if (refine && answer.refine) { spokenReply(li, answer.spoken); }
       });
     }).catch(function (error) {
       if (error && error.name === 'AbortError') { stopped(li, question); } else { modelDown(li, question); }

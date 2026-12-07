@@ -2,8 +2,10 @@
 
 POST assistant:ask  JSON {message, product_id?, refine?} -> text/event-stream:
     facts {answer}                       always first: the deterministic answer (answers.compose)
-    phrasing {spoken, explanation}       refine requested, consent given, model output checked
-    phrasing_unavailable {reason}        model down, or its wording failed the number check
+    phrasing {text}                      refine requested, consent given, model output checked;
+                                         shown only in the "In plain words" card: the headline and
+                                         spoken line always stay the deterministic answer
+    phrasing_unavailable {reason}        model down, or its wording failed the facts check
     consent_required {provider}          refine requested without consent: nothing was sent
     done {}
 
@@ -55,7 +57,7 @@ def _stream(answer, question, refine, consented):
             else:
                 reason = 'unchecked'
             if worded:
-                yield _sse('phrasing', worded)
+                yield _sse('phrasing', {'text': f"{worded['spoken']} {worded['explanation']}".strip()})
             else:
                 yield _sse('phrasing_unavailable', {'reason': reason})
     yield _sse('done', {})

@@ -23,6 +23,11 @@ class UpdateCartForm(forms.Form):
     )
 
 
+class ExpectedQuantityForm(forms.Form):
+    """Ask Aria undo: the quantity the page expects the cart line to have right now."""
+    expected = forms.IntegerField(min_value=0, max_value=MAX_QUANTITY)
+
+
 def _text(autocomplete):
     return forms.TextInput(attrs={'class': 'form-control', 'autocomplete': autocomplete})
 

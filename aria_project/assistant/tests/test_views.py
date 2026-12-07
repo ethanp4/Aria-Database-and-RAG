@@ -7,7 +7,7 @@ from unittest import mock
 
 from django.core.cache import cache
 from django.db import connection
-from django.test import TestCase, override_settings
+from django.test import Client, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
@@ -135,6 +135,11 @@ class CatalogueAnswerTests(AssistantTestCase):
         self.assertEqual(lines[0], 'Sizes in stock: S (in stock), M (in stock)')
         self.assertEqual(lines[1], 'Price: $649.00 CAD')
 
+    def test_family_price_uses_the_product_currency(self):
+        Product.objects.filter(pk__in=[p.pk for p in self.bcds.values()]).update(currency='USD')
+        lines = answer_of(ask(self.client, 'Which BCDs are in stock?'))['cards'][0]['lines']
+        self.assertEqual(lines[1], 'Price: $649.00 USD')
+
     def test_compatibility(self):
         reg = product('REG-1', 'Balanced regulator first stage', attributes={'connection': 'DIN'})
         answer = answer_of(ask(self.client, 'Will the first stage regulator fit a yoke valve?'))
@@ -240,8 +245,9 @@ class ConsentAndPhrasingTests(AssistantTestCase):
         provider = FakeProvider('SPOKEN: Medium-Tall fits you.\nEXPLANATION: The 175–183 cm row matches.')
         with mock.patch.object(phrasing, 'get_chat_provider', return_value=provider):
             parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
-        self.assertEqual(parsed[1], ('phrasing', {'spoken': 'Medium-Tall fits you.',
-                                                  'explanation': 'The 175–183 cm row matches.'}))
+        self.assertEqual(parsed[1], ('phrasing', {'text': 'Medium-Tall fits you. The 175–183 cm row matches.'}))
+        # the model's line never replaces the deterministic headline or spoken line
+        self.assertEqual(parsed[0][1]['answer']['spoken'], 'Medium-Tall fits. The chart and product link are below.')
         prompt = provider.calls[0]['messages'][0]['content']
         self.assertIn('<facts>', prompt)
         self.assertIn('Pacific 7 mm wetsuit — MT', prompt)
@@ -257,6 +263,43 @@ class ConsentAndPhrasingTests(AssistantTestCase):
                 parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
                 self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'unchecked'}))
                 self.assertEqual(parsed[0][1]['answer']['title'], 'Medium-Tall is the chart match')
+
+    def check(self, output, question, **extra):
+        answer = answer_of(ask(self.client, question, **extra))
+        return phrasing.check(output, phrasing.facts_text(answer), question)
+
+    def test_a_size_label_not_in_the_facts_is_discarded(self):
+        self.assertIsNotNone(self.check('SPOKEN: Medium-Tall fits you.\nEXPLANATION: That row matches.',
+                                        FIGMA_QUESTION))
+        for output in ('SPOKEN: Large fits you.\nEXPLANATION: That row matches.',
+                       'SPOKEN: Medium-Tall fits.\nEXPLANATION: XL fits you too.'):
+            with self.subTest(output=output):
+                self.assertIsNone(self.check(output, FIGMA_QUESTION))
+
+    def test_a_stock_verdict_not_in_the_facts_is_discarded(self):
+        product('MASK-9', 'Low-volume mask', stock=0)
+        self.assertIsNotNone(self.check("SPOKEN: It's out of stock right now.\nEXPLANATION: Sorry.",
+                                        'Is the low-volume mask in stock?'))
+        self.assertIsNone(self.check("SPOKEN: It's in stock.\nEXPLANATION: Order today.",
+                                     'Is the low-volume mask in stock?'))
+        self.assertIsNone(self.check('SPOKEN: You can buy it now.\nEXPLANATION: Ready to ship.',
+                                     'Is the low-volume mask in stock?'))  # drops "out of stock"
+
+    def test_a_compatibility_verdict_that_drops_the_adapter_is_discarded(self):
+        product('REG-1', 'Balanced regulator first stage', attributes={'connection': 'DIN'})
+        question = 'Will the first stage regulator fit a yoke valve?'
+        self.assertIsNotNone(self.check('SPOKEN: You need a DIN-to-yoke adapter.\nEXPLANATION: See the facts.',
+                                        question))
+        self.assertIsNone(self.check('SPOKEN: Yes, it fits a yoke valve.\nEXPLANATION: Just screw it on.', question))
+        self.assertIsNone(self.check("SPOKEN: It's compatible.\nEXPLANATION: No extra parts.", question))
+
+    def test_a_rejected_wording_never_reaches_the_page(self):
+        self.give_consent()
+        with mock.patch.object(phrasing, 'get_chat_provider',
+                               return_value=FakeProvider('SPOKEN: Large fits you.\nEXPLANATION: Easy.')):
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'unchecked'}))
+        self.assertNotIn('Large fits', json.dumps(parsed))
 
     def test_model_down_keeps_the_facts(self):
         self.give_consent()
@@ -300,6 +343,10 @@ class NoWritePathTests(AssistantTestCase):
         for forbidden in ('.save(', '.create(', '.update(', '.delete(', 'select_for_update', 'bulk_',
                           'get_or_create', 'Cart(', 'transaction.'):
             self.assertNotIn(forbidden, source, forbidden)
+
+    def test_csrf_is_required(self):
+        client = Client(enforce_csrf_checks=True)
+        self.assertEqual(ask(client, FIGMA_QUESTION).status_code, 403)
 
     def test_only_post_and_bad_bodies(self):
         self.assertEqual(self.client.get(ASK).status_code, 405)

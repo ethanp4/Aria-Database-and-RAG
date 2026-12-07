@@ -1,5 +1,7 @@
 from decimal import Decimal
+from pathlib import Path
 
+from django.conf import settings
 from django.test import Client, TestCase
 from django.urls import reverse
 
@@ -82,6 +84,15 @@ class AskAriaPageTests(TestCase):
 
 class AskAriaShoppingPageTests(TestCase):
     """Task 8 entry points, consent state and the "can't check" list (Figma 2104:26)."""
+
+    def test_page_script_keeps_the_facts_spoken_and_guards_undo(self):
+        # no JS test runner here: pin the two review fixes in the script source
+        source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+        self.assertIn('spokenReply(li, answer.spoken)', source)
+        self.assertNotIn('worded.spoken', source)
+        self.assertIn('expected: result.quantity', source)
+        self.assertIn('error.status === 409', source)
+        self.assertNotIn('Remove item', source)
 
     def test_feature_card_lists_what_aria_cannot_check(self):
         response = self.client.get(ASK)

@@ -19,7 +19,7 @@ from payments.test_cards import TEST_CARDS
 from products.models import Product
 
 from .cart import Cart
-from .forms import AddToCartForm, CheckoutForm, UpdateCartForm
+from .forms import AddToCartForm, CheckoutForm, ExpectedQuantityForm, UpdateCartForm
 
 logger = logging.getLogger(__name__)
 
@@ -80,12 +80,22 @@ def cart_add_view(request, product_id):
 @require_POST
 def cart_update_view(request, product_id):
     form = UpdateCartForm(request.POST)
-    if form.is_valid() and _wants_json(request):
-        # Ask Aria undo: set the quantity back; no flash message or "removed" banner
+    if _wants_json(request):
+        # Ask Aria undo: set the quantity back; no flash message or "removed" banner. The page
+        # sends the quantity it expects the line to have now (what its Add left); if the cart
+        # changed since (another tab, the cart page), nothing is changed and it gets a 409.
+        expected = ExpectedQuantityForm(request.POST)
+        if not form.is_valid() or not expected.is_valid():
+            return JsonResponse({'error': 'Please enter a quantity between 0 and 99.'}, status=400)
         qty = form.cleaned_data['quantity']
         if qty > 0:
             get_object_or_404(Product, pk=product_id, is_active=True)
         cart = Cart(request)
+        current = cart.quantity_of(product_id)
+        if current != expected.cleaned_data['expected']:
+            return JsonResponse({'error': 'Your cart changed since then, so nothing was undone.',
+                                 'product_id': product_id, 'quantity': current, 'cart_count': cart.count()},
+                                status=409)
         cart.set(product_id, qty)
         return JsonResponse({'product_id': product_id, 'quantity': cart.quantity_of(product_id),
                              'cart_count': cart.count()})
