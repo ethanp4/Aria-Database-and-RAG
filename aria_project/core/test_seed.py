@@ -100,6 +100,15 @@ class SeedBusinessTests(TransactionTestCase):
                 self.assertFalse(InventoryMovement.objects.filter(
                     reference_order=refund.order, reason='REFUND').exists())
 
+    def test_reset_reports_a_default_account_skipped_for_a_weak_password(self):
+        env = {'DEFAULT_ADMIN_USERNAME': 'rootadmin', 'DEFAULT_ADMIN_PASSWORD': 'password1',
+               'DEFAULT_STAFF_USERNAME': '', 'DEFAULT_STAFF_PASSWORD': ''}
+        with mock.patch.dict('os.environ', env):
+            output = seed('--reset', '--i-know-this-is-dev')
+        summary = output.split('Seeded in')[1]
+        self.assertIn('default admin account "rootadmin" was NOT created', summary)
+        self.assertFalse(Account.objects.filter(username='rootadmin').exists())
+
     def test_is_deterministic_for_a_seed(self):
         seed()
         first = self._fingerprint()

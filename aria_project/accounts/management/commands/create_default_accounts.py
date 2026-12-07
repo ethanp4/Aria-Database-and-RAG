@@ -23,8 +23,11 @@ class Command(BaseCommand):
         'AUTH_PASSWORD_VALIDATORS is refused (the account is not created).'
     )
 
+    refused = ()  # (username, role) pairs skipped because the password failed the validators
+
     @transaction.atomic
     def handle(self, *args, **options):
+        self.refused = []
         for role, prefix in DEFAULT_ACCOUNTS:
             #login lowercases usernames, so store them lowercase too
             username = os.environ.get(f'{prefix}_USERNAME', '').strip().lower()
@@ -41,10 +44,12 @@ class Command(BaseCommand):
                 try:
                     validate_password(password, user=Account(username=username))
                 except ValidationError as error:
-                    self.stderr.write(self.style.ERROR(
-                        f'Refusing to create default {role} account "{username}": {" ".join(error.messages)} '
-                        f'Set a stronger {prefix}_PASSWORD in .env.'
-                    ))
+                    message = (f'Refusing to create default {role} account "{username}": '
+                               f'{" ".join(error.messages)} Set a stronger {prefix}_PASSWORD in .env.')
+                    # on both streams: stderr alone is easy to miss in container startup logs
+                    self.stderr.write(self.style.ERROR(message))
+                    self.stdout.write(self.style.ERROR(f'WARNING: {message} The account was NOT created.'))
+                    self.refused.append((username, role))
                     continue
 
             account, was_created = Account.objects.get_or_create(

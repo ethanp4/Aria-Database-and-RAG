@@ -25,6 +25,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
 from django.utils import timezone
 
+from accounts.management.commands.create_default_accounts import Command as CreateDefaultAccounts
 from accounts.models import Account
 from core.seed.generate import Seeder
 from core.seed.verify import verify
@@ -138,7 +139,9 @@ class Command(BaseCommand):
             cursor.execute(f'DELETE FROM {connection.ops.quote_name(Session._meta.db_table)}')
         self.stdout.write(f'reset: emptied {len(tables)} tables and signed everyone out')
         # restore the .env default admin/staff logins (no-op when they are not configured)
-        call_command('create_default_accounts', stdout=self.stdout)
+        defaults = CreateDefaultAccounts(stdout=self.stdout, stderr=self.stderr)
+        call_command(defaults)
+        self._skipped_defaults = list(defaults.refused)
 
     def _report(self, counts, summary, seconds):
         w = self.stdout.write
@@ -148,6 +151,10 @@ class Command(BaseCommand):
         w('  orders by status: ' + ', '.join(f'{k} {v:,}' for k, v in summary['orders_by_status'].items()))
         w('  refunds by status: ' + ', '.join(f'{k} {v:,}' for k, v in summary['refunds_by_status'].items()))
         w(f'  accounts in database: {Account.objects.count():,}')
+        for username, role in getattr(self, '_skipped_defaults', ()):
+            w(self.style.ERROR(
+                f'  WARNING: default {role} account "{username}" was NOT created: its password in .env '
+                f'does not pass the password validators. Set a stronger DEFAULT_{role.upper()}_PASSWORD.'))
         w('  sign in as (customers: --password / SAMPLE_ACCOUNT_PASSWORD; staff and admins: --staff-password):')
         for role, username in sorted(summary['sample_logins'].items()):
             w(f'    {role:<26} {username}')

@@ -75,6 +75,14 @@ class CreateDefaultAccountsTests(TestCase):
         # the staff account with a strong password is still created
         self.assertTrue(Account.objects.filter(username='test_staff').exists())
 
+    def test_weak_password_warning_is_also_on_stdout(self):
+        out = StringIO()
+        with patch.dict('os.environ', {**dict.fromkeys(DEFAULT_ENV, ''), **DEFAULT_ENV,
+                                       'DEFAULT_ADMIN_PASSWORD': 'password1'}):
+            call_command('create_default_accounts', stdout=out, stderr=StringIO())
+        self.assertIn('WARNING: Refusing to create default admin account', out.getvalue())
+        self.assertIn('NOT created', out.getvalue())
+
     def test_default_admin_can_log_in(self):
         run_command(DEFAULT_ENV)
 
