@@ -708,8 +708,11 @@ def retry_payout(refund, actor, expected_version, gateway=None):
         r = _lock_declined(refund, actor, expected_version)
         r.payout_attempt += 1
         r.status = Refund.Status.APPROVED
+        # the payout marker is set in the same commit, so even if complete() stops before it
+        # writes its own, this is never a plain approved refund staff could undo or treat as fresh
+        r.payout_attempted_at = timezone.now()
         r.version += 1
-        r.save(update_fields=['payout_attempt', 'status', 'version', 'updated_at'])
+        r.save(update_fields=['payout_attempt', 'status', 'payout_attempted_at', 'version', 'updated_at'])
         _event(r, actor, RefundEvent.Action.PAYOUT_RETRIED, Refund.Status.PAYOUT_DECLINED,
                note=f'Attempt {r.payout_attempt}')
     logger.info('refund payout retried: refund=%s attempt=%s actor=%s', r.pk, r.payout_attempt, actor.pk)

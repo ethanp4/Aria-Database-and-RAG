@@ -3,6 +3,7 @@ import re
 import uuid
 from datetime import timedelta
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.core.exceptions import PermissionDenied
 from django.db import IntegrityError, connection, transaction
@@ -20,7 +21,7 @@ from refunds.models import (
     CUSTOMER_FIELDS, AppendOnlyError, DuplicateRefundFlag, Refund, RefundEvent, RefundItem,
 )
 from refunds.services import (
-    DuplicateRefund, InvalidRefund, InvalidTransition, RefundGatewayError, StaleRefund,
+    DuplicateRefund, InvalidRefund, InvalidTransition, PayoutPending, RefundGatewayError, StaleRefund,
 )
 
 
@@ -653,6 +654,19 @@ class DeclinedPayoutTests(RefundTestBase):
         done = services.complete(r, self.staff, gateway=self.gw)
         self.assertEqual(done.status, 'refunded')
         self.assertEqual(self.gw.calls, [('refund', f'refund-{r.idempotency_key}-a2')])
+
+    def test_retry_marks_the_payout_in_the_attempt_commit_even_if_complete_stops_early(self):
+        r = self.declined()
+        self.assertIsNone(r.payout_attempted_at)
+        with patch.object(services, 'complete', side_effect=RuntimeError('stopped early')):
+            with self.assertRaises(RuntimeError):
+                services.retry_payout(r, self.admin, r.version, gateway=self.gw)
+        r.refresh_from_db()
+        self.assertEqual((r.status, r.payout_attempt), ('approved', 2))
+        # not a plain approved refund: staff cannot undo or treat it as fresh
+        self.assertIsNotNone(r.payout_attempted_at)
+        with self.assertRaises(PayoutPending):
+            services.undo_approval(r, self.staff, r.version)
 
     def test_admin_records_a_refund_made_outside_aria(self):
         r = self.declined({self.mask.pk: 2, self.fins.pk: 1})
