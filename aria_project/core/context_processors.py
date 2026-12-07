@@ -13,6 +13,36 @@ CONSOLE_TABS = (
 )
 
 
+# help bar (templates/base.html, Figma 2325:340): where the shopper is, by view name.
+# Unlisted views fall back to the site name; a template can override {% block help_location %}.
+HELP_LOCATIONS = {
+    'core:home': 'Home',
+    'core:contact': 'Contact staff',
+    'core:contact_sent': 'Contact staff',
+    'core:help': 'Help',
+    'products:browse': 'Shop',
+    'products:detail': 'Product',
+    'cart:detail': 'Cart',
+    'cart:checkout': 'Checkout',
+    'orders:history': 'My orders',
+    'orders:detail': 'Order',
+    'orders:guest_detail': 'Order',
+    'orders:lookup': 'Find my order',
+    'refunds:request': 'Request a refund',
+    'refunds:detail': 'Refund',
+    'accounts:login': 'Sign in',
+    'accounts:register': 'Create account',
+    'accounts:update_profile': 'Profile',
+    'accounts:verify_email': 'Verify email',
+    'accounts:resend_verification': 'Verify email',
+    'accounts:address_list': 'Addresses',
+    'accounts:address_create': 'Addresses',
+    'accounts:address_edit': 'Addresses',
+    'accounts:address_delete': 'Addresses',
+    'chat:ask': 'Ask Aria',
+}
+
+
 def _console_tab(view_name):
     for prefix, tab in CONSOLE_TABS:
         if view_name.startswith(prefix):
@@ -36,4 +66,5 @@ def site_nav(request):
         'current_view': view_name,
         'console_tab': '' if shopper else _console_tab(view_name),
         'viewer_name': account.username if account is not None else '',
+        'help_location': HELP_LOCATIONS.get(view_name, 'Aria') if shopper else '',
     }

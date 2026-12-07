@@ -449,6 +449,36 @@ body:has(> .ask-aria-fab) > .aria-footer { padding-bottom: calc(24px + 52px + 24
 .text-action { display: flex; align-items: center; min-height: var(--tap); font-weight: 500; color: var(--color-brand-primary); text-decoration: none; }
 .text-action:hover { text-decoration: underline; }
 
+/* ---------- help bar + Help button (Figma 2325:340, component 2324:70) ---------- */
+/* Same place on every storefront screen: under the nav, location left, Help right.
+   Current=No: surface + control border, brand icon. Current=Yes (aria-current): brand fill. */
+.aria-helpbar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px var(--page-gutter);
+  background: var(--color-bg-page); border-bottom: 1px solid var(--color-border-default);
+}
+.aria-helpbar__location {
+  flex: 1 1 auto; min-width: 0; margin: 0;
+  font-size: var(--text-body-sm); line-height: 1.5; color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.aria-helpbtn {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px;
+  min-height: var(--tap); padding: 10px 14px 10px 12px; border-radius: var(--radius-sm);
+  background: var(--color-bg-surface); border: 1px solid var(--color-border-control);
+  color: var(--color-text-primary); font-size: var(--text-body-sm); font-weight: 500; line-height: 1.5;
+  text-decoration: none;
+}
+.aria-helpbtn img { flex: 0 0 20px; width: 20px; height: 20px; color: var(--color-brand-primary); }
+.aria-helpbtn:hover { background: var(--color-brand-subtle); color: var(--color-text-primary); }
+.aria-helpbtn[aria-current="page"] {
+  background: var(--color-brand-primary); border-color: var(--color-brand-primary); color: var(--color-text-on-brand);
+}
+.aria-helpbtn[aria-current="page"] img { color: var(--color-text-on-brand); }
+.aria-helpbtn[aria-current="page"]:hover {
+  background: var(--color-brand-primary-hover); border-color: var(--color-brand-primary-hover); color: var(--color-text-on-brand);
+}
+
 /* ---------- cards ---------- */
 .card, .aria-card {
   --bs-card-bg: var(--color-bg-surface);
@@ -685,6 +715,7 @@ body:has(> .ask-aria-fab) > .aria-footer { padding-bottom: calc(24px + 52px + 24
   img[src*="/icons/circle-check."] { -webkit-mask-image: url("../img/icons/circle-check.svg"); mask-image: url("../img/icons/circle-check.svg"); }
   img[src*="/icons/close."] { -webkit-mask-image: url("../img/icons/close.svg"); mask-image: url("../img/icons/close.svg"); }
   img[src*="/icons/info-warning."] { -webkit-mask-image: url("../img/icons/info-warning.svg"); mask-image: url("../img/icons/info-warning.svg"); }
+  img[src*="/icons/help."] { -webkit-mask-image: url("../img/icons/help.svg"); mask-image: url("../img/icons/help.svg"); }
   img[src*="/icons/info."] { -webkit-mask-image: url("../img/icons/info.svg"); mask-image: url("../img/icons/info.svg"); }
   img[src*="/icons/loader-circle."] { -webkit-mask-image: url("../img/icons/loader-circle.svg"); mask-image: url("../img/icons/loader-circle.svg"); }
   img[src*="/icons/message-circle."] { -webkit-mask-image: url("../img/icons/message-circle.svg"); mask-image: url("../img/icons/message-circle.svg"); }
