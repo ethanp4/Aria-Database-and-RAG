@@ -17,6 +17,11 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+from core.ratelimit import limit_failed_logins
+
+# the stock Django admin has its own login: limit its failures like the app's (scope 'login')
+admin.site.login = limit_failed_logins(admin.site.login)
+
 urlpatterns = [
     path('', include('core.urls')),
     path('', include('accounts.urls')),

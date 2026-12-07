@@ -1,8 +1,10 @@
 """Small fixed-window rate limiter on Django's cache (locmem by default; no new dependency).
 
-Counts attempts per client IP and per session. Use it for public forms that can be abused
-(guest order lookup, guest contact form). With several app instances the cache must be shared:
-production uses Django's DatabaseCache (settings ARIA_CACHE_BACKEND, docs/deploy.md), so every
+Counts attempts per client IP and per session, plus optional extra identities (a username, an
+account id) passed as `extra=[(kind, value), ...]`; `client=False` counts only the extras. Use it
+for anything that can be abused or is expensive (sign-in, registration, guest order lookup,
+contact form). Extra identity values are hashed into the key (any text is safe).
+With several app instances the cache must be shared: production uses Django's DatabaseCache (settings ARIA_CACHE_BACKEND, docs/deploy.md), so every
 instance counts against the same table.
 
 Client IP: REMOTE_ADDR by default. Behind a reverse proxy (Azure Container Apps, Render) set
@@ -11,11 +13,14 @@ then the entry the outermost trusted proxy appended (counted from the right, so 
 prepends are ignored). ARIA_TRUSTED_PROXY_CIDRS optionally restricts this to requests whose
 REMOTE_ADDR is one of those proxies.
 """
+import functools
+import hashlib
 import ipaddress
 import time
 
 from django.conf import settings
 from django.core.cache import cache
+from django.http import HttpResponse
 
 # scope -> (attempts allowed, window in seconds); override with settings.ARIA_RATE_LIMITS
 DEFAULT_LIMITS = {
@@ -23,6 +28,10 @@ DEFAULT_LIMITS = {
     'contact_guest': (5, 60 * 60),
     # Ask Aria shopping assistant (public catalogue questions): per session and per IP
     'assistant': (40, 10 * 60),
+    # failed sign-ins, per IP and per typed (lowercased) username; only failures count
+    'login': (10, 15 * 60),
+    # registration attempts per IP
+    'register': (10, 60 * 60),
 }
 
 
@@ -61,26 +70,35 @@ def client_ip(request):
     return _valid_ip(forwarded[-hops]) or remote
 
 
-def _keys(request, scope, window):
+def _digest(value):
+    return hashlib.sha256(str(value).encode()).hexdigest()[:32]
+
+
+def _keys(request, scope, window, extra=(), client=True):
     bucket = int(time.time() // window)
-    keys = [f'rl:{scope}:ip:{client_ip(request)}:{bucket}']
-    session_key = getattr(request, 'session', None) and request.session.session_key
-    if session_key:
-        keys.append(f'rl:{scope}:s:{session_key}:{bucket}')
+    keys = []
+    if client:
+        keys.append(f'rl:{scope}:ip:{client_ip(request)}:{bucket}')
+        session_key = getattr(request, 'session', None) and request.session.session_key
+        if session_key:
+            keys.append(f'rl:{scope}:s:{session_key}:{bucket}')
+    for kind, value in extra:
+        keys.append(f'rl:{scope}:{kind}:{_digest(value)}:{bucket}')
     return keys
 
 
-def is_limited(request, scope):
+def is_limited(request, scope, extra=(), client=True):
     """True if this client already used up its attempts for scope (does not count one)."""
     allowed, window = _limit(scope)
-    return any((cache.get(key) or 0) >= allowed for key in _keys(request, scope, window))
+    return any((cache.get(key) or 0) >= allowed
+               for key in _keys(request, scope, window, extra, client))
 
 
-def hit(request, scope):
+def hit(request, scope, extra=(), client=True):
     """Count one attempt. Returns False when the client is over the limit."""
     allowed, window = _limit(scope)
     over = False
-    for key in _keys(request, scope, window):
+    for key in _keys(request, scope, window, extra, client):
         cache.add(key, 0, timeout=window + 1)
         try:
             count = cache.incr(key)
@@ -89,3 +107,22 @@ def hit(request, scope):
             count = 1
         over = over or count > allowed
     return not over
+
+
+def limit_failed_logins(login_view):
+    """Wrap a login view that answers a failed POST with 200 and a success with a redirect
+    (the stock Django admin login): failures count against scope 'login', per IP and username."""
+    @functools.wraps(login_view)
+    def wrapper(request, *args, **kwargs):
+        if request.method != 'POST':
+            return login_view(request, *args, **kwargs)
+        identities = [('ip', client_ip(request)),
+                      ('admin-u', (request.POST.get('username') or '').strip().lower())]
+        if is_limited(request, 'login', identities, client=False):
+            return HttpResponse('Too many sign-in attempts. Please wait 15 minutes and try again.',
+                                status=429, content_type='text/plain')
+        response = login_view(request, *args, **kwargs)
+        if response.status_code != 302:
+            hit(request, 'login', identities, client=False)
+        return response
+    return wrapper
