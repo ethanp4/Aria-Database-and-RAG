@@ -103,7 +103,7 @@ class Command(BaseCommand):
                 raise CommandError('--now needs a time zone, e.g. 2026-12-06T15:00:00+00:00.')
 
         if opts['reset'] and not opts['dev_confirmed']:
-            # DEBUG defaults to True in settings, so it is no guard: always ask for the flag
+            # DEBUG is on in every development setup (.env, compose, CI), so it is no guard: always ask
             raise CommandError('--reset deletes every account, order, payment and refund. '
                                'Add --i-know-this-is-dev to confirm this is a development database.')
 

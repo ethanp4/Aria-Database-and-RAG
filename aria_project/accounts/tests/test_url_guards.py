@@ -28,6 +28,7 @@ from products.models import Category, Product
 PUBLIC = 'public'          # anyone, including staff/admin
 STOREFRONT = 'storefront'  # @customer_or_guest
 LOGIN = 'login'            # any logged-in account
+CUSTOMER = 'customer'      # @role_required(ROLE_CUSTOMER): customers only, staff/admin 403
 STAFF = 'staff'            # staff + admin
 ADMIN = 'admin'            # admin only
 ANY_POST = 'any_post'      # logout: not role gated
@@ -69,9 +70,9 @@ POLICY = {
     'orders:staff_mark_shipped': STAFF,
     # customer refund request/detail/cancel: customer-only (staff/admin 403, another
     # customer's order or refund 404)
-    'refunds:request': LOGIN,
-    'refunds:detail': LOGIN,
-    'refunds:cancel': LOGIN,
+    'refunds:request': CUSTOMER,
+    'refunds:detail': CUSTOMER,
+    'refunds:cancel': CUSTOMER,
     # back-office console (Task 4): staff + admin; decisions need confirm=1 (refunds/test_console.py)
     'console:home': STAFF,
     'console:support': STAFF,
@@ -254,6 +255,7 @@ class UrlGuardTests(TestCase):
             STOREFRONT: {'anonymous': 'allow', 'customer': 'allow', 'staff': 'forbid',
                          'admin': 'forbid'},
             LOGIN: {'anonymous': 'login', 'customer': 'allow'},
+            CUSTOMER: {'anonymous': 'login', 'customer': 'allow', 'staff': 'forbid', 'admin': 'forbid'},
             STAFF: {'anonymous': 'login', 'customer': 'forbid', 'staff': 'allow', 'admin': 'allow'},
             ADMIN: {'anonymous': 'login', 'customer': 'forbid', 'staff': 'forbid', 'admin': 'allow'},
             ANY_POST: {},
@@ -277,7 +279,7 @@ class UrlGuardTests(TestCase):
     def test_guarded_post_by_anonymous_redirects_to_login_for_every_non_public_url(self):
         # a POST must hit the same guard as a GET (no method-specific bypass)
         for name, policy in POLICY.items():
-            if policy not in (LOGIN, STAFF, ADMIN):
+            if policy not in (LOGIN, CUSTOMER, STAFF, ADMIN):
                 continue
             with self.subTest(url=name):
                 r = self.client_for(None).post(self.url_for(name), {})
@@ -289,7 +291,7 @@ class UrlGuardTests(TestCase):
                 wrong = [self.customer]
             elif policy == ADMIN:
                 wrong = [self.customer, self.staff]
-            elif policy == STOREFRONT:
+            elif policy in (STOREFRONT, CUSTOMER):
                 wrong = [self.staff, self.admin]
             else:
                 continue

@@ -43,7 +43,7 @@ Locally (from `aria_project/`):
 | `--scale 0.01` | a fraction of the scenario (1.0 = 60k customers / 120k orders). Products stay ~150 |
 | `--seed 2026` | random seed: the same seed and `--now` give the same data. Without it a random seed is used and printed (`seed: N`), so usernames are not the same on every deployment; tests use 2026 |
 | `--now 2026-12-06T15:00:00+00:00` | end of the 12-month window (default: now) |
-| `--reset` | **empties every account, product, order, payment, refund and support message** first, then signs everyone out (clears sessions) and re-creates the `.env` default admin/staff logins (`create_default_accounts`). Always needs `--i-know-this-is-dev` (DEBUG is on by default, so it is not a guard); prints the target database name and host first |
+| `--reset` | **empties every account, product, order, payment, refund and support message** first, then signs everyone out (clears sessions) and re-creates the `.env` default admin/staff logins (`create_default_accounts`). Always needs `--i-know-this-is-dev` (DEBUG is on in every development setup, so it is not a guard); prints the target database name and host first |
 | `--verify-only` | only run the invariant checks (see below) |
 
 Safety rails:
