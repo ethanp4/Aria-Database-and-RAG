@@ -35,12 +35,17 @@ services:
       - OLLAMA_BASE_URL=http://ollama:11434
       - OLLAMA_CHAT_MODEL=qwen3:4b-instruct
       - OLLAMA_EMBED_MODEL=all-minilm:l6-v2
-      # chatbot providers: ollama locally; production uses claude + fastembed (see rag/README.md)
+      # chatbot providers: ollama locally; production uses azure or claude + fastembed (see rag/README.md)
       - ARIA_LLM_PROVIDER=${ARIA_LLM_PROVIDER:-ollama}
       - ARIA_EMBED_PROVIDER=${ARIA_EMBED_PROVIDER:-ollama}
       - ARIA_CLAUDE_MODEL=${ARIA_CLAUDE_MODEL:-claude-haiku-5-5}
-      # secret: set it in .env (git-ignored) or the host environment, never in this file
+      - ARIA_AZURE_OPENAI_ENDPOINT=${ARIA_AZURE_OPENAI_ENDPOINT:-}
+      - ARIA_AZURE_OPENAI_DEPLOYMENT=${ARIA_AZURE_OPENAI_DEPLOYMENT:-aria-chat}
+      - ARIA_AZURE_OPENAI_API_VERSION=${ARIA_AZURE_OPENAI_API_VERSION:-2024-10-21}
+      - ARIA_AZURE_OPENAI_MODEL=${ARIA_AZURE_OPENAI_MODEL:-gpt-4.1-mini}
+      # secrets: set them in .env (git-ignored) or the host environment, never in this file
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
+      - ARIA_AZURE_OPENAI_API_KEY=${ARIA_AZURE_OPENAI_API_KEY:-}
     depends_on:
       db:
         condition: service_healthy
