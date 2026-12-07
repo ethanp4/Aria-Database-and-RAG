@@ -140,6 +140,7 @@ class GuestOrderViewTests(TestCase):
             self.assertContains(r, MISS)
             body = re.sub(r'name="csrfmiddlewaretoken" value="[^"]*"', '', r.content.decode())
             body = re.sub(r'value="[^"]*"', 'value=""', body)
+            body = re.sub(r'nonce="[^"]*"', 'nonce=""', body)  # the CSP nonce is per response
             bodies.append(body)
         self.assertEqual(bodies[0], bodies[1])
         self.assertEqual(bodies[0], bodies[2])

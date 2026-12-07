@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static humanize %}
+{% load static humanize aria_ui %}
 
 {% block title %}Console Home{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
@@ -44,7 +44,7 @@
             </div>
             {% if awaiting %}
             <div class="wait-bar" aria-hidden="true">
-                {% for b in buckets %}{% if b.count %}<span class="wait-bar__seg wait-bar__seg--{{ b.level }}" style="width: {{ b.pct|floatformat:2 }}%"></span>{% endif %}{% endfor %}
+                {% for b in buckets %}{% if b.count %}<span class="wait-bar__seg wait-bar__seg--{{ b.level }} {{ b.pct|floatformat:2|width_class }}"></span>{% endif %}{% endfor %}
             </div>
             {% endif %}
             <ul class="wait-legend">
@@ -58,7 +58,7 @@
             {% if oldest %}
             <p class="wait-card__ref">{{ oldest.refund.reference }} · {{ oldest.hours }} h</p>
             <div class="depth-gauge" aria-hidden="true">
-                <span class="depth-gauge__elapsed{% if oldest.overdue %} is-overdue{% endif %}" style="width: {{ oldest.gauge_pct|floatformat:2 }}%"></span>
+                <span class="depth-gauge__elapsed{% if oldest.overdue %} is-overdue{% endif %} {{ oldest.gauge_pct|floatformat:2|width_class }}"></span>
                 <span class="depth-gauge__labels"><span>0</span><span>24 h</span><span>48 h</span></span>
             </div>
             <p class="wait-card__left{% if oldest.overdue %} is-overdue{% endif %}">

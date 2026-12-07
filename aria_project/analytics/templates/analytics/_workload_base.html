@@ -2,7 +2,9 @@
 {% load static analytics_tags %}
 {# Staff refund workload shell (Figma 2183:593 / 2184:635). Tables for every chart are on the page (no admin data page for staff). #}
 {% block title %}Refund workload{% endblock %}
-{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}"><link rel="stylesheet" href="{% static 'css/analytics.css' %}">{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}"><link rel="stylesheet" href="{% static 'css/analytics.css' %}">
+{# Plotly's own styles as a stylesheet: the CSP blocks the style element it would inject (id + class tell it not to) #}
+<link rel="stylesheet" id="plotly.js-style-global" class="no-inline-styles" href="https://cdn.jsdelivr.net/npm/plotly.js@3.7.0/dist/plotly.css" integrity="sha384-8noYAlbsSUOOypNjQEGGwpmugenur+raRYLBJQtSyEfmHA3UlD9k84k9qF6diF2O" crossorigin="anonymous">{% endblock %}
 {% block content %}
 <div class="console-page">
     <header class="console-heading">

@@ -1,5 +1,5 @@
 {% extends "analytics/_base.html" %}
-{% load analytics_tags humanize %}
+{% load analytics_tags humanize aria_ui %}
 {% block scope_line %}Stock is live · sales velocity uses the last {{ velocity_days }} days · sell-through uses {{ filters.period_label }} ({{ filters.country_label }}){% endblock %}
 {% block tab %}
 {# Figma Data Screen 2181:493 Products & inventory #}
@@ -48,7 +48,7 @@
             <li>
                 <span class="analytics-meters__label">{{ r.name }}</span>
                 <span class="analytics-meters__value">{{ r.units_28|intcomma }} unit{{ r.units_28|pluralize }}</span>
-                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ r.bar }}%"></span></span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %} {{ r.bar|width_class }}"></span></span>
             </li>
             {% endfor %}
         </ul>

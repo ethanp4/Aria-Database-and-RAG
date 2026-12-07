@@ -1,5 +1,5 @@
 {% extends "analytics/_base.html" %}
-{% load analytics_tags humanize %}
+{% load analytics_tags humanize aria_ui %}
 {% block scope_line %}{{ block.super }} · refunds counted on the date requested; money on the date refunded{% endblock %}
 {% block tab %}
 {# Figma Data Screen 2180:441 Refunds & risk #}
@@ -16,7 +16,7 @@
             <li>
                 <span class="analytics-meters__label">{{ r.label }}</span>
                 <span class="analytics-meters__value">{{ r.total|money }} · {{ r.count }} refund{{ r.count|pluralize }}</span>
-                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ r.bar }}%"></span></span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %} {{ r.bar|width_class }}"></span></span>
             </li>
             {% endfor %}
         </ul>
@@ -90,7 +90,7 @@
             <li>
                 <span class="analytics-meters__label">{{ b.label }}</span>
                 <span class="analytics-meters__value">{{ b.n|intcomma }} · {% if b.pct is not None %}{{ b.pct|floatformat:0 }}%{% else %}—{% endif %}</span>
-                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if b.late %} analytics-meters__fill--late{% endif %}" style="width: {{ b.pct|default:0 }}%"></span></span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if b.late %} analytics-meters__fill--late{% endif %} {{ b.pct|default:0|width_class }}"></span></span>
             </li>
             {% endfor %}
         </ul>

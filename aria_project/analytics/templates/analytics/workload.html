@@ -1,5 +1,5 @@
 {% extends "analytics/_workload_base.html" %}
-{% load analytics_tags humanize %}
+{% load analytics_tags humanize aria_ui %}
 {% block scope_line %}Today, {{ today|date:"l M j" }} · {{ viewer_name }} · open queue {% if reason %}for one reason{% else %}all reasons{% endif %}{% endblock %}
 {% block body %}
 {# Figma Data Screen 2183:593 My queue #}
@@ -42,7 +42,7 @@
         <ul class="analytics-meters">
             {% for r in reasons %}
             <li><span class="analytics-meters__label">{{ r.label }}</span><span class="analytics-meters__value">{{ r.n|intcomma }}</span>
-                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ r.bar }}%"></span></span></li>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %} {{ r.bar|width_class }}"></span></span></li>
             {% endfor %}
         </ul>
         {% else %}<p class="console-empty">No open refunds.</p>{% endif %}
@@ -54,7 +54,7 @@
         <ul class="analytics-meters">
             {% for r in risk %}
             <li><span class="analytics-meters__label">{% include "refunds/_risk_pill.html" with level=r.level %}</span><span class="analytics-meters__value">{{ r.n|intcomma }}</span>
-                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill analytics-meters__fill--risk-{{ r.level }}" style="width: {{ r.bar }}%"></span></span></li>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill analytics-meters__fill--risk-{{ r.level }} {{ r.bar|width_class }}"></span></span></li>
             {% endfor %}
         </ul>
         <p class="console-muted">High risk means things like a new account, repeat refunds or an unusual amount. Check order history before approving.</p>

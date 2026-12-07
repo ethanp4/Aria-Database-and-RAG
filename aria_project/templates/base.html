@@ -9,8 +9,9 @@
     Theme before first paint (no flash): localStorage['aria-theme'] is auto|light|dark,
     default auto (follows prefers-color-scheme). Sets data-theme + data-bs-theme on <html>.
     THEME_COLORS must match --color-bg-page in static/css/aria.css (core/test_theme.py).
+    Inline so it runs before paint; the CSP allows it by the per-request nonce (settings.SECURE_CSP).
     {% endcomment %}
-    <script>
+    <script nonce="{{ csp_nonce }}">
     (function () {
         var THEME_COLORS = { light: '#eef4f6', dark: '#07111a' };
         var KEY = 'aria-theme';

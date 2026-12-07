@@ -1,5 +1,5 @@
 {% extends "analytics/_base.html" %}
-{% load analytics_tags humanize %}
+{% load analytics_tags humanize aria_ui %}
 {% block scope_line %}{{ block.super }} · shipping counted on the date shipped{% endblock %}
 {% block tab %}
 {# Figma Data Screen 2182:548 Operations #}
@@ -32,7 +32,7 @@
             <li>
                 <span class="analytics-meters__label">{{ b.label }}</span>
                 <span class="analytics-meters__value">{{ b.n|intcomma }}{% if b.pct is not None %} · {{ b.pct|floatformat:0 }}%{% endif %}</span>
-                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if b.late %} analytics-meters__fill--late{% endif %}" style="width: {{ b.bar }}%"></span></span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if b.late %} analytics-meters__fill--late{% endif %} {{ b.bar|width_class }}"></span></span>
             </li>
             {% endfor %}
         </ul>

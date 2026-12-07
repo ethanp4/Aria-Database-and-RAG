@@ -1,5 +1,5 @@
 {% extends "analytics/_base.html" %}
-{% load analytics_tags humanize %}
+{% load analytics_tags humanize aria_ui %}
 {% block tab %}
 {# Figma Data Screen 2178:344 Overview #}
 {% url 'analytics:data' as data_url %}
@@ -85,7 +85,7 @@
             <li>
                 <span class="analytics-meters__label">{{ c.name }}</span>
                 <span class="analytics-meters__value">{{ c.profit|money_short }} · {% if c.margin is not None %}{{ c.margin|floatformat:0 }}%{% else %}—{% endif %}</span>
-                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ c.bar }}%"></span></span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %} {{ c.bar|width_class }}"></span></span>
             </li>
             {% endfor %}
         </ul>

@@ -14,6 +14,7 @@ from pathlib import Path
 import environ
 from django.contrib.messages import constants as message_constants
 from django.core.exceptions import ImproperlyConfigured
+from django.utils.csp import CSP
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -73,6 +74,27 @@ SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False
 X_FRAME_OPTIONS = 'DENY'
 
+# Content Security Policy (Django's ContentSecurityPolicyMiddleware). No inline script or style:
+# page scripts are static files; the one inline script (the no-flash theme choice in base.html's
+# <head>, which must run before first paint) carries the per-request nonce ({{ csp_nonce }}).
+# Third parties are pinned to the exact CDN paths the templates load (with SRI).
+ARIA_CDN_BOOTSTRAP = 'https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/'
+ARIA_CDN_PLOTLY = 'https://cdn.jsdelivr.net/npm/plotly.js-basic-dist-min@3.7.0/'
+# Plotly's stylesheet (dist/plotly.css): with strict CSP it can't inject its own <style>
+ARIA_CDN_PLOTLY_CSS = 'https://cdn.jsdelivr.net/npm/plotly.js@3.7.0/dist/'
+SECURE_CSP = {
+    'default-src': [CSP.SELF],
+    'script-src': [CSP.SELF, CSP.NONCE, ARIA_CDN_BOOTSTRAP, ARIA_CDN_PLOTLY],
+    'style-src': [CSP.SELF, ARIA_CDN_BOOTSTRAP, ARIA_CDN_PLOTLY_CSS, 'https://fonts.googleapis.com'],
+    'font-src': [CSP.SELF, 'https://fonts.gstatic.com'],
+    'img-src': [CSP.SELF, 'data:'],
+    'connect-src': [CSP.SELF],
+    'object-src': [CSP.NONE],
+    'base-uri': [CSP.SELF],
+    'frame-ancestors': [CSP.NONE],
+    'form-action': [CSP.SELF],
+}
+
 
 # Application definition
 
@@ -112,6 +134,8 @@ MIDDLEWARE = [
     # call the container directly by IP over HTTP); see core/health.py
     'core.health.HealthCheckMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    # Content-Security-Policy header from SECURE_CSP (and the per-request nonce)
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
     # serves collected static files from the app process (no separate web server or bucket)
     'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
@@ -132,6 +156,7 @@ TEMPLATES = [
         'OPTIONS': {
             'context_processors': [
                 'django.template.context_processors.request',
+                'django.template.context_processors.csp',  # {{ csp_nonce }}
                 'django.contrib.auth.context_processors.auth',
                 'django.contrib.messages.context_processors.messages',
 

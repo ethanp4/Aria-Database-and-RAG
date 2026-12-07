@@ -2,24 +2,15 @@
 {% comment %}
 Shown by Django for unhandled errors when DEBUG is False. Standalone on purpose: Django renders
 it with an empty context (no request, no context processors), and the error may come from the
-code base.html relies on. Colours come from aria.css tokens; the inline script is the same
-no-flash theme choice as base.html.
+code base.html relies on. Colours come from aria.css tokens; static/js/error-theme.js is the same
+no-flash theme choice as base.html (a file: there is no request, so no CSP nonce).
 {% endcomment %}
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="color-scheme" content="light dark">
-    <script>
-    (function () {
-        var root = document.documentElement, pref = 'auto';
-        try { pref = window.localStorage.getItem('aria-theme') || 'auto'; } catch (e) {}
-        var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia
-            && window.matchMedia('(prefers-color-scheme: dark)').matches);
-        root.setAttribute('data-theme', dark ? 'dark' : 'light');
-        root.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
-    })();
-    </script>
+    <script src="{% static 'js/error-theme.js' %}"></script>
     <title>Something went wrong · Aria</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <link rel="stylesheet" href="{% static 'css/aria.css' %}">

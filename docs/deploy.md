@@ -28,6 +28,7 @@ ALL DATA IS SYNTHETIC. Never load real personal data into any of these environme
 | User | `aria` (uid 1000), not root | |
 | Health | `GET /healthz` | `SELECT 1` on the database: `200 {"status":"ok"}` or `503`. No auth. It answers before host validation and the HTTPS redirect, so probes can call the container by IP over HTTP. |
 | Guards | `DEBUG` off by default; `DJANGO_SECRET_KEY` required without DEBUG; FakeGateway refused unless `ARIA_ALLOW_FAKE_GATEWAY=true` | The app stops at startup with a clear `ImproperlyConfigured` message. |
+| Content-Security-Policy | `SECURE_CSP` in settings (Django's CSP middleware) | No inline script or style: page scripts are static files; the head theme script uses the per-request nonce; bars use `.u-w-*` classes. Third parties are pinned to the exact jsDelivr paths (Bootstrap 5.3.8, Plotly 3.7.0 script and `dist/plotly.css`) plus Google Fonts. Changing a CDN version means changing the template SRI hash **and** `ARIA_CDN_*` in settings. |
 | Documents | `/rag/documents` + `/rag/ingest_documents.py` | So the release step can (re)build the RAG index from the image. |
 
 Build the production image with the embedding model baked in, so no container ever downloads it

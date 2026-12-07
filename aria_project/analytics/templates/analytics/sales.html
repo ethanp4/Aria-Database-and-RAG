@@ -1,5 +1,5 @@
 {% extends "analytics/_base.html" %}
-{% load analytics_tags humanize %}
+{% load analytics_tags humanize aria_ui %}
 {% block tab %}
 {# Figma Data Screen 2179:403 Sales #}
 {% url 'analytics:data' as data_url %}
@@ -17,7 +17,7 @@
         <p class="console-muted">{{ attempts|intcomma }} checkout attempt{{ attempts|pluralize }} that reached payment</p>
         {% if attempts %}
         <div class="analytics-segbar" role="img" aria-label="{% for r in funnel %}{{ r.label }} {{ r.pct|default:0 }}%{% if not forloop.last %}, {% endif %}{% endfor %}">
-            {% for r in funnel %}{% if r.n %}<span class="analytics-segbar__part analytics-segbar__part--{{ r.tone }}" style="width: {{ r.pct }}%"></span>{% endif %}{% endfor %}
+            {% for r in funnel %}{% if r.n %}<span class="analytics-segbar__part analytics-segbar__part--{{ r.tone }} {{ r.pct|width_class }}"></span>{% endif %}{% endfor %}
         </div>
         {% endif %}
         <ul class="analytics-outcomes">
@@ -73,7 +73,7 @@
             <li>
                 <span class="analytics-meters__label">{{ ln.name }}</span>
                 <span class="analytics-meters__value">{{ ln.revenue|amount }} · {{ ln.pct|floatformat:0 }}%</span>
-                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ ln.bar }}%"></span></span>
+                <span class="analytics-meters__track" aria-hidden="true"><span class="analytics-meters__fill{% if forloop.first %} is-top{% endif %} {{ ln.bar|width_class }}"></span></span>
             </li>
             {% endfor %}
         </ul>

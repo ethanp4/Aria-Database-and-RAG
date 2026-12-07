@@ -1,5 +1,5 @@
 {# Refund money per reason: bar chart + the same numbers as a table (chart alternative). Takes `reasons`, `heading_id`, `period`. #}
-{% load humanize %}
+{% load humanize aria_ui %}
 <div class="reasons-chart">
     <div class="reasons-chart__bars">
         <h2 class="h3" id="{{ heading_id }}">Which refund reasons cost Aria the most?</h2>
@@ -9,7 +9,7 @@
             {% for row in reasons.rows %}
             <li>
                 <span class="hbars__label">{{ row.label }}</span>
-                <span class="hbars__track"><span class="hbars__fill{% if forloop.first %} is-top{% endif %}" style="width: {{ row.pct }}%"></span></span>
+                <span class="hbars__track"><span class="hbars__fill{% if forloop.first %} is-top{% endif %} {{ row.pct|width_class }}"></span></span>
                 <span class="hbars__value">${{ row.total|floatformat:2|intcomma }}</span>
             </li>
             {% endfor %}
