@@ -12,7 +12,9 @@ from .models import ROLE_ADMIN, ROLE_STAFF, Account, Address, Profile
 from .permissions import current_account, login_required
 from core.ratelimit import hit as rate_limit_hit, is_limited, login_failed, login_limited
 
-MSG_LOGIN_LIMITED = 'Too many sign-in attempts. Please wait 15 minutes and try again.'
+# neutral: any of the three sign-in buckets (this IP + username, this IP, this username) may have
+# tripped, and it must not reveal which (docs/deploy.md, "Sign-in lockouts")
+MSG_LOGIN_LIMITED = 'Too many sign-in attempts from here or for this account. Wait 15 minutes or ask an admin to unlock.'
 MSG_REGISTER_LIMITED = 'Too many new accounts from this network. Please try again in an hour.'
 
 

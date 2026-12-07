@@ -171,8 +171,12 @@ username alone would let anyone lock a staff or admin account out (and stop refu
 10 wrong passwords, so the strict limit is the pair: an attacker locks only their own IP for that
 username, and the real user can still sign in from elsewhere. The cost is that a distributed attacker
 gets 10 guesses per IP (bounded by the 100-per-username cap, which can lock a username everywhere but
-takes 100 requests rather than 10). The locked user sees the same generic message. To unlock (from
-the container, e.g. `az containerapp exec` or the Render shell):
+takes 100 requests rather than 10). The locked user sees the same neutral message whichever bucket
+tripped ("Too many sign-in attempts from here or for this account. Wait 15 minutes or ask an admin to
+unlock."). **Shared networks:** everyone behind one office or store NAT shares a public IP, so 30
+failed sign-ins there in 15 minutes (from all staff together) lock sign-in for the whole office for
+the rest of the window; unlock that IP with `--ip`. To unlock (from the container, e.g.
+`az containerapp exec` or the Render shell):
 
     python manage.py clear_login_limits --username alice     # one username, all IPs
     python manage.py clear_login_limits --ip 203.0.113.9     # one IP, all usernames

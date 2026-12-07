@@ -88,7 +88,8 @@ class LoginRateLimitTests(TestCase):
 
         self.assertEqual(response.status_code, 429)
         self.assertNotIn('account_id', self.client.session)
-        self.assertContains(response, 'Too many sign-in attempts', status_code=429)
+        # A-M11: neutral wording (the per-IP bucket may be what tripped, e.g. a shared office NAT)
+        self.assertContains(response, 'Too many sign-in attempts from here or for this account. Wait 15 minutes or ask an admin to unlock.', status_code=429)
 
     def test_attacker_cannot_lock_the_real_user_out_from_another_ip(self):
         for _ in range(3):

@@ -191,7 +191,7 @@ def limit_failed_logins(login_view):
             return login_view(request, *args, **kwargs)
         username = request.POST.get('username') or ''
         if login_limited(request, username, 'admin:'):
-            return HttpResponse('Too many sign-in attempts. Please wait 15 minutes and try again.',
+            return HttpResponse('Too many sign-in attempts from here or for this account. Wait 15 minutes or ask an admin to unlock.',
                                 status=429, content_type='text/plain')
         response = login_view(request, *args, **kwargs)
         if response.status_code != 302:
