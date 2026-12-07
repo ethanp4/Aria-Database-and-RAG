@@ -10,7 +10,6 @@ from datetime import timedelta
 from decimal import Decimal
 
 from django.conf import settings
-from django.db import connection
 from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum
 from django.utils import timezone
 
@@ -18,9 +17,12 @@ from orders.models import OrderItem
 from products.models import Product, Promotion
 
 from . import queries as q
+from . import rollups
+from .models import DailyProductRollup
 from .common import PAID_STATUSES, ZERO, Column, Table, dec, pct
 
 PROMO_ROWS = 12
+PROMO_MAX_DAYS = 366
 PRICE_ROWS = 12
 VELOCITY_DAYS = 28
 
@@ -35,29 +37,65 @@ def promotion_status(promo, now):
     return 'live', 'Live'
 
 
-def _promo_results(ids, now, country):
-    """{promotion_id: (units, revenue, cost)}: one grouped query over the listed promotions."""
-    if not ids:
+def _promo_window(promo, now):
+    """[start, end) a promotion's results cover: while it ran, up to now, at most the last
+    PROMO_MAX_DAYS days (a year-long sale doesn't make the tab scan a year of raw orders)."""
+    end = min(promo['ends_at'], now)
+    return max(promo['starts_at'], end - timedelta(days=PROMO_MAX_DAYS)), end
+
+
+def _promo_products(promos):
+    """{promotion_id: {product ids}}: the listed products plus the promotion's category (1 query)."""
+    ids = [p['promotion_id'] for p in promos]
+    categories = {p['category_id'] for p in promos if p['category_id']}
+    listed, by_category = {}, {}
+    for product_id, category_id, promotion_id in (
+            Product.objects.filter(Q(promotions__promotion_id__in=ids) | Q(category_id__in=categories))
+            .values_list('product_id', 'category_id', 'promotions__promotion_id')):
+        listed.setdefault(promotion_id, set()).add(product_id)
+        by_category.setdefault(category_id, set()).add(product_id)
+    return {p['promotion_id']: listed.get(p['promotion_id'], set())
+            | (by_category.get(p['category_id'], set()) if p['category_id'] else set()) for p in promos}
+
+
+def _promo_results(promos, now, f):
+    """{promotion_id: (units, revenue, cost)} of the promoted products' paid sales while each
+    promotion ran (live or ended ones only). Whole covered days come from the daily product
+    rollup, the partial first/last day and uncovered days from the order lines (analytics/rollups.py):
+    at most 3 queries for all the listed promotions."""
+    ran = [p for p in promos if promotion_status(p, now)[0] in ('live', 'ended')]
+    if not ran:
         return {}
-    through = Promotion.products.through._meta.db_table
-    sql = f"""
-        SELECT pr.promotion_id, COALESCE(SUM(oi.quantity), 0), COALESCE(SUM(oi.line_total), 0),
-               COALESCE(SUM(oi.quantity * p.cost), 0)
-        FROM promotions pr
-        JOIN orders o ON o.created_at >= pr.starts_at AND o.created_at < LEAST(pr.ends_at, %s)
-                     AND o.status = ANY(%s) {'AND o.ship_country = %s' if country else ''}
-        JOIN order_items oi ON oi.order_id = o.order_id
-        JOIN products p ON p.product_id = oi.product_id
-        WHERE pr.promotion_id = ANY(%s)
-          AND (p.category_id = pr.category_id
-               OR EXISTS (SELECT 1 FROM {through} pp
-                          WHERE pp.promotion_id = pr.promotion_id AND pp.product_id = p.product_id))
-        GROUP BY pr.promotion_id
-    """
-    params = [now, list(PAID_STATUSES)] + ([country] if country else []) + [list(ids)]
-    with connection.cursor() as cursor:
-        cursor.execute(sql, params)
-        return {row[0]: (row[1], Decimal(row[2]), Decimal(row[3])) for row in cursor.fetchall()}
+    products = _promo_products(ran)                                                               # 1
+    covered = rollups.coverage(f)
+    rolled, raw = {}, {}
+    rolled_q, raw_q = Q(), Q()
+    for p in ran:
+        pid, ids = p['promotion_id'], products[p['promotion_id']]
+        start, end = _promo_window(p, now)
+        if not ids or start >= end:
+            continue
+        parts = rollups.split(start, end, covered)
+        if parts.has_days:
+            cond = rollups.day_q(parts) & Q(product_id__in=ids)
+            rolled_q |= cond
+            rolled.update({f'u{pid}': Sum('units', filter=cond), f'r{pid}': Sum('revenue', filter=cond),
+                           f'c{pid}': Sum(F('units') * F('product__cost'), filter=cond)})
+        if parts.raw:
+            cond = rollups.raw_q(parts, 'order__created_at') & Q(product_id__in=ids)
+            raw_q |= cond
+            raw.update({f'u{pid}': Sum('quantity', filter=cond), f'r{pid}': Sum('line_total', filter=cond),
+                        f'c{pid}': Sum(F('quantity') * F('product__cost'), filter=cond)})
+    sums = {}
+    if rolled:
+        for key, value in q._country(DailyProductRollup.objects.filter(rolled_q), f).aggregate(**rolled).items():  # 2
+            q._add(sums, key, value)
+    if raw:
+        qs = q._country(OrderItem.objects.filter(order__status__in=PAID_STATUSES).filter(raw_q), f, 'order__')
+        for key, value in qs.aggregate(**raw).items():                                           # 3
+            q._add(sums, key, value)
+    return {p['promotion_id']: (sums.get(f"u{p['promotion_id']}") or 0, dec(sums.get(f"r{p['promotion_id']}")),
+                                dec(sums.get(f"c{p['promotion_id']}"))) for p in ran}
 
 
 def _end_text(promo, status):
@@ -99,25 +137,25 @@ def pricing(f):
                   .annotate(n_products=Count('products'))
                   .order_by('-starts_at', '-promotion_id')
                   .values('promotion_id', 'name', 'percent_off', 'starts_at', 'ends_at', 'is_active',
-                          'category__name', 'n_products')[:PROMO_ROWS])                         # 1
-    results = _promo_results([p['promotion_id'] for p in promos], now, f.country_code)          # 2
+                          'category_id', 'category__name', 'n_products')[:PROMO_ROWS])          # 1
+    results = _promo_results(promos, now, f)                                                     # 2-4
     margin = ExpressionWrapper((F('unit_price') - F('cost')) * 100 / F('unit_price'),
                                output_field=DecimalField(max_digits=12, decimal_places=4))
     price_rows = list(Product.objects.filter(is_active=True, cost__gt=0, unit_price__gt=0)
                       .annotate(margin=margin).order_by('margin', 'name', 'pk')
                       .values('product_id', 'name', 'sku', 'cost', 'unit_price', 'stock_quantity',
-                              'margin')[:PRICE_ROWS])                                           # 3
+                              'margin')[:PRICE_ROWS])                                           # 5
     ids = [r['product_id'] for r in price_rows]
     sold = {r['product_id']: r['units'] for r in
             OrderItem.objects.filter(product_id__in=ids, order__status__in=PAID_STATUSES,
                                      order__created_at__gte=since)
-            .values('product_id').annotate(units=Sum('quantity')).order_by()}                   # 4
-    blended = q.sales_and_cost(f)                                                                # 5
+            .values('product_id').annotate(units=Sum('quantity')).order_by()}                   # 6
+    blended = q.sales_and_cost(f)                                                                # 7
     target, floor = settings.ANALYTICS_TARGET_MARGIN_PCT, settings.ANALYTICS_MARGIN_FLOOR_PCT
     counts = Product.objects.filter(is_active=True).annotate(margin=margin).aggregate(
         below_target=Count('pk', filter=Q(cost__gt=0, unit_price__gt=0, margin__lt=target)),
         below_floor=Count('pk', filter=Q(cost__gt=0, unit_price__gt=0, margin__lt=floor)),
-        no_cost=Count('pk', filter=Q(cost=0)))                                                  # 6
+        no_cost=Count('pk', filter=Q(cost=0)))                                                  # 8
 
     rows = []
     live = scheduled = 0
@@ -131,14 +169,17 @@ def pricing(f):
             live_discounts.append(p['percent_off'])
         elif status == 'scheduled':
             scheduled += 1
-        if status in ('live', 'ended'):
+        ran = status in ('live', 'ended')
+        if ran:
             promo_revenue += revenue
         rows.append({**p, 'status': status, 'status_label': label, 'end_text': _end_text(p, status),
                      'promotion_id_str': str(p['promotion_id']),
                      'scope': p['category__name'] or f"{p['n_products']} product{'s' if p['n_products'] != 1 else ''}",
-                     'units': units if status != 'scheduled' else None,
-                     'revenue': revenue if status != 'scheduled' else None,
-                     'margin': pct(revenue - cost, revenue) if revenue else None})
+                     # results only for promotions that ran: a scheduled or switched-off one never
+                     # discounted anything, so the products' sales in its dates aren't its results
+                     'units': units if ran else None,
+                     'revenue': revenue if ran else None,
+                     'margin': pct(revenue - cost, revenue) if ran and revenue else None})
     prices = []
     for r in price_rows:
         m = margin_pct(r['unit_price'], r['cost'])

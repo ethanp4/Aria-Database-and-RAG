@@ -298,10 +298,11 @@ class QueryBoundTests(Fixture):
             with self.subTest(build=build.__name__), self.assertNumQueries(n):
                 build(f)
         f = self.filters()
-        # promotion results are one more query, only when there are promotions to report on
+        # promotion results, only when a listed promotion ran: 1 product lookup + 1 aggregate over
+        # the rollup days + 1 over the raw edges (here no rollups are built: all raw, so 2)
         start = self.now - timedelta(days=1)
         create_sale(self.admin, SaleInput('Live', 10, start, start + timedelta(days=5), [self.fins.pk], None))
-        with self.assertNumQueries(7):
+        with self.assertNumQueries(8):
             pricing.pricing(f)
         with self.assertNumQueries(5):
             workload.my_queue(self.staff, '', self.now)

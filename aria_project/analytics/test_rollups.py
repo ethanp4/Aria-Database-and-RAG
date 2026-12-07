@@ -200,6 +200,76 @@ class RollupEqualsRawTests(RollupFixture):
         self.assertEqual(raw, rolled)
 
 
+class PromotionResultsTests(RollupFixture):
+    """B-I4: promotion results read whole days from the product rollup and the partial edges raw,
+    and equal a plain scan of the order lines; B-M4: promotions that never ran report nothing."""
+
+    def setUp(self):
+        from accounts.models import Account
+        from products.models import Promotion
+        call_command('refresh_analytics_rollups', '--rebuild', verbosity=0)
+        admin = Account.objects.create(username='promo-admin', password_hash='x', account_type='admin')
+        today = rollups.day_start(timezone.localdate())
+        fins, mask, strap = self.products
+
+        def promo(name, start, end, products=(), category=None, active=True):
+            p = Promotion.objects.create(name=name, percent_off=10, created_by=admin, starts_at=start,
+                                         ends_at=end, category=category, is_active=active)
+            p.products.set(products)
+            return p
+        self.ended = promo('Ended', today - timedelta(days=40, hours=-13, minutes=-17),
+                           today - timedelta(days=5, hours=15), products=[fins])
+        self.live = promo('Live by category', today - timedelta(days=20, hours=-6, minutes=-45),
+                          self.now + timedelta(days=5), category=mask.category, products=[strap])
+        self.off = promo('Switched off', today - timedelta(days=30), today - timedelta(days=2),
+                         products=[fins], active=False)
+        self.scheduled = promo('Scheduled', self.now + timedelta(days=1), self.now + timedelta(days=9),
+                               products=[fins])
+
+    def expected(self, promo, product_ids, country=None):
+        end = min(promo.ends_at, self.now)
+        qs = OrderItem.objects.filter(order__status__in=PAID_STATUSES, product_id__in=product_ids,
+                                      order__created_at__gte=promo.starts_at, order__created_at__lt=end)
+        if country:
+            qs = qs.filter(order__ship_country=country)
+        units = sum(qs.values_list('quantity', flat=True))
+        revenue = sum(qs.values_list('line_total', flat=True), Decimal('0'))
+        cost = sum((i.quantity * i.product.cost for i in qs.select_related('product')), Decimal('0'))
+        return units, revenue, cost
+
+    def results(self, params):
+        f = self.filters(**params)
+        promos = pricing.pricing(f)['promotions']
+        return {p['promotion_id']: p for p in promos}
+
+    def test_results_equal_a_raw_scan_with_and_without_rollups(self):
+        fins, mask, strap = self.products
+        for params in ({'period': '12m'}, {'period': '12m', 'country': 'CA'}):
+            for flag in (True, False):
+                with self.subTest(params=params, rollups=flag), override_settings(ARIA_ANALYTICS_ROLLUPS=flag):
+                    rows = self.results(params)
+                    country = params.get('country')
+                    for promo, ids in ((self.ended, [fins.pk]), (self.live, [mask.pk, strap.pk])):
+                        units, revenue, cost = self.expected(promo, ids, country)
+                        if not country:
+                            self.assertGreater(units, 0)
+                        self.assertEqual((rows[promo.pk]['units'], rows[promo.pk]['revenue']), (units, revenue))
+                        self.assertEqual(rows[promo.pk]['margin'], pricing.pct(revenue - cost, revenue))
+
+    def test_promotions_that_never_ran_report_no_results(self):
+        rows = self.results({'period': '12m'})
+        for promo in (self.off, self.scheduled):
+            self.assertIsNone(rows[promo.pk]['units'])
+            self.assertIsNone(rows[promo.pk]['revenue'])
+
+    def test_window_is_clamped_to_the_last_366_days(self):
+        old = self.ended
+        old.starts_at = self.now - timedelta(days=500)
+        old.ends_at = self.now + timedelta(days=1)
+        start, end = pricing._promo_window({'starts_at': old.starts_at, 'ends_at': old.ends_at}, self.now)
+        self.assertEqual((start, end), (self.now - timedelta(days=366), self.now))
+
+
 class SplitTests(TestCase):
     def test_whole_covered_days_from_rollup_rest_raw(self):
         day = timezone.localdate() - timedelta(days=10)
