@@ -7,7 +7,7 @@ from decimal import Decimal
 from unittest import mock
 
 from django.core.management import call_command
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.utils import timezone
 
 from accounts.models import Account
@@ -619,3 +619,16 @@ class SplitTests(TestCase):
         start, end = rollups.day_start(day), rollups.day_start(day) + timedelta(hours=3)
         self.assertEqual(rollups.split(start, end, None).raw, ((start, end),))
         self.assertEqual(rollups.split(start, end, (day - timedelta(days=9), day)).raw, ((start, end),))
+
+
+class RollupMigrationTests(SimpleTestCase):
+    def test_status_rollup_migration_is_atomic(self):
+        """0003 creates a table, so it must be atomic: an interrupted release rolls it back whole
+        instead of failing the rerun on "relation already exists". Its indexes are on tables
+        created empty in 0002, so plain AddIndex is instant (no CONCURRENTLY needed)."""
+        from importlib import import_module
+        mod = import_module('analytics.migrations.0003_status_rollup_and_fk_indexes')
+        self.assertTrue(mod.Migration.atomic)
+        names = [type(op).__name__ for op in mod.Migration.operations]
+        self.assertNotIn('AddIndexConcurrently', names)
+        self.assertEqual(names.count('AddIndex'), 2)

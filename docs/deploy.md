@@ -77,7 +77,7 @@ session-level `SET` (PgBouncer only restores a few parameters, such as `TimeZone
 - Nothing in the app uses `LISTEN`, advisory locks or session `SET`. Row locks (`select_for_update`) are
   transaction-scoped and work through the pooler, so checkout invariants 2 and 4 hold.
 - **Migrations, ingest and seeding use the direct host.** They run long DDL transactions, and future
-  `AddIndexConcurrently` migrations (accounts 0007, orders 0005/0006, products 0006, refunds 0004)
+  `AddIndexConcurrently` migrations (accounts 0007, orders 0005/0006/0007, products 0006, refunds 0004)
   can't run through PgBouncer.
   `seed_business --verify-only` streams 120k orders with `.iterator()`, which works best with a real
   server-side cursor.
@@ -247,7 +247,7 @@ python manage.py refresh_analytics_rollups
   correct but long-range tabs get slower. It also warms the admin analytics caches for the default
   filters afterwards, so give the job a timeout of several minutes at full scale.
 - **Index migrations run `CREATE INDEX CONCURRENTLY`** (non-atomic migrations: accounts 0007, orders
-  0005, 0006 and 0007, products 0006, refunds 0004, analytics 0003). They don't block writes, but if one is interrupted (timeout,
+  0005, 0006 and 0007, products 0006, refunds 0004). They don't block writes, but if one is interrupted (timeout,
   lost connection, release job killed) Postgres leaves an **INVALID** index behind and Django does not
   record the migration, so the next `migrate` fails with "relation ... already exists". Recover:
   ```sql

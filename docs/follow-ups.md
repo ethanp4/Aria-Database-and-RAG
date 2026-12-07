@@ -60,7 +60,7 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 - `ARIA_TRUSTED_PROXY_HOPS=1` for Azure Container Apps and Render is from their docs, not measured; verify on the first deploy.
 - `/healthz` wakes Neon on every call; keep frequent liveness probes on TCP.
 - ~~New indexes on large tables should use `AddIndexConcurrently`~~ done: every index migration on large tables is
-  non-atomic `AddIndexConcurrently` (accounts 0007, orders 0005/0006/0007, products 0006, refunds 0004, analytics 0003); keep it that way.
+  non-atomic `AddIndexConcurrently` (accounts 0007, orders 0005/0006/0007, products 0006, refunds 0004; analytics 0003 is atomic because its tables start empty); keep it that way.
 - Real email provider still needed (`ARIA_EMAIL_BACKEND=smtp`); `check --deploy` flags the console backend.
 
 ## Security review (Aria v2, Task 12a): deferred items
