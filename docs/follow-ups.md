@@ -67,27 +67,34 @@ Fixed in Task 12a: login/registration rate limits, chatbot limits and one stream
 `?next=` XSS, password policy, CSP, separate seed staff password, separation of duties on refund
 payouts, and the cheap Low items (log/caching of guest links, timing, contact limit, localhost
 ports, `/admin/` off by default). Not done yet:
-- L4: rate-limit IPv6 clients per /64, not per address (one host can rotate through a /64).
-- L5: allow the insecure fallback `SECRET_KEY` only for localhost (today: whenever `DJANGO_DEBUG` is on).
-- L7: verify the email address on registration before the account can use it.
-- L9: indexer (`rag/ingest_documents.py`) defaults: confirm it never indexes outside `rag/documents`
-  and fails closed on a misconfigured embedder.
-- Chatbot output filter for action claims ("I have refunded/cancelled ..."): the prompt forbids it
-  (invariant 5) but nothing checks the generated text yet.
-- Staff/admin idle session timeout (a shorter `SESSION_COOKIE_AGE` or an inactivity check for back-office roles).
-- `/healthz`: optional probe secret, so the endpoint does not confirm database reachability to anyone.
-- CSP: no `report-uri`/`report-to` yet; add a reporting endpoint (or a hosted collector) to see violations in production.
-- `create_sample_data` (first_run.sh) still uses `SAMPLE_ACCOUNT_PASSWORD` (default `aaaa`) for every sample account; give it the same staff/customer split as `seed_business`.
+- ~~L4: rate-limit IPv6 clients per /64~~ done (Task 16): `core.ratelimit.ip_bucket`, also for sign-in limits and `clear_login_limits`.
+- ~~L5: insecure fallback `SECRET_KEY` only for localhost~~ done (Task 16): DEBUG **and** every `DJANGO_ALLOWED_HOSTS` entry `localhost`/`127.0.0.1`.
+- ~~L7: verify the email address~~ done (Task 16, ruling: the account works before verification): a new or changed
+  address waits in `Profile.pending_email` until its signed link (72 h) is confirmed; order emails go only to a
+  verified address; the profile shows the status and a rate-limited Resend; an address in use gets the same answer
+  (its inbox gets a notice, not a link). Profiles from before this are unverified until their owner uses Resend.
+  Refunds send no email today; any that do must use `accounts.verification.verified_email`.
+- ~~L9: indexer defaults~~ done (Task 16): refuses files resolving outside `rag/documents`, requires `DB_PASSWORD`,
+  forces TLS for a non-local `DATABASE_URL`; an unknown embedder or wrong vector count/size already stopped the run.
+- ~~Chatbot output filter for action claims~~ done (Task 16): `chatbot/claims.py`; the stream releases text a
+  sentence at a time and replaces a claiming sentence with the standard line; Ask Aria wording with a claim is
+  discarded. It is a pattern check (first-person claims), not a guarantee: the prompt rule and "no tools" remain.
+- ~~Staff/admin idle session timeout~~ done (Task 16): `ARIA_BACKOFFICE_IDLE_MINUTES` (30), `accounts/middleware.py`.
+- ~~`/healthz` probe secret~~ done (Task 16): `ARIA_HEALTHZ_TOKEN` / header `X-Aria-Healthz-Token`.
+- ~~CSP reporting~~ done (Task 16): `POST /csp-report/` (`report-uri` + `report-to`), logs a summary at WARNING.
+- ~~`create_sample_data` passwords~~ done (Task 16): `--staff-password` / `SAMPLE_STAFF_PASSWORD` for the sample admin.
 
 ## Final review (2026-12-07): accepted for later
 Low impact, recorded rather than fixed in the final fix wave:
 - ~~Analytics comparison windows: "previous period" compares a partial today with whole days (B-M1).~~ done (Task 15): the comparison ends at the same time of day, labelled.
-- Ask Aria phrasing: the phrasing lock is released on timeout while the worker thread may still be streaming (B-M5).
-- Ask Aria: guests have no daily cap (only the 10-minute per session/IP limit) (B-M6).
+- ~~Ask Aria phrasing: the phrasing lock is released on timeout while the worker thread may still be streaming (B-M5).~~
+  done (Task 16): the worker thread releases it when the model call ends; the TTL only frees a dead process's lock.
+- ~~Ask Aria: guests have no daily cap (B-M6).~~ done (Task 16): `ARIA_ASSISTANT_GUEST_DAILY_LIMIT` (200) per session
+  and per IP. A large office behind one IP shares it; raise the setting if that bites.
 - Ask Aria routing: "I bought a wetsuit, what size ..." goes to the policy chatbot instead of the size facts (B-M7).
 - ~~Popular-products cache can stampede on expiry (several workers rebuild at once); fine at today's cost (B-M10).~~ done (Task 15): one worker rebuilds under a short cache lock, the others serve the stale list.
 - Some captions use 13 px / 12 px text, below the 16 px body-sm minimum (C-M6).
 - Ask Aria: if reverting an "added to cart" fails, the Undo stays visible (C-M7).
 - theme.js: when storage is blocked, the OS colour-scheme listener isn't attached (C-M8).
 - Console mobile menu lacks `aria-current`; the Ask Aria button overlaps the console toast below 1000 px (C-M12).
-- `chatbot:consent` has no rate limit; each POST writes the session (one row update, no amplification).
+- ~~`chatbot:consent` has no rate limit~~ done (Task 16): scope `chat_consent` (20 per 10 minutes per session/IP).

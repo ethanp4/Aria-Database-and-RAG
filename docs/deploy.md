@@ -26,9 +26,10 @@ ALL DATA IS SYNTHETIC. Never load real personal data into any of these environme
 | Static files | WhiteNoise, `collectstatic` at **build** time | Hashed file names, gzip/brotli copies, `Cache-Control: immutable`. No bucket or CDN needed at this scale. |
 | Startup | `python manage.py warm_models && exec gunicorn ...` | `warm_models` downloads and test-loads the fastembed model before gunicorn starts (in its own process: each worker still loads it from disk on its first chat question). It only warns on failure, so the shop still starts; the chatbot answers 503 until the model loads. |
 | User | `aria` (uid 1000), not root | |
-| Health | `GET /healthz` | `SELECT 1` on the database: `200 {"status":"ok"}` or `503`. No auth. It answers before host validation and the HTTPS redirect, so probes can call the container by IP over HTTP. |
-| Guards | `DEBUG` off by default; `DJANGO_SECRET_KEY` required without DEBUG; FakeGateway refused unless `ARIA_ALLOW_FAKE_GATEWAY=true` | The app stops at startup with a clear `ImproperlyConfigured` message. |
-| Content-Security-Policy | `SECURE_CSP` in settings (Django's CSP middleware) | No inline script or style: page scripts are static files; the head theme script uses the per-request nonce; bars use `.u-w-*` classes. Third parties are pinned to the exact jsDelivr paths (Bootstrap 5.3.8, Plotly 3.7.0 script and `dist/plotly.css`) plus Google Fonts. Changing a CDN version means changing the template SRI hash **and** `ARIA_CDN_*` in settings. |
+| Health | `GET /healthz` | `SELECT 1` on the database: `200 {"status":"ok"}` or `503`. No auth. It answers before host validation and the HTTPS redirect, so probes can call the container by IP over HTTP. With `ARIA_HEALTHZ_TOKEN` set, only a request sending it in the `X-Aria-Healthz-Token` header gets the database check; anyone else gets `200 {"status":"ok"}` and the database is not touched. |
+| Guards | `DEBUG` off by default; `DJANGO_SECRET_KEY` required without DEBUG, and with DEBUG unless every `DJANGO_ALLOWED_HOSTS` entry is `localhost` / `127.0.0.1`; FakeGateway refused unless `ARIA_ALLOW_FAKE_GATEWAY=true` | The app stops at startup with a clear `ImproperlyConfigured` message. |
+| Back-office sessions | `accounts/middleware.py` | Staff and admin are signed out after `ARIA_BACKOFFICE_IDLE_MINUTES` (default 30) without a request; customers keep the default session. |
+| Content-Security-Policy | `SECURE_CSP` in settings (Django's CSP middleware) | No inline script or style: page scripts are static files; the head theme script uses the per-request nonce; bars use `.u-w-*` classes. Third parties are pinned to the exact jsDelivr paths (Bootstrap 5.3.8, Plotly 3.7.0 script and `dist/plotly.css`) plus Google Fonts. Changing a CDN version means changing the template SRI hash **and** `ARIA_CDN_*` in settings. Violations are reported to `POST /csp-report/` (`report-uri` and `report-to`; `core/csp_report.py`): rate limited per IP, 16 KB cap, one `WARNING` log line per report (directive, blocked URL and page without query strings); the body is never stored. |
 | Documents | `/rag/documents` + `/rag/ingest_documents.py` | So the release step can (re)build the RAG index from the image. |
 
 Build the production image with the embedding model baked in, so no container ever downloads it
@@ -138,11 +139,15 @@ env vars), never in the image or the repo:
 | `DJANGO_HSTS_SECONDS` | no | default one year; use `3600` for the first deploy on a new custom domain |
 | `ARIA_CHAT_DAILY_LIMIT` | no | policy-chatbot questions per account per UTC day; default `100` |
 | `ARIA_CHAT_STREAM_LOCK_SECONDS` | no | one open chatbot answer per account; a lock left by a crashed worker frees itself after this; default `180` (keep it above `GUNICORN_TIMEOUT`) |
+| `ARIA_ASSISTANT_GUEST_DAILY_LIMIT` | no | Ask Aria questions a guest may ask per UTC day, per session and per IP; default `200` |
+| `ARIA_BACKOFFICE_IDLE_MINUTES` | no | staff/admin idle sign-out; default `30` |
+| `ARIA_HEALTHZ_TOKEN` | **yes** | optional probe secret; when set, give the platform's health probe the header `X-Aria-Healthz-Token: <value>` |
+| `ARIA_EMAIL_VERIFY_MAX_AGE_HOURS` | no | how long an email verification link works; default `72` |
 
 Defaults you normally leave alone: `DJANGO_DEBUG` (unset = False), `ARIA_HTTPS` (on without DEBUG:
 SSL redirect, secure cookies, HSTS), `ARIA_CACHE_BACKEND` (`database` without DEBUG),
 `DB_CONN_MAX_AGE` (60), `ARIA_LOG_LEVEL` (WARNING). Leave the development-only variables unset:
-`SAMPLE_ACCOUNT_PASSWORD`, `DEFAULT_ADMIN_*`, `DEFAULT_STAFF_*`, `ARIA_ENABLE_DJANGO_ADMIN` (unset = the stock
+`SAMPLE_ACCOUNT_PASSWORD`, `SAMPLE_STAFF_PASSWORD`, `DEFAULT_ADMIN_*`, `DEFAULT_STAFF_*`, `ARIA_ENABLE_DJANGO_ADMIN` (unset = the stock
 Django admin at `/admin/` is not mounted; compose turns it on for development).
 
 **Trusted proxy.** Both platforms end TLS at their proxy, which forwards plain HTTP and appends the
