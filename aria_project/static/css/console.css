@@ -248,6 +248,11 @@
   --color-focus-ring: var(--color-text-inverse);
 }
 .console-toast[hidden] { display: none; }
+/* below 1000 px the centred toast reaches the bottom-right Ask Aria button (aria.css .ask-aria-fab,
+   52px tall at bottom 24px / 16px): sit above it instead of covering it */
+@media (max-width: 999.98px) {
+  body:has(> .ask-aria-fab) .console-toast { bottom: calc(24px + 52px + 12px); }
+}
 .console-toast p { margin: 0; flex: 1 1 auto; }
 .console-toast .btn-secondary { color: var(--color-text-inverse); border-color: var(--color-text-on-inverse-muted); background: transparent; }
 .console-toast .btn-secondary:hover { background: var(--color-bg-inverse-raised); color: var(--color-text-inverse); }

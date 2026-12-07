@@ -183,6 +183,15 @@ class ThemeTokenTests(SimpleTestCase):
                 self.assertTrue(count and 1 <= int(count.group(1)) <= 3, rule)
                 self.assertRegex(rule, r'forwards|both')
 
+    def test_console_toast_clears_the_ask_aria_button_on_narrow_screens(self):
+        """C-M14: below 1000 px the centred toast would sit over the bottom-right Ask Aria button;
+        it rises above the button instead."""
+        css = (CSS_DIR / 'console.css').read_text(encoding='utf-8')
+        block = re.search(r'@media \(max-width: 999\.98px\) \{\s*body:has\(> \.ask-aria-fab\) \.console-toast '
+                          r'\{ bottom: calc\(([^)]*)\); \}', css)
+        self.assertIsNotNone(block)
+        self.assertIn('52px', block.group(1))     # the button's height
+
     def test_staff_table_references_never_wrap(self):
         """RF-/AR- references in console tables carry .ref-nowrap (console.css), so they
         don't break at the hyphen on narrow screens (T19)."""
