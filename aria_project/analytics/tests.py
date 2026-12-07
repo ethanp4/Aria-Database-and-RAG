@@ -290,15 +290,18 @@ class QueryBoundTests(Fixture):
     """Each tab is a fixed number of aggregate queries, whatever the data size."""
 
     def test_builders_use_a_fixed_number_of_queries(self):
-        f = self.filters()
-        for build, n in ((business.overview, 7), (business.sales, 4), (business.refunds, 5),
-                         (business.products, 4), (business.operations, 5), (pricing.pricing, 5)):
+        # each count includes 1 lookup of the daily-rollup coverage (analytics/rollups.py); the
+        # tabs that name products add 1 product lookup after aggregating by product id
+        for build, n in ((business.overview, 9), (business.sales, 6), (business.refunds, 6),
+                         (business.products, 6), (business.operations, 5), (pricing.pricing, 6)):
+            f = self.filters()
             with self.subTest(build=build.__name__), self.assertNumQueries(n):
                 build(f)
+        f = self.filters()
         # promotion results are one more query, only when there are promotions to report on
         start = self.now - timedelta(days=1)
         create_sale(self.admin, SaleInput('Live', 10, start, start + timedelta(days=5), [self.fins.pk], None))
-        with self.assertNumQueries(6):
+        with self.assertNumQueries(7):
             pricing.pricing(f)
         with self.assertNumQueries(5):
             workload.my_queue(self.staff, '', self.now)
@@ -306,13 +309,12 @@ class QueryBoundTests(Fixture):
             workload.team('30d', '', self.now)
 
     def test_query_count_does_not_grow_with_orders(self):
-        f = self.filters()
         with CaptureQueriesContext(connection) as before:
-            business.overview(f)
+            business.overview(self.filters())
         for _ in range(3):
             buy(self.bob, [Line(self.fins, 1)], US, self.now - timedelta(hours=5))
         with CaptureQueriesContext(connection) as after:
-            business.overview(f)
+            business.overview(self.filters())
         self.assertEqual(len(before), len(after))
 
     def test_second_request_is_served_from_cache(self):
@@ -322,8 +324,9 @@ class QueryBoundTests(Fixture):
             self.client.get(url)
         with CaptureQueriesContext(connection) as second:
             response = self.client.get(url)
-        # 4 sales queries + 1 comparison-coverage query, all served from the cache the second time
-        self.assertEqual(len(first) - len(second), 5)
+        # 6 sales queries (incl. the rollup coverage and product lookup) + 1 comparison-coverage
+        # query, all served from the cache the second time
+        self.assertEqual(len(first) - len(second), 7)
         self.assertContains(response, 'refreshes every 10 min')
 
     def test_cache_key_differs_per_filter(self):

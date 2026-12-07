@@ -100,9 +100,7 @@ def pricing(f):
             OrderItem.objects.filter(product_id__in=ids, order__status__in=PAID_STATUSES,
                                      order__created_at__gte=since)
             .values('product_id').annotate(units=Sum('quantity')).order_by()}                   # 4
-    items = q._country(OrderItem.objects.filter(order__status__in=PAID_STATUSES)
-                       .filter(cur.q('order__created_at')), f, 'order__')
-    blended = items.aggregate(rev=Sum('line_total'), cost=Sum(F('quantity') * F('product__cost')))  # 5
+    blended = q.sales_and_cost(f)                                                                # 5
     target, floor = settings.ANALYTICS_TARGET_MARGIN_PCT, settings.ANALYTICS_MARGIN_FLOOR_PCT
     counts = Product.objects.filter(is_active=True).annotate(margin=margin).aggregate(
         below_target=Count('pk', filter=Q(cost__gt=0, unit_price__gt=0, margin__lt=target)),
