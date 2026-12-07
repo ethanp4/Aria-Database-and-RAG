@@ -98,3 +98,21 @@ Explain the plan in the report, per CLAUDE.md.
 ### Then
 - Whole-branch final review of tasks 13–19, with one fix wave.
 - Push `feature/aria-v2` and open the PR into master. The user said "sure" to the push/PR item on 2026-12-07; do it after the review.
+
+### Task 20: Cost guardrails for Azure hosting (user: "$100 Azure credit, don't burn it")
+- **Site-wide daily cap on chat-model calls.** Add a setting `ARIA_LLM_DAILY_CALLS` (default 300). It counts every call to the chat model (policy answers and AI wording) in the shared cache. When the cap is reached:
+  - Ask Aria degrades gracefully: deterministic catalogue answers still work.
+  - Policy questions return the cited source excerpts without model wording, with the note "AI answers are paused for today — here are the policy sections".
+  - It is never an error, and invariant 6 is unchanged.
+- **`ARIA_LLM_PROVIDER=off`.** This is a real provider value that does the same graceful no-model mode, and consent is not asked. Tests cover both.
+- **`docs/deploy.md`: new section "Keeping Azure costs low".** It covers:
+  - Budget alerts at $25/$50/$75.
+  - Container Apps min replicas 0, max replicas 2, and the smallest CPU/memory that fits.
+  - Embeddings in-process: fastembed, no extra service.
+  - Chat model options with their trade-offs:
+    - (a) Ollama on Container Apps CPU, scale to zero. Slow, cold starts. Give the memory size.
+    - (b) GPU. Avoid on $100.
+    - (c) Claude via Azure AI Foundry. Check that credits apply to marketplace models.
+    - (d) `off`.
+  - A weekly spend checklist.
+  - Note: Neon free tier for the DB (not Azure credit).
