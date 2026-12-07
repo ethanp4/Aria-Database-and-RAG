@@ -42,7 +42,13 @@ class BackOfficeIdleTimeoutMiddleware:
 
     def _check(self, request):
         account = current_account(request)
-        if account is None or account.account_type not in BACKOFFICE_ROLES:
+        if account is None:
+            return
+        if account.account_type not in BACKOFFICE_ROLES:
+            if SEEN_KEY in request.session:
+                # demoted since the stamp was set: back to the default session length
+                del request.session[SEEN_KEY]
+                request.session.set_expiry(None)
             return
         now = int(time.time())
         seen = request.session.get(SEEN_KEY)

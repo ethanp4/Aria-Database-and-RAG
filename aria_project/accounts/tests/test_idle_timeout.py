@@ -2,6 +2,7 @@
 without a request (checked on every request, role read from the database); customers unchanged."""
 import time
 
+from django.conf import settings
 from django.contrib.auth.hashers import make_password
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
@@ -76,3 +77,23 @@ class IdleTimeoutTests(TestCase):
         response = self.client.post(LOGIN, {'username': 'fresh', 'password': 'Reef-Lantern-2048'})
         self.assertRedirects(response, CONSOLE, fetch_redirect_response=False)
         self.assertAlmostEqual(self.client.session[SEEN_KEY], time.time(), delta=5)
+
+    def test_demoted_account_gets_the_default_session_length_back(self):
+        # review fix 7: a staff session demoted to customer kept the 31-minute expiry
+        account = make_account('demoted', ROLE_STAFF)
+        self.sign_in(account)
+        self.client.get(CONSOLE)
+        self.assertAlmostEqual(self.client.session.get_expiry_age(), 31 * 60, delta=5)
+        Account.objects.filter(pk=account.pk).update(account_type=ROLE_CUSTOMER)
+        self.assertEqual(self.client.get(HISTORY).status_code, 200)
+        session = self.client.session
+        self.assertNotIn(SEEN_KEY, session)
+        self.assertEqual(session.get_expiry_age(), settings.SESSION_COOKIE_AGE)
+
+    def test_idle_timeout_applies_to_api_endpoints(self):
+        # review fix 10: the chatbot stream (JSON API) answers 401 once the session timed out
+        self.sign_in(make_account('api-staff', ROLE_STAFF), seen_minutes_ago=31)
+        response = self.client.post(reverse('chatbot:stream'), data='{"message": "hi"}',
+                                    content_type='application/json')
+        self.assertEqual(response.status_code, 401)
+        self.assertNotIn('account_id', self.client.session)
