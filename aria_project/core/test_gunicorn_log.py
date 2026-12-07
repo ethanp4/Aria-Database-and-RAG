@@ -1,6 +1,7 @@
 """L1: the gunicorn access log never contains the guest order link's secret."""
 import logging
 import runpy
+import sys
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -49,6 +50,24 @@ class GunicornErrorLogRedactionTests(SimpleTestCase):
         self.assertIn('/orders/guest/9/[redacted]', record.getMessage())
         self.assertIn('/orders/guest/9/[redacted]', record.exc_text)
         self.assertIn('for 7', record.getMessage())
+
+    def test_filter_redacts_a_traceback_rendered_later_from_exc_info(self):
+        conf = runpy.run_path(str(CONF))
+        secret = 'c' * 40
+        path = f'/orders/guest/5/{secret}/'
+        try:
+            raise RuntimeError(f'bad request {path}')
+        except RuntimeError:
+            exc_info = sys.exc_info()
+        record = logging.LogRecord('gunicorn.error', logging.ERROR, __file__, 1, 'boom', None, exc_info)
+        self.assertIsNone(record.exc_text)
+
+        self.assertTrue(conf['RedactingFilter']().filter(record))
+
+        output = logging.Formatter().format(record)
+        self.assertNotIn(secret, output)
+        self.assertIn('/orders/guest/5/[redacted]', output)
+        self.assertIn('RuntimeError', output)
 
     def test_filter_leaves_other_records_alone_and_handles_dict_args(self):
         conf = runpy.run_path(str(CONF))

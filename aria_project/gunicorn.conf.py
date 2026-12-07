@@ -48,6 +48,9 @@ class RedactingFilter(logging.Filter):
             record.args = tuple(redact(arg) for arg in record.args)
         elif isinstance(record.args, dict):
             record.args = {key: redact(arg) for key, arg in record.args.items()}
+        if record.exc_info and not record.exc_text:
+            # Formatter.format renders the traceback after filters run; render it now so it is redacted
+            record.exc_text = logging.Formatter().formatException(record.exc_info)
         if record.exc_text:
             record.exc_text = redact(record.exc_text)
         return True
