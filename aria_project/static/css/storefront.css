@@ -257,13 +257,14 @@
   font-size: var(--text-label); font-weight: 500; text-decoration: none; box-shadow: var(--shadow-card);
 }
 .sf-landing-hero__ask:hover { border-color: var(--color-brand-primary); color: var(--color-text-primary); background: var(--color-bg-subtle); }
+/* icon tint: aria.css masks icon imgs over background-color: currentColor, so `color` sets it */
 .sf-landing-hero__ask img { color: var(--color-brand-primary); }
 
 .sf-landing { padding: 64px var(--landing-gutter) 72px; display: flex; flex-direction: column; gap: 64px; }
 .sf-landing__section { display: flex; flex-direction: column; gap: 28px; }
 .sf-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .sf-section-head p { font-size: var(--text-body-sm); }
-/* one row on desktop (Figma: 5 columns at 1440; 6 categories -> 6 equal columns) */
+/* one row on desktop as in Figma: one equal column per category (NAV_CATEGORIES = 6) */
 .sf-category-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; }
 .sf-category { display: flex; flex-direction: column; color: var(--color-text-primary); text-decoration: none; border-radius: var(--radius-md); }
 .sf-category__photo {

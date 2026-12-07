@@ -96,11 +96,13 @@ class HomeTests(TestCase):
         self.assertNotContains(r, 'sf-photo-label')
         self.assertNotContains(r, 'photo--placeholder')
         html = r.content.decode()
-        straps_card = html[:html.index('Fin straps')]
-        straps_card = straps_card[straps_card.rindex('<li'):]
-        self.assertIn('/static/img/photos/fins.png', straps_card)
-        # hero, the BCD category tile and the BCD card
-        self.assertGreaterEqual(html.count('/static/img/photos/reef-hero.jpg'), 3)
+        def item(marker):  # the <li> holding marker
+            start = html[:html.index(marker)].rindex('<li')
+            return html[start:html.index('</li>', start)]
+        self.assertIn('/static/img/photos/fins.png', item('Fin straps'))
+        # no photographed BCD at all: the BCD tile and the BCD card both use the reef photo
+        self.assertIn('/static/img/photos/reef-hero.jpg', item('sf-category__label">BCDs'))
+        self.assertIn('/static/img/photos/reef-hero.jpg', item('Travel BCD'))
 
     def test_popular_card_adds_to_cart_with_csrf_and_sized_products_link_to_the_product(self):
         masks = Category.objects.create(name='Masks', nav_label='Masks')

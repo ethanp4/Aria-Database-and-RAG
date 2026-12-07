@@ -1,9 +1,12 @@
 """Storefront order and short menu labels for the seeded category names (Figma D-00 header:
 "Masks & snorkels", "Fins", "Wetsuits", "Dive computers", "Lights").
 
-Used by the seed commands; migration 0007 copies the same values onto existing rows. Admins can
+Used by the seed commands; migration 0008 copies the same values onto existing rows. Admins can
 change both on the category form.
 """
+
+# categories in the storefront header, landing "Shop by category" and landing footer (one row)
+NAV_CATEGORIES = 6
 
 # category name -> (display order, short label)
 STOREFRONT = {

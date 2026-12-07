@@ -10,9 +10,9 @@ from accounts.models import Profile
 from accounts.permissions import current_account, customer_or_guest
 from orders.models import Order
 from products.display import card_subtitle, category_photos, popular_products, with_photos
+from products.categories import NAV_CATEGORIES
 from products.models import Category
 
-from .context_processors import NAV_CATEGORIES
 from .forms import ContactForm, parse_order_reference
 from .models import SupportMessage
 from .ratelimit import hit as rate_limit_hit
@@ -36,7 +36,7 @@ def home_view(request):
     count = len(categories)
     return render(request, 'core/home.html', {
         'categories': categories,
-        # Figma: "Five categories"
+        # the count in words, as in Figma's section heading ("Six categories")
         'categories_label': f'{COUNT_WORDS.get(count, count)} categor{"y" if count == 1 else "ies"}'.capitalize(),
         'popular': popular,
     })

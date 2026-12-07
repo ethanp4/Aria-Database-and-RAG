@@ -1,9 +1,7 @@
 from accounts.models import ROLE_ADMIN, ROLE_STAFF
 from accounts.permissions import current_account
+from products.categories import NAV_CATEGORIES
 from products.models import Category
-
-# storefront header, landing "Shop by category" and landing footer (Figma D-00: one row)
-NAV_CATEGORIES = 6
 
 # console tab (templates/_console_nav.html) for each staff/admin view name prefix
 CONSOLE_TABS = (
