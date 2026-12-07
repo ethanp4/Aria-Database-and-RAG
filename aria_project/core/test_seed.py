@@ -1,0 +1,125 @@
+"""seed_business: business-scenario seed data (Task 9), run at a tiny scale."""
+from decimal import Decimal
+from io import StringIO
+
+from django.core.management import CommandError, call_command
+from django.db.models import Count, Q, Sum
+from django.test import TransactionTestCase
+
+from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account, Profile
+from core.models import SupportMessage
+from core.seed.verify import verify
+from orders.models import Order
+from payments.models import Payment
+from products.models import InventoryMovement, Product, Promotion
+from refunds.models import DuplicateRefundFlag, Refund, RefundEvent
+
+SCALE = '0.002'
+NOW = '2026-12-06T15:00:00+00:00'
+
+
+def seed(*extra, **kwargs):
+    out = StringIO()
+    call_command('seed_business', '--scale', SCALE, '--seed', '7', '--password', 'dev-only-pw',
+                 '--now', NOW, *extra, stdout=out, **kwargs)
+    return out.getvalue()
+
+
+# TransactionTestCase: the command commits its own transaction and is run more than once
+class SeedBusinessTests(TransactionTestCase):
+
+    def test_tiny_scale_passes_verify_and_counts_scale(self):
+        output = seed()
+        self.assertIn('verify: all checks passed', output)
+        self.assertEqual(verify(), [])
+
+        # 0.002 x 120,000 orders, 60,000 customers, 350 staff (min 4) and 10 admins (min 1)
+        self.assertEqual(Order.objects.count(), 240)
+        self.assertEqual(Account.objects.filter(account_type=ROLE_CUSTOMER).count(), 120)
+        self.assertGreaterEqual(Account.objects.filter(account_type=ROLE_STAFF).count(), 4)
+        self.assertGreaterEqual(Account.objects.filter(account_type=ROLE_ADMIN).count(), 1)
+        self.assertGreaterEqual(Product.objects.count(), 140)
+        self.assertEqual(Promotion.objects.filter(is_active=True).count(), 5)
+
+        statuses = dict(Order.objects.values_list('status').annotate(n=Count('pk')))
+        self.assertGreater(statuses.get('DELIVERED', 0), 150)
+        self.assertGreater(statuses.get('CONFIRMED', 0), 0, 'staff order list needs open orders')
+        self.assertGreater(statuses.get('PAYMENT_FAILED', 0), 0)
+        self.assertGreater(Refund.objects.count(), 0)
+        self.assertGreater(Refund.objects.filter(status__in=['requested', 'approved']).count(), 0)
+        self.assertGreater(SupportMessage.objects.count(), 0)
+
+    def test_sensitive_data_rules(self):
+        seed()
+        # token + last4 only, synthetic people only
+        self.assertFalse(Payment.objects.filter(token__regex=r'^[0-9]{12,19}$').exists())
+        self.assertFalse(Payment.objects.exclude(last4__isnull=True).exclude(last4__regex=r'^[0-9]{4}$').exists())
+        self.assertFalse(Profile.objects.exclude(email__endswith='example.test').exists())
+        self.assertFalse(Order.objects.exclude(contact_email__endswith='example.test').exists())
+        staff = Profile.objects.filter(account__account_type=ROLE_STAFF)
+        self.assertFalse(staff.filter(Q(department='') | Q(job_title='')).exists())
+
+    def test_refund_rows_follow_the_service_rules(self):
+        seed()
+        for refund in Refund.objects.prefetch_related('items__order_item'):
+            items = list(refund.items.all())
+            self.assertEqual(refund.amount, sum((i.amount for i in items), Decimal('0.00')))
+            for item in items:
+                self.assertEqual(item.amount, item.order_item.unit_price * item.quantity + item.tax_amount)
+            self.assertEqual(refund.version, RefundEvent.objects.filter(refund=refund).count())
+        refunded = (Refund.objects.filter(status='refunded').values('payment')
+                    .annotate(s=Sum('amount')))
+        for row in refunded:
+            self.assertEqual(Payment.objects.get(pk=row['payment']).refunded_amount, row['s'])
+        written_off = Refund.objects.filter(status='refunded', reason__in=['damaged', 'not_as_described'])
+        for refund in written_off:
+            other_restocks = Refund.objects.filter(
+                order=refund.order, status='refunded').exclude(reason__in=['damaged', 'not_as_described'])
+            if not other_restocks.exists():
+                self.assertFalse(InventoryMovement.objects.filter(
+                    reference_order=refund.order, reason='REFUND').exists())
+
+    def test_is_deterministic_for_a_seed(self):
+        seed()
+        first = self._fingerprint()
+        seed('--reset', '--i-know-this-is-dev')
+        self.assertEqual(self._fingerprint(), first)
+
+    def _fingerprint(self):
+        return (
+            Order.objects.aggregate(s=Sum('total_amount'), n=Count('pk')),
+            list(Order.objects.order_by('order_id').values_list('status', flat=True)),
+            Refund.objects.aggregate(s=Sum('amount'), n=Count('pk')),
+            DuplicateRefundFlag.objects.count(),
+            list(Product.objects.order_by('sku').values_list('sku', 'stock_quantity')),
+        )
+
+    def test_refuses_a_database_that_already_has_orders(self):
+        seed()
+        with self.assertRaisesMessage(CommandError, '--reset'):
+            seed()
+
+    def test_reset_needs_debug_or_explicit_flag(self):
+        seed()
+        # the test runner sets DEBUG=False
+        with self.assertRaisesMessage(CommandError, '--i-know-this-is-dev'):
+            seed('--reset')
+
+    def test_refuses_a_large_scale_in_tests(self):
+        with self.assertRaisesMessage(CommandError, 'scale'):
+            call_command('seed_business', '--scale', '0.5', '--password', 'x', stdout=StringIO())
+
+    def test_verify_fails_loudly_on_a_broken_invariant(self):
+        seed()
+        product = Product.objects.order_by('pk').first()
+        Product.objects.filter(pk=product.pk).update(stock_quantity=product.stock_quantity + 1)
+        failures = dict(verify())
+        self.assertIn('stock_equals_movements', failures)
+        with self.assertRaisesMessage(CommandError, 'stock_equals_movements'):
+            call_command('seed_business', '--verify-only', stdout=StringIO())
+
+    def test_verify_catches_a_confirmed_order_without_captured_payment(self):
+        seed()
+        order = Order.objects.filter(status='CONFIRMED').first()
+        Payment.objects.filter(pk=order.confirmed_payment_id).update(status='DECLINED')
+        self.assertIn('confirmed_orders_have_captured_payment', dict(verify()))
