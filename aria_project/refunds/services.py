@@ -539,8 +539,8 @@ def complete(refund, actor, gateway=None):
     except _GatewayDeclined as exc:
         logger.error('refund gateway declined: refund=%s error=%s', refund.pk, exc)
         Refund.objects.filter(pk=refund.pk, status=Refund.Status.APPROVED).update(payout_attempted_at=None)
-        raise RefundGatewayError('The payment provider did not accept the refund. Nothing was sent; '
-                                 'please try again.')
+        raise RefundGatewayError('The payment provider declined this refund. Nothing was sent. '
+                                 'Contact finance; retrying will not help.')
     except _GatewayFailed as exc:
         logger.error('refund gateway outcome unknown: refund=%s error=%s', refund.pk, exc)
         raise RefundGatewayError('The refund may have been sent; retry to confirm.')

@@ -500,8 +500,11 @@ class CompleteTests(RefundTestBase):
                 return GatewayResult(ok=False, ref='', error='processing_error')
 
         r = self.approved()
-        with self.assertRaises(RefundGatewayError):
+        with self.assertRaises(RefundGatewayError) as ctx:
             services.complete(r, self.staff, gateway=Declines())
+        # A-M6: a retry replays the same decline, so don't suggest one
+        self.assertEqual(str(ctx.exception), 'The payment provider declined this refund. Nothing was sent. '
+                                             'Contact finance; retrying will not help.')
         self.assert_nothing_paid(r)
         self.assertIsNone(r.payout_attempted_at)
         # the provider said no, so the approval may still be undone
