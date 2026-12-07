@@ -3,6 +3,11 @@
 Every window is a half-open [start, end) range of aware datetimes on `created_at`-style
 columns, so the existing created_at indexes stay usable. Custom ranges are capped at
 366 days to keep each aggregate bounded.
+
+Comparisons cover the same elapsed time (B-M1): a period that ends now (today in progress) is
+compared with a window shifted back by whole days (previous period) or a year (same dates last
+year) that ends at the same wall-clock time of day, not with whole days; the label says so.
+Custom ranges are whole days and are compared with whole days.
 """
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -36,6 +41,15 @@ def _year_back(day):
         return day.replace(year=day.year - 1, day=28)
 
 
+def _local_shift(moment, days=0, years=0):
+    """The same wall-clock time `days` days / `years` years earlier (site timezone, so a daylight
+    saving change in between doesn't move it by an hour)."""
+    local = timezone.localtime(moment).replace(tzinfo=None)
+    if years:
+        local = datetime.combine(_year_back(local.date()), local.time())
+    return timezone.make_aware(local - timedelta(days=days))
+
+
 def _parse_date(value):
     try:
         return datetime.strptime((value or '').strip(), '%Y-%m-%d').date()
@@ -59,6 +73,11 @@ class Window:
     @property
     def first_day(self):
         return timezone.localtime(self.start).date()
+
+    @property
+    def ends_mid_day(self):
+        """True when the window stops part-way through its last day (at the time of day of 'now')."""
+        return timezone.localtime(self.end).time() != time.min
 
     def label(self):
         a, b = self.first_day, self.last_day
@@ -126,8 +145,8 @@ class Filters:
         q_month = (today.month - 1) // 3 * 3 + 1
         return Window(_aware(today.replace(month=q_month, day=1)), self.now)
 
-    # comparison windows are whole days: the same number of calendar days as the current
-    # window (whose last day may still be in progress)
+    # comparison windows cover the same elapsed time as the current window: shifted back by its
+    # number of calendar days (or a year), so one ending now is compared up to the same time of day
     @property
     def comparison(self):
         if self.comparison_missing:
@@ -143,13 +162,12 @@ class Filters:
             return self.last_year
         cur = self.current
         n = (cur.last_day - cur.first_day).days + 1
-        return Window(_aware(cur.first_day - timedelta(days=n)), _aware(cur.first_day))
+        return Window(_local_shift(cur.start, days=n), _local_shift(cur.end, days=n))
 
     @property
     def last_year(self):
         cur = self.current
-        return Window(_aware(_year_back(cur.first_day)),
-                      _aware(_year_back(cur.last_day) + timedelta(days=1)))
+        return Window(_local_shift(cur.start, years=1), _local_shift(cur.end, years=1))
 
     @property
     def country_code(self):
@@ -173,7 +191,11 @@ class Filters:
         if self.comparison_missing:
             return f'no comparison data for {self.requested_comparison.label()}'
         cmp = self.comparison
-        return f'compared with {cmp.label()}' if cmp else 'no comparison'
+        if cmp is None:
+            return 'no comparison'
+        if cmp.ends_mid_day:
+            return f'compared with {cmp.label()} up to the same time of day'
+        return f'compared with {cmp.label()}'
 
     @property
     def compare_short(self):

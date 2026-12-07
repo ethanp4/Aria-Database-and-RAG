@@ -22,7 +22,7 @@ from accounts.regions import REGIONS
 from orders.models import Order
 from refunds.models import DuplicateRefundFlag, Refund
 
-from . import queries as q
+from . import queries as q, rollups
 from .common import (ZERO, Column, Median, Table, bucket_weeks, chart, dec, delta, elapsed,
                      estimates, hours, pct)
 
@@ -123,8 +123,7 @@ def apply_comparison_coverage(f):
 def overview(f):
     now = f.now
     cur, cmp, ly = f.current, f.comparison, f.last_year
-    start = min(w.start for w in (cur, cmp, ly) if w is not None)
-    by_day = q.orders_by_day(f, start, cur.end)                 # 1
+    by_day = q.orders_by_day(f, [cur, cmp, ly])                 # 1
     items = q.items_by_product(f)                               # 2
     refunds = q.refund_money_and_open(f, now)                   # 3
     stock = q.stock_summary(cur.start)                          # 4
@@ -318,8 +317,7 @@ def _attention(flags, refunds, stock, by_day, cur, now):
 
 def sales(f):
     cur, cmp = f.current, f.comparison
-    start = min(w.start for w in (cur, cmp) if w is not None)
-    by_day = q.orders_by_day(f, start, cur.end)                 # 1
+    by_day = q.orders_by_day(f, [cur, cmp])                     # 1
     items = q.items_by_product(f)                               # 2
     region_rows = q.regions(f)                                  # 3
     buyers = q.customers(f)                                     # 4
@@ -607,57 +605,58 @@ def _age_note(h):
     return f'oldest {h:.0f} h' if h < 72 else f'oldest {h / 24:.0f} days'
 
 
+def _median_hours(hist):
+    m = rollups.hist_median(hist) if hist is not None else None
+    return None if m is None else round(m, 1)
+
+
 def operations(f):
+    """Pipeline by status, shipping times, on-time share and carriers. Shipping times are whole-hour
+    histograms (daily shipping rollup + raw rest): medians are interpolated within the hour and an
+    order is late when it shipped ANALYTICS_SHIP_TARGET_HOURS or more after payment. Carrier
+    deliveries and transit times count orders delivered in the period."""
     now = f.now
     cur, cmp = f.current, f.comparison
-    target = timedelta(hours=settings.ANALYTICS_SHIP_TARGET_HOURS)
+    target_h = settings.ANALYTICS_SHIP_TARGET_HOURS
+    target = timedelta(hours=target_h)
     code = f.country_code
     orders = Order.objects.filter(ship_country=code) if code else Order.objects.all()
 
-    by_status = {r['status']: r['n'] for r in orders.filter(cur.q('created_at'))
-                 .values('status').annotate(n=Count('pk')).order_by()}                           # 1
-    shipped_windows = cur.q('shipped_at') | (cmp.q('shipped_at') if cmp else Q())
-    shipped = (orders.filter(shipped_windows, confirmed_at__isnull=False)
-               .annotate(wait=elapsed('shipped_at', 'confirmed_at')))
-    per_day = {r['day']: r for r in shipped.filter(cur.q('shipped_at'))
-               .annotate(day=TruncDate('shipped_at')).values('day')
-               .annotate(n=Count('pk'), late=Count('pk', filter=Q(wait__gt=target)))
-               .order_by()}                                                                      # 2
-    aggs = {'n_cur': Count('pk', filter=cur.q('shipped_at')),
-            'late_cur': Count('pk', filter=cur.q('shipped_at') & Q(wait__gt=target)),
-            'median_cur': Median('wait', filter=cur.q('shipped_at'))}
-    for i, (_, lo, hi) in enumerate(SHIP_BUCKETS):
-        cond = cur.q('shipped_at') & Q(wait__gte=timedelta(hours=lo))
-        if hi is not None:
-            cond &= Q(wait__lt=timedelta(hours=hi))
-        aggs[f'b{i}'] = Count('pk', filter=cond)
-    if cmp is not None:
-        aggs.update(n_cmp=Count('pk', filter=cmp.q('shipped_at')),
-                    late_cmp=Count('pk', filter=cmp.q('shipped_at') & Q(wait__gt=target)),
-                    median_cmp=Median('wait', filter=cmp.q('shipped_at')))
-    agg = shipped.aggregate(**aggs)                                                              # 3
-    carriers = list(shipped.filter(cur.q('shipped_at'))
-                    .annotate(transit=elapsed('delivered_at', 'shipped_at'))
-                    .values('carrier__name')
-                    .annotate(n=Count('pk'), late=Count('pk', filter=Q(wait__gt=target)),
-                              median=Median('wait'), delivered=Count('delivered_at'),
-                              transit_median=Median('transit'))
-                    .order_by('-n'))                                                             # 4
+    by_status = q.orders_by_status(f)                                                            # 1-2
+    ship = q.shipping(f)                                                                         # 2-5
     waiting = orders.filter(status=Order.Status.CONFIRMED).aggregate(
         n=Count('pk'), oldest=Min('confirmed_at'),
-        late=Count('pk', filter=Q(confirmed_at__lt=now - target)))                               # 5
+        late=Count('pk', filter=Q(confirmed_at__lt=now - target)))                               # 1
+
+    def late(hist):
+        return rollups.hist_count(hist, lo=target_h)
+    n_cur = sum(ship['cur'].values())
+    n_cmp = sum(ship['cmp'].values()) if cmp is not None else None
+    agg = {'n_cur': n_cur, 'late_cur': late(ship['cur']), 'median_cur': _median_hours(ship['cur']),
+           'n_cmp': n_cmp, 'late_cmp': late(ship['cmp']) if cmp is not None else None,
+           'median_cmp': _median_hours(ship['cmp'])}
+    for i, (_, lo, hi) in enumerate(SHIP_BUCKETS):
+        agg[f'b{i}'] = rollups.hist_count(ship['cur'], lo, hi)
+    per_day = ship['per_day']
+    names = set(ship['carrier_ship']) | set(ship['carrier_transit'])
+    carriers = sorted(({'carrier__name': name, 'n': sum(ship['carrier_ship'].get(name, {}).values()),
+                        'late': late(ship['carrier_ship'].get(name, {})),
+                        'median': _median_hours(ship['carrier_ship'].get(name, {})),
+                        'delivered': sum(ship['carrier_transit'].get(name, {}).values()),
+                        'transit_median': _median_hours(ship['carrier_transit'].get(name, {}))}
+                       for name in names), key=lambda c: (-c['n'], c['carrier__name'] or '~'))
 
     on_time = pct(agg['n_cur'] - agg['late_cur'], agg['n_cur'])
-    on_time_cmp = pct(agg['n_cmp'] - agg['late_cmp'], agg['n_cmp']) if cmp else None
+    on_time_cmp = pct(agg['n_cmp'] - agg['late_cmp'], agg['n_cmp']) if cmp is not None else None
     oldest_h = hours(now - waiting['oldest']) if waiting['oldest'] else None
     kpis = [
         _kpi('Waiting to ship', waiting['n'], 'int', None,
              note=_age_note(oldest_h)),
         _kpi('Shipped', agg['n_cur'], 'int', delta(agg['n_cur'], agg.get('n_cmp'))),
         _kpi('Shipped on time', on_time, 'pct', delta(on_time, on_time_cmp, kind='pts'),
-             note=f'within {settings.ANALYTICS_SHIP_TARGET_HOURS} h of payment'),
-        _kpi('Median time to ship', hours(agg['median_cur']), 'hours',
-             delta(hours(agg['median_cur']), hours(agg.get('median_cmp')), kind='abs', good='down')),
+             note=f'under {settings.ANALYTICS_SHIP_TARGET_HOURS} h from payment'),
+        _kpi('Median time to ship', agg['median_cur'], 'hours',
+             delta(agg['median_cur'], agg['median_cmp'], kind='abs', good='down')),
         _kpi('Late in the queue', waiting['late'], 'int', None,
              note=f'paid over {settings.ANALYTICS_SHIP_TARGET_HOURS} h ago, not shipped'),
     ]
@@ -669,7 +668,8 @@ def operations(f):
     on_time_w = [t - lt for t, lt in zip(total_w, late_w, strict=True)]
     charts = {'weekly': chart('stacked', w_labels, [
         {'name': 'Shipped on time', 'values': on_time_w, 'slot': 1, 'type': 'bar'},
-        {'name': f'Late (over {settings.ANALYTICS_SHIP_TARGET_HOURS} h)', 'values': late_w, 'slot': 2, 'type': 'bar'}],
+        {'name': f'Late ({settings.ANALYTICS_SHIP_TARGET_HOURS} h or more)', 'values': late_w, 'slot': 2,
+         'type': 'bar'}],
         summary=f'Orders shipped per week, on time and late, {len(w_labels)} weeks.')}
     shipped_n = agg['n_cur']
     buckets = [{'label': lbl, 'n': agg[f'b{i}'], 'pct': pct(agg[f'b{i}'], shipped_n), 'late': lo >= 48}
@@ -678,8 +678,8 @@ def operations(f):
     for b in buckets:
         b['bar'] = round(b['n'] / top_b * 100, 1) if top_b else 0
     carrier_rows = [{'name': c['carrier__name'] or 'No carrier recorded', 'n': c['n'],
-                     'on_time': pct(c['n'] - c['late'], c['n']), 'median': hours(c['median']),
-                     'delivered': c['delivered'], 'transit': hours(c['transit_median'])} for c in carriers]
+                     'on_time': pct(c['n'] - c['late'], c['n']), 'median': c['median'],
+                     'delivered': c['delivered'], 'transit': c['transit_median']} for c in carriers]
     tables = [
         Table('pipeline', 'Orders placed this period by current status', [Column('Status'), Column('Orders', 'int')],
               [[p['label'], p['n']] for p in pipeline] + [[e['label'], e['n']] for e in exits]),
@@ -690,7 +690,7 @@ def operations(f):
                                                              Column('Share %', 'pct')],
               [[b['label'], b['n'], b['pct']] for b in buckets]),
         Table('carriers', 'Carriers', [Column('Carrier'), Column('Shipped', 'int'), Column('On time %', 'pct'),
-                                       Column('Median hours to ship', 'hours'), Column('Delivered', 'int'),
+                                       Column('Median hours to ship', 'hours'), Column('Delivered in period', 'int'),
                                        Column('Median transit hours', 'hours')],
               [[c['name'], c['n'], c['on_time'], c['median'], c['delivered'], c['transit']] for c in carrier_rows]),
     ]

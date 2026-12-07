@@ -97,6 +97,9 @@ class Order(models.Model):
             # analytics Operations tab: shipped-in-period and time-to-ship (EXPLAIN showed a seq scan)
             models.Index(fields=['shipped_at'], name='idx_orders_shipped',
                          condition=Q(shipped_at__isnull=False)),
+            # Operations tab: deliveries in the period (today's, read raw next to the daily rollup)
+            models.Index(fields=['delivered_at'], name='idx_orders_delivered',
+                         condition=Q(delivered_at__isnull=False)),
             # staff order/refund search: icontains is UPPER(col) LIKE UPPER('%text%'); trigram
             # GIN indexes on the same expression answer it without reading every order
             GinIndex(OpClass(Upper('contact_email'), name='gin_trgm_ops'), name='idx_orders_email_trgm'),

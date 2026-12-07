@@ -10,14 +10,16 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
-from orders.models import Order, OrderItem
+from accounts.models import Account
+from orders.models import Carrier, Order, OrderItem
 from payments.models import Payment
 from products.models import Category, Product
 
 from . import business, pricing, queries as q, rollups
 from .common import PAID_STATUSES
 from .filters import Filters
-from .models import DailyOrderRollup, DailyProductRollup, RollupState
+from .models import (DailyCustomerRollup, DailyOrderRollup, DailyProductRollup, DailyShippingRollup,
+                     RollupState)
 
 ADDRESSES = {'CA': ('BC', 'ON'), 'US': ('WA', 'CA')}
 # Frozen clock for the fixture tests: data, refresh ("never today") and the assertions all agree on
@@ -25,9 +27,10 @@ ADDRESSES = {'CA': ('BC', 'ON'), 'US': ('WA', 'CA')}
 FROZEN_NOW = timezone.make_aware(datetime(2026, 6, 17, 15, 30))
 
 
-def make_order(n, product_lines, country, region, status, created):
+def make_order(n, product_lines, country, region, status, created, account=None):
     subtotal = sum(p.unit_price * qty for p, qty in product_lines)
     order = Order.objects.create(
+        account=account,
         status=Order.Status.PENDING_PAYMENT, contact_name='Test Diver', contact_email=f'r{n}@example.test',
         ship_line1='1 Reef Rd', ship_city='Town', ship_region=region, ship_postal_code='00000',
         ship_country=country, bill_line1='1 Reef Rd', bill_city='Town', bill_region=region,
@@ -46,9 +49,34 @@ def make_order(n, product_lines, country, region, status, created):
     return order
 
 
+# payment -> shipping times: whole hours (bucket edges), the 48 h target exactly, just under it, days
+SHIP_WAITS = [timedelta(hours=10), timedelta(hours=48), timedelta(hours=47, minutes=59), timedelta(hours=72),
+              timedelta(hours=130), timedelta(hours=5, minutes=30), timedelta(hours=23, minutes=59, seconds=59),
+              timedelta(hours=24)]
+TRANSITS = [timedelta(hours=30), timedelta(hours=72), timedelta(hours=1, minutes=1), timedelta(hours=96, minutes=30)]
+
+
+def ship(order, n, status, carriers, now):
+    """Confirmed / shipped / delivered timestamps for paid orders, the carrier, and nothing after `now`."""
+    if status not in PAID_STATUSES:
+        return
+    created = Order.objects.values_list('created_at', flat=True).get(pk=order.pk)
+    confirmed = created + timedelta(minutes=n % 3)
+    fields = {'confirmed_at': confirmed}
+    shipped = confirmed + SHIP_WAITS[n % len(SHIP_WAITS)]
+    if status != Order.Status.CONFIRMED and shipped < now:
+        fields.update(shipped_at=shipped, carrier=carriers[n % len(carriers)])
+        delivered = shipped + TRANSITS[n % len(TRANSITS)]
+        if status in (Order.Status.DELIVERED, Order.Status.REFUNDED) and delivered < now:
+            fields['delivered_at'] = delivered
+    Order.objects.filter(pk=order.pk).update(**fields)
+
+
 class RollupFixture(TestCase):
     """~80 days of orders, both countries, paid / declined / sold-out / pending statuses, orders
-    at the very start and end of days, and a few today (never rolled up)."""
+    at the very start and end of days, and a few today (never rolled up); signed-in customers
+    (new and old accounts, repeat buyers) and guests; shipping and delivery times across hour
+    edges, three carriers and none, some shipped or delivered today."""
 
     @classmethod
     def setUpClass(cls):
@@ -74,6 +102,13 @@ class RollupFixture(TestCase):
                     Order.Status.PAYMENT_FAILED, Order.Status.OUT_OF_STOCK, Order.Status.PENDING_PAYMENT,
                     Order.Status.CONFIRMED]
         today = timezone.localtime(cls.now).replace(hour=0, minute=0, second=0, microsecond=0)
+        carriers = [Carrier.objects.create(name='R post'), Carrier.objects.create(name='R express'), None,
+                    Carrier.objects.create(name='R freight')]
+        accounts = []
+        for k, joined_days_ago in enumerate((200, 45, 20, 10, 2, 0)):
+            account = Account.objects.create(username=f'rollup{k}', password_hash='x')
+            Account.objects.filter(pk=account.pk).update(created_at=today - timedelta(days=joined_days_ago, hours=-k))
+            accounts.append(account)
         n = 0
         for days_ago in range(0, 80, 3):
             for i, status in enumerate(statuses):
@@ -86,7 +121,9 @@ class RollupFixture(TestCase):
                 if created >= cls.now:
                     created = cls.now - timedelta(minutes=1 + i)
                 lines = [(cls.products[i % 3], 1 + i % 2)] + ([(cls.products[(i + 1) % 3], 2)] if i % 2 else [])
-                make_order(n, lines, country, region, status, created)
+                account = None if n % 4 == 3 else accounts[(days_ago * 7 + i) % len(accounts)]
+                order = make_order(n, lines, country, region, status, created, account)
+                ship(order, n, status, carriers, cls.now)
                 n += 1
 
     def filters(self, **params):
@@ -117,8 +154,9 @@ class RollupEqualsRawTests(RollupFixture):
         state = RollupState.objects.get()
         self.assertEqual(state.last_day, timezone.localdate() - timedelta(days=1))
         self.assertEqual(state.first_day, timezone.localdate() - timedelta(days=78))
-        self.assertFalse(DailyOrderRollup.objects.filter(day__gte=timezone.localdate()).exists())
-        self.assertTrue(DailyProductRollup.objects.exists())
+        for model in (DailyOrderRollup, DailyProductRollup, DailyShippingRollup, DailyCustomerRollup):
+            self.assertFalse(model.objects.filter(day__gte=timezone.localdate()).exists(), model)
+            self.assertTrue(model.objects.exists(), model)
 
     def test_rollup_totals_equal_raw_order_totals(self):
         paid = Order.objects.filter(status__in=PAID_STATUSES, created_at__lt=rollups.day_start(timezone.localdate()))
@@ -127,11 +165,27 @@ class RollupEqualsRawTests(RollupFixture):
                          sum(paid.values_list('total_amount', flat=True)))
         self.assertEqual(sum(DailyProductRollup.objects.values_list('units', flat=True)),
                          sum(OrderItem.objects.filter(order__in=paid).values_list('quantity', flat=True)))
+        signed_in = paid.filter(account__isnull=False)
+        self.assertEqual(sum(DailyCustomerRollup.objects.values_list('orders', flat=True)), signed_in.count())
+        self.assertEqual(DailyCustomerRollup.objects.values('account').distinct().count(),
+                         signed_in.values('account').distinct().count())
+        before_today = rollups.day_start(timezone.localdate())
+        shipped = Order.objects.filter(shipped_at__lt=before_today, confirmed_at__isnull=False)
+        delivered = Order.objects.filter(delivered_at__lt=before_today, shipped_at__isnull=False,
+                                         confirmed_at__isnull=False)
+        self.assertGreater(shipped.count(), 20)
+        self.assertGreater(delivered.count(), 10)
+        self.assertEqual(sum(DailyShippingRollup.objects.values_list('shipped', flat=True)), shipped.count())
+        self.assertEqual(sum(DailyShippingRollup.objects.values_list('delivered', flat=True)), delivered.count())
+        late = sum(1 for o in shipped if o.shipped_at - o.confirmed_at >= timedelta(hours=48))
+        self.assertEqual(sum(DailyShippingRollup.objects.filter(hours__gte=48).values_list('shipped', flat=True)),
+                         late)
 
     def test_each_query_matches_raw(self):
         for params in self.cases():
             with self.subTest(params=params):
-                raw, rolled = self.both(lambda f: q.orders_by_day(f, f.current.start - timedelta(days=400), f.current.end), params)
+                raw, rolled = self.both(lambda f: q.orders_by_day(f, [f.current, f.requested_comparison, f.last_year]),
+                                        params)
                 self.assertEqual(raw, rolled)
                 raw, rolled = self.both(lambda f: sorted(q.items_by_product(f), key=lambda r: r['product_id']), params)
                 self.assertEqual(raw, rolled)
@@ -145,6 +199,38 @@ class RollupEqualsRawTests(RollupFixture):
                 self.assertEqual(raw, rolled)
                 raw, rolled = self.both(lambda f: q.velocity(f, f.now - timedelta(days=28), f.now), params)
                 self.assertEqual(raw, rolled)
+                raw, rolled = self.both(q.customers, params)
+                self.assertEqual(raw, rolled)
+                raw, rolled = self.both(q.shipping, params)
+                self.assertEqual(raw, rolled)
+                raw, rolled = self.both(q.orders_by_status, params)
+                self.assertEqual(raw, rolled)
+
+    def test_customer_and_shipping_figures_match_a_plain_scan(self):
+        """The raw path itself (rollups off) against a direct count of the fixture's orders."""
+        f = self.filters(period='30d')
+        cur = f.current
+        with override_settings(ARIA_ANALYTICS_ROLLUPS=False):
+            buyers = q.customers(f)
+            stats = q.shipping(f)
+            by_status = q.orders_by_status(f)
+        paid = Order.objects.filter(status__in=PAID_STATUSES, account__isnull=False,
+                                    created_at__gte=cur.start, created_at__lt=cur.end)
+        per = {}
+        for o in paid.select_related('account'):
+            per.setdefault(o.account_id, []).append(o)
+        self.assertEqual(buyers['active'], len(per))
+        self.assertEqual(buyers['repeat'], sum(1 for v in per.values() if len(v) >= 2))
+        self.assertEqual(buyers['new'], sum(1 for v in per.values() if v[0].account.created_at >= cur.start))
+        shipped = [o for o in Order.objects.filter(shipped_at__gte=cur.start, shipped_at__lt=cur.end,
+                                                   confirmed_at__isnull=False)]
+        self.assertEqual(sum(stats['cur'].values()), len(shipped))
+        self.assertEqual(sum(sum(h.values()) for h in stats['carrier_ship'].values()), len(shipped))
+        self.assertEqual(sum(r['late'] for r in stats['per_day'].values()),
+                         sum(1 for o in shipped if o.shipped_at - o.confirmed_at >= timedelta(hours=48)))
+        in_window = Order.objects.filter(created_at__gte=cur.start, created_at__lt=cur.end)
+        for status in Order.Status.values:
+            self.assertEqual(by_status.get(status, 0), in_window.filter(status=status).count(), status)
 
     def test_every_tab_matches_raw(self):
         for params in self.cases():
@@ -154,12 +240,28 @@ class RollupEqualsRawTests(RollupFixture):
                     raw, rolled = self.both(lambda f, build=build: build(business.apply_comparison_coverage(f)), params)
                     self.assertEqual(raw, rolled)
 
+    def test_operations_and_overview_query_counts_are_fixed(self):
+        # operations: coverage, status (rollup + live/raw), shipping (2 rollup + 3 raw), waiting queue;
+        # overview: coverage, orders (2), products (2 + lookup), refunds, stock, slow movers,
+        # customers (rollup and raw in one query), flags
+        for build, n in ((business.operations, 9), (business.overview, 11)):
+            with self.subTest(build=build.__name__), self.assertNumQueries(n):
+                build(self.filters(period='12m'))
+
     def test_refresh_is_idempotent(self):
         before = list(DailyOrderRollup.objects.order_by('day', 'ship_country', 'ship_region').values())
         products_before = list(DailyProductRollup.objects.order_by('day', 'ship_country', 'product').values(
             'day', 'ship_country', 'product', 'units', 'revenue'))
+        shipping_before = sorted(DailyShippingRollup.objects.values_list('day', 'ship_country', 'carrier', 'hours',
+                                                                         'shipped', 'delivered'), key=str)
+        customers_before = sorted(DailyCustomerRollup.objects.values_list('day', 'ship_country', 'account', 'orders',
+                                                                          'joined'), key=str)
         call_command('refresh_analytics_rollups', '--days', '30', verbosity=0)
         call_command('refresh_analytics_rollups', verbosity=0)
+        self.assertEqual(shipping_before, sorted(DailyShippingRollup.objects.values_list(
+            'day', 'ship_country', 'carrier', 'hours', 'shipped', 'delivered'), key=str))
+        self.assertEqual(customers_before, sorted(DailyCustomerRollup.objects.values_list(
+            'day', 'ship_country', 'account', 'orders', 'joined'), key=str))
         after = list(DailyOrderRollup.objects.order_by('day', 'ship_country', 'ship_region').values())
         strip = [{k: v for k, v in r.items() if k != 'id'} for r in before]
         self.assertEqual(strip, [{k: v for k, v in r.items() if k != 'id'} for r in after])
@@ -184,7 +286,9 @@ class RollupEqualsRawTests(RollupFixture):
         RollupState.objects.update(last_day=timezone.localdate() - timedelta(days=20))
         DailyOrderRollup.objects.filter(day__gt=timezone.localdate() - timedelta(days=20)).delete()
         DailyProductRollup.objects.filter(day__gt=timezone.localdate() - timedelta(days=20)).delete()
-        for build in (business.overview, business.sales, business.products):
+        DailyShippingRollup.objects.filter(day__gt=timezone.localdate() - timedelta(days=20)).delete()
+        DailyCustomerRollup.objects.filter(day__gt=timezone.localdate() - timedelta(days=20)).delete()
+        for build in (business.overview, business.sales, business.products, business.operations):
             raw, rolled = self.both(lambda f, build=build: build(business.apply_comparison_coverage(f)), {'period': '30d'})
             self.assertEqual(raw, rolled)
         # the next refresh fills the gap, not just the last 3 days
@@ -303,6 +407,75 @@ class PromotionResultsTests(RollupFixture):
         old.ends_at = self.now + timedelta(days=1)
         start, end = pricing._promo_window({'starts_at': old.starts_at, 'ends_at': old.ends_at}, self.now)
         self.assertEqual((start, end), (self.now - timedelta(days=366), self.now))
+
+
+class ComparisonWindowTests(TestCase):
+    """B-M1: a period that ends now (today in progress) is compared with the same elapsed time, its
+    comparison ending at the same time of day, and the label says so; whole-day custom ranges are
+    compared with whole days."""
+
+    def filters(self, now=FROZEN_NOW, **params):
+        return Filters.from_query(params, now=now)
+
+    def test_previous_period_ends_at_the_same_time_of_day(self):
+        for period in ('30d', 'qtd', 'ytd', '12m'):
+            with self.subTest(period=period):
+                f = self.filters(period=period, compare='prev')
+                cur, cmp = f.current, f.comparison
+                self.assertEqual(cmp.end - cmp.start, cur.end - cur.start)
+                self.assertEqual(cmp.end, cur.start - (cur.start - cmp.start) + (cur.end - cur.start))
+                self.assertEqual(timezone.localtime(cmp.end).time(), timezone.localtime(cur.end).time())
+                self.assertIn('same time of day', f.compare_label)
+
+    def test_last_year_ends_at_the_same_time_of_day(self):
+        f = self.filters(period='30d', compare='yoy')
+        self.assertEqual(f.comparison.end, FROZEN_NOW.replace(year=FROZEN_NOW.year - 1))
+        self.assertEqual(f.comparison.start, f.current.start.replace(year=FROZEN_NOW.year - 1))
+        self.assertIn('same time of day', f.compare_label)
+
+    def test_whole_day_ranges_compare_whole_days(self):
+        f = self.filters(period='custom', **{'from': '2026-05-01', 'to': '2026-05-10'}, compare='prev')
+        self.assertEqual((f.comparison.first_day.isoformat(), f.comparison.last_day.isoformat()),
+                         ('2026-04-21', '2026-04-30'))
+        self.assertEqual(f.comparison.end, f.current.start)
+        self.assertNotIn('same time of day', f.compare_label)
+
+    @override_settings(TIME_ZONE='America/Toronto')
+    def test_same_wall_clock_time_across_a_daylight_saving_change(self):
+        now = timezone.make_aware(datetime(2026, 3, 20, 15, 30))   # DST began March 8
+        f = self.filters(now=now, period='30d', compare='prev')
+        self.assertEqual(timezone.localtime(f.comparison.end).replace(tzinfo=None), datetime(2026, 2, 18, 15, 30))
+
+    def test_comparison_totals_stop_at_the_same_time_of_day(self):
+        category = Category.objects.create(name='W fins')
+        fins = Product.objects.create(sku='W-FIN', name='W fins', category=category, unit_price=Decimal('100.00'),
+                                      cost=Decimal('60.00'), stock_quantity=50, reorder_level=5)
+        same_time = FROZEN_NOW - timedelta(days=30)        # the comparison's last moment
+        make_order(1, [(fins, 1)], 'CA', 'BC', Order.Status.CONFIRMED, same_time - timedelta(hours=1))
+        make_order(2, [(fins, 1)], 'CA', 'BC', Order.Status.CONFIRMED, same_time + timedelta(hours=1))  # later that day
+        make_order(3, [(fins, 1)], 'CA', 'BC', Order.Status.CONFIRMED, FROZEN_NOW - timedelta(hours=5))
+        with mock.patch('django.utils.timezone.now', return_value=FROZEN_NOW):
+            call_command('refresh_analytics_rollups', '--rebuild', '--no-warm', verbosity=0)
+        for flag in (True, False):
+            with self.subTest(rollups=flag), override_settings(ARIA_ANALYTICS_ROLLUPS=flag):
+                f = business.apply_comparison_coverage(self.filters(period='30d', compare='prev'))
+                self.assertEqual(q.paid_order_counts(f), {'cur': 1, 'cmp': 1})
+                orders = next(k for k in business.sales(f)['kpis'] if k['label'] == 'Orders')
+                self.assertEqual((orders['value'], orders['delta']['dir']), (1, 'flat'))
+                net = next(k for k in business.overview(f)['kpis'] if k['label'] == 'Net revenue')
+                self.assertEqual(net['delta']['dir'], 'flat')
+
+
+class HistogramMedianTests(TestCase):
+    """Medians of the Operations tab come from hourly histograms ({whole hours: orders}), linearly
+    interpolated inside the hour that holds the middle order."""
+
+    def test_median_of_hourly_buckets(self):
+        self.assertIsNone(rollups.hist_median({}))
+        self.assertEqual(rollups.hist_median({10: 1}), 10.5)
+        self.assertEqual(rollups.hist_median({1: 2, 3: 2}), 2.0)
+        self.assertEqual(rollups.hist_median({0: 1, 5: 3}), 5 + (2 - 1) / 3)
+        self.assertEqual(rollups.hist_median({4: 0, 6: 2}), 6.0 + 0.5)
 
 
 class SplitTests(TestCase):

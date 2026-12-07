@@ -2,6 +2,8 @@
 rebuild them any time with `manage.py refresh_analytics_rollups --rebuild`."""
 from django.db import models
 
+from accounts.models import Account
+from orders.models import Carrier
 from products.models import Product
 
 
@@ -37,6 +39,41 @@ class DailyProductRollup(models.Model):
         db_table = 'analytics_daily_products'
         constraints = [
             models.UniqueConstraint(fields=['day', 'ship_country', 'product'], name='analytics_daily_products_key'),
+        ]
+
+
+class DailyShippingRollup(models.Model):
+    """Hourly histograms per day x ship country x carrier: `shipped` = orders shipped that day
+    whose payment-to-shipping time was `hours` whole hours (floored); `delivered` = orders
+    delivered that day whose shipping-to-delivery time was `hours` whole hours. Medians,
+    on-time shares and time buckets of the Operations tab are read from these counts."""
+    day = models.DateField()
+    ship_country = models.CharField(max_length=2)
+    carrier = models.ForeignKey(Carrier, on_delete=models.SET_NULL, null=True, related_name='+', db_index=False)
+    hours = models.IntegerField()
+    shipped = models.IntegerField(default=0)
+    delivered = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = 'analytics_daily_shipping'
+        # no unique key: a deleted carrier turns its rows into "no carrier" rows (as on the orders)
+        indexes = [models.Index(fields=['day'], name='analytics_daily_shipping_day')]
+
+
+class DailyCustomerRollup(models.Model):
+    """Paid orders per day x ship country x signed-in customer, with the account's sign-up time,
+    so distinct, repeat and new customers of any range are exact without reading the orders.
+    Narrow rows: a 12-month count reads about a tenth of the bytes of the orders table."""
+    day = models.DateField()
+    ship_country = models.CharField(max_length=2)
+    account = models.ForeignKey(Account, on_delete=models.CASCADE, related_name='+', db_index=False)
+    orders = models.IntegerField(default=0)
+    joined = models.DateTimeField()
+
+    class Meta:
+        db_table = 'analytics_daily_customers'
+        constraints = [
+            models.UniqueConstraint(fields=['day', 'ship_country', 'account'], name='analytics_daily_customers_key'),
         ]
 
 

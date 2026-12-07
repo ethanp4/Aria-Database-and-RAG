@@ -229,7 +229,8 @@ class AggregateTests(Fixture):
     def test_operations_figures(self):
         data = business.operations(self.filters())
         self.assertEqual(kpi(data, 'Shipped')['value'], 1)
-        self.assertEqual(kpi(data, 'Median time to ship')['value'], 10.0)
+        # shipped 10 h after payment: hourly buckets, interpolated within the hour [10, 11)
+        self.assertEqual(kpi(data, 'Median time to ship')['value'], 10.5)
         self.assertEqual(kpi(data, 'Shipped on time')['value'], 100.0)
         self.assertEqual(kpi(data, 'Waiting to ship')['value'], 2)      # the US order and the old one
 
@@ -309,9 +310,11 @@ class QueryBoundTests(Fixture):
 
     def test_builders_use_a_fixed_number_of_queries(self):
         # each count includes 1 lookup of the daily-rollup coverage (analytics/rollups.py); the
-        # tabs that name products add 1 product lookup after aggregating by product id
+        # tabs that name products add 1 product lookup after aggregating by product id. Operations
+        # (no rollups built here): status counts, shipped and delivered histograms, shipped per
+        # day, the waiting queue
         for build, n in ((business.overview, 9), (business.sales, 6), (business.refunds, 6),
-                         (business.products, 6), (business.operations, 5), (pricing.pricing, 6)):
+                         (business.products, 6), (business.operations, 6), (pricing.pricing, 6)):
             f = self.filters()
             with self.subTest(build=build.__name__), self.assertNumQueries(n):
                 build(f)

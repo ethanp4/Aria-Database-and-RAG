@@ -8,8 +8,7 @@ Container Apps scheduled job (docs/performance-and-scale.md, "Scheduling the rol
     python manage.py refresh_analytics_rollups --rebuild  # every day from the first order
 
 After refreshing it warms the cached figures of every admin analytics tab for the default
-filters, so the first admin visit is fast (the Operations tab and customer counts still read raw
-orders and take long to build cold at full scale). `--warm-only` just warms; `--no-warm` skips it.
+filters, so the first admin visit is fast. `--warm-only` just warms; `--no-warm` skips it.
 
 Idempotent: rerunning it gives the same rows. Use the direct (non-pooled) database host, like
 migrations: it runs one transaction that may take a while on a full rebuild.
@@ -50,6 +49,7 @@ class Command(BaseCommand):
         if result is None:
             self.stdout.write('Nothing to roll up (no orders, or no complete day yet).')
             return
-        first, last, orders, products = result
+        first, last, orders, products, shipping, customers = result
         self.stdout.write(self.style.SUCCESS(
-            f'Rolled up {first} to {last}: {orders} order rows, {products} product rows.'))
+            f'Rolled up {first} to {last}: {orders} order rows, {products} product rows, '
+            f'{shipping} shipping rows, {customers} customer rows.'))
