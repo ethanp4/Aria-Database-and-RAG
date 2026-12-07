@@ -44,6 +44,8 @@ POLICY = {
     # contact our dive staff: guests and customers (staff/admin use the console)
     'core:contact': STOREFRONT,
     'core:contact_sent': STOREFRONT,
+    # help page (Figma H-05): storefront help for guests and customers; staff/admin use the console
+    'core:help': STOREFRONT,
     'accounts:login': PUBLIC,
     'accounts:register': PUBLIC,
     'accounts:logout': ANY_POST,

@@ -406,3 +406,33 @@
 .sf-removed .btn-link { color: inherit; font-weight: 600; min-height: var(--tap); padding: 0 8px; }
 .sf-thumb--photo { object-fit: cover; }
 .sf-unavailable { color: var(--color-error); font-size: var(--text-body-sm); margin: 0; }
+
+/* help page (Figma H-05, 2325:321): cards stack on mobile, two columns on wide screens */
+.sf-help__intro { display: flex; flex-direction: column; gap: 16px; }
+.sf-help__intro h1, .sf-help__intro p { margin: 0; }
+.sf-help__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(440px, 100%), 1fr)); gap: 16px; align-items: start; }
+.sf-help__card { gap: 12px; }
+.sf-help__card--terms { gap: 16px; grid-row: span 2; }
+.sf-help__card h2 { margin: 0; }
+.sf-help__link { align-self: flex-start; display: inline-flex; align-items: center; min-height: var(--tap); color: var(--color-brand-primary); text-decoration: underline; }
+.sf-help__link:hover { color: var(--color-brand-primary-hover); }
+.sf-help__terms { display: flex; flex-direction: column; gap: 16px; margin: 0; }
+.sf-help__terms div { display: flex; flex-direction: column; gap: 4px; }
+.sf-help__terms dt { font-size: var(--text-label); font-weight: 500; line-height: 1.5; color: var(--color-text-primary); }
+.sf-help__terms dd { margin: 0; line-height: 1.5; color: var(--color-text-secondary); }
+.sf-help__person {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding-top: 12px; border-top: 1px solid var(--color-border-default);
+}
+.sf-help__person p { font-size: var(--text-body-sm); }
+.sf-help__person-link {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding: 12px 16px;
+  border-radius: var(--radius-sm); font-weight: 600; color: var(--color-brand-primary); text-decoration: none;
+}
+.sf-help__person-link:hover { background: var(--color-brand-subtle); color: var(--color-brand-primary); text-decoration: underline; }
+@media (max-width: 575.98px) {
+  .sf-help.aria-page { padding-top: 24px; }
+  .sf-help.aria-page > * + * { margin-top: 16px; }
+  .sf-help__card { padding: 16px; }
+  .sf-help__person-link { padding-right: 0; }
+}

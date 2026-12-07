@@ -123,3 +123,11 @@ def contact_sent_view(request):
     if message is None:
         return redirect('core:contact')
     return render(request, 'core/contact.html', {'sent': message})
+
+
+# H-05 Help page (Figma 2325:321): sizing, gear words, orders, and the routes to Ask Aria and staff.
+# Guests and customers; staff/admin work in the console (no storefront help bar), so 403 here.
+@customer_or_guest
+@require_GET
+def help_view(request):
+    return render(request, 'core/help.html')
