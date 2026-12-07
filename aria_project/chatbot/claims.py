@@ -29,22 +29,26 @@ _DO = (r'refund|cancel|change|update|modify|process|issue|initiate|submit|place|
        r'book|request|escalate|reset|unlock|put through|take care of|go ahead')
 _ADVERBS = r'(?:\s+(?:just|already|now|also|successfully|personally|gone ahead and|went ahead and|been able to))*'
 
+# case-insensitive: a model writing "i have refunded ..." is making the same claim
 _CLAIMS = (
     # "I have refunded", "I've cancelled", "I just processed", "I went ahead and changed", "I updated"
-    re.compile(r"\bI(?:\s*['’]ve|\s+have|\s+had)?" + _ADVERBS + r'\s+(?:' + _DONE + r')\b'),
+    re.compile(r"\bI(?:\s*['’]ve|\s+have|\s+had)?" + _ADVERBS + r'\s+(?:' + _DONE + r')\b', re.I),
     # "we have issued", "we've cancelled", "we just refunded" (simple "we refund ..." is policy talk)
-    re.compile(r"\b[Ww]e(?:\s*['’]ve|\s+have|\s+just|\s+went ahead and|\s+have gone ahead and)" + _ADVERBS
-               + r'\s+(?:' + _DONE + r')\b'),
+    re.compile(r"\bwe(?:\s*['’]ve|\s+have|\s+just|\s+went ahead and|\s+have gone ahead and)" + _ADVERBS
+               + r'\s+(?:' + _DONE + r')\b', re.I),
     # "I'll cancel", "I will refund", "I'm going to change", "let me cancel"
-    re.compile(r"\b(?:I\s*['’]ll|I\s+will|I\s*['’]m\s+going\s+to|I\s+am\s+going\s+to|[Ll]et\s+me)"
-               r"(?:\s+(?:now|just|also|go ahead and|right away))*\s+(?:" + _DO + r')\b'),
+    re.compile(r"\b(?:I\s*['’]ll|I\s+will|I\s*['’]m\s+going\s+to|I\s+am\s+going\s+to|let\s+me)"
+               r"(?:\s+(?:now|just|also|go ahead and|right away))*\s+(?:" + _DO + r')\b', re.I),
     # "... has been cancelled by me / by Aria"
-    re.compile(r'\b(?:' + _DONE + r")\s+(?:\w+\s+){0,3}?by\s+(?:me|Aria)\b(?!['’]s)"),
+    re.compile(r'\b(?:' + _DONE + r")\s+(?:\w+\s+){0,3}?by\s+(?:me|Aria)\b(?!['’]s)", re.I),
 )
 # a claim word right after one of these is a condition or a description of policy, not a claim
 _CONDITION = re.compile(r'\b(?:once|when|after|if|until|before|as soon as|unless|whenever)\s+$', re.I)
-# a sentence ends at . ! ? (plus closing quotes/brackets) followed by space, or at a line break
-_BOUNDARY = re.compile(r'(?<=[.!?])["\'”’)\]]*\s+|\n+')
+# Where text may be released. A line break alone is NOT a boundary (a model can write
+# "I have\nrefunded ..."): a sentence ends at . ! ? : (plus closing quotes/brackets) followed by
+# whitespace, or a line break ends a line when the next line starts a list item.
+_BOUNDARY = re.compile(r'(?<=[.!?:])["\'”’)\]]*\s+|\n+(?=[ \t]*(?:[-*•]|\d+[.)])[ \t])')
+_SENTENCE_END = re.compile(r'[.!?]["\'”’)\]]*\s*$')
 
 
 def claims_action(sentence):
@@ -61,6 +65,7 @@ class ActionClaimFilter:
 
     def __init__(self):
         self._buffer = ''
+        self._previous = ''  # the last released piece, when it did not end a sentence
         self.replaced = False
 
     def feed(self, text):
@@ -80,8 +85,12 @@ class ActionClaimFilter:
         return self._checked(rest) if rest else ''
 
     def _checked(self, sentence):
-        if not claims_action(sentence):
+        # a piece released at a list break or colon is checked again together with the next one,
+        # so a claim can't straddle a boundary
+        context, self._previous = self._previous + sentence, ('' if _SENTENCE_END.search(sentence) else sentence)
+        if not claims_action(context):
             return sentence
+        self._previous = ''
         if self.replaced:
             return ''
         self.replaced = True

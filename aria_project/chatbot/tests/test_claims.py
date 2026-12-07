@@ -76,6 +76,29 @@ class FilterTests(SimpleTestCase):
         self.assertNotIn('changed your address', joined)
         self.assertIn(claims.NO_ACTIONS_LINE, joined)
 
+    def test_a_line_break_inside_a_claim_does_not_split_it(self):
+        # review fix 2: a bare line break used to end the "sentence" and let the claim through
+        for pieces in (['I have\nrefunded your order.'],
+                       ["I've gone ahead and\n", 'cancelled it.'],
+                       ['Sure. I have\n', '\n', 'refunded you.']):
+            with self.subTest(pieces=pieces):
+                joined = ''.join(filtered(pieces))
+                self.assertIn(claims.NO_ACTIONS_LINE, joined)
+                self.assertNotIn('refunded', joined)
+                self.assertNotIn('cancelled it', joined)
+
+    def test_lists_and_paragraphs_still_stream_line_by_line(self):
+        out = filtered(['Returns:\n', '- Unused items\n', '- Within 30 days\n\n', 'Ask us anything.'])
+        self.assertEqual(''.join(out), 'Returns:\n- Unused items\n- Within 30 days\n\nAsk us anything.')
+        # released while streaming: after the colon, and each list item once the next one starts
+        self.assertEqual(out[:3], ['Returns:\n', '', '- Unused items\n'])
+
+    def test_lowercase_first_person_claims_are_caught(self):
+        for sentence in ('i have refunded your order.', "i've cancelled it.", 'we have issued a refund.',
+                         "i'll cancel the order for you."):
+            with self.subTest(sentence=sentence):
+                self.assertTrue(claims.claims_action(sentence))
+
 
 @mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
 @mock.patch.object(retrieval, '_search_chunks', return_value=[chunk(similarity=0.7)])
