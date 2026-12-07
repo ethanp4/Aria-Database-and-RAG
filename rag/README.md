@@ -113,8 +113,8 @@ The instructions now ask for at most 3 short sentences (~60 words), the direct a
 | `rag_eval` (74 questions): hit@3 / must-refuse refused / false refusals / decisions / scope leaks | 59/59, 12/12, 0/59, 71/71, 0 | 59/59, 12/12, 0/59, 71/71, 0 (retrieval unchanged) |
 | `rag_eval --questions holdout.yaml` (16) | 10/11, 5/5, 1/11, 15/16, 0 | same |
 | "Did you mean" questions answering from their own document | 32/32 | 32/32 |
-| `--with-model --category vague` (6): answers citing a retrieved source | 3/6, mean 234 words | 6/6, mean 48 words |
-| `--with-model --category exact` (18): answers citing a retrieved source | 16/18 (recorded above) | 16/18, mean 35 words (misses: regulator servicing, "can Ask Aria cancel" — the latter correctly says it cannot act) |
+| `--with-model --category vague` (6): answers citing a retrieved source | 3/6, mean 234 words | 6/6, mean 48 words (re-run with the stricter prompt-sources check: 6/6, 47) |
+| `--with-model --category exact` (18): answers citing a retrieved source | 16/18 (recorded above) | 16/18, mean 35 words, same with the stricter prompt-sources check (misses: regulator servicing, "can Ask Aria cancel" — the latter correctly says it cannot act) |
 
 No answer claimed an action. Refusals happen before the model is called, so they cannot change with the prompt (must-refuse 12/12 and 5/5 above). Latency on the local stack is in `docs/performance-and-scale.md` (Ask Aria latency).
 
