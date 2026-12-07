@@ -27,6 +27,8 @@ from django.http import HttpResponse
 DEFAULT_LIMITS = {
     'orders_lookup': (10, 15 * 60),
     'contact_guest': (5, 60 * 60),
+    # signed-in contact messages, per account
+    'contact': (10, 60 * 60),
     # Ask Aria shopping assistant (public catalogue questions): per session and per IP
     'assistant': (40, 10 * 60),
     # failed sign-ins, per IP and per typed (lowercased) username; only failures count
@@ -131,6 +133,7 @@ def limit_failed_logins(login_view):
         if response.status_code != 302:
             hit(request, 'login', identities, client=False)
         return response
+    wrapper.aria_rate_limited = True
     return wrapper
 
 

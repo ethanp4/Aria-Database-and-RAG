@@ -131,6 +131,18 @@ class ContactTests(TestCase):
                 self.assertEqual(r.status_code, 200)
         self.assertFalse(SupportMessage.objects.exists())
 
+    @override_settings(ARIA_RATE_LIMITS={'contact_guest': (5, 3600), 'contact': (2, 3600)})
+    def test_signed_in_senders_are_rate_limited_per_account(self):
+        # L3: a new session or IP does not reset a signed-in sender's count
+        for ip in ('10.0.0.1', '10.0.0.2'):
+            login(self.client, self.alice)
+            self.assertEqual(self.client.post(CONTACT, contact_data(), REMOTE_ADDR=ip).status_code, 302)
+            self.client.logout()
+        login(self.client, self.alice)
+        r = self.client.post(CONTACT, contact_data(), REMOTE_ADDR='10.0.0.3')
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(SupportMessage.objects.count(), 2)
+
     @override_settings(ARIA_RATE_LIMITS={'contact_guest': (2, 3600)})
     def test_guests_are_rate_limited_customers_are_not(self):
         for _ in range(2):

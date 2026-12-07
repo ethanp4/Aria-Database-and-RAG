@@ -74,7 +74,10 @@ def contact_view(request):
                     raise Http404
                 request.session[SENT_SESSION_KEY] = existing.pk
                 return redirect('core:contact_sent')
-            if account is None and not rate_limit_hit(request, 'contact_guest'):
+            # guests per IP and session; signed-in senders per account (a new session doesn't reset it)
+            allowed = (rate_limit_hit(request, 'contact_guest') if account is None
+                       else rate_limit_hit(request, 'contact', [('a', account.pk)], client=False))
+            if not allowed:
                 form.add_error(None, MSG_RATE_LIMITED)
                 return render(request, 'core/contact.html', {'form': form}, status=429)
             try:
