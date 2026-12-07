@@ -509,6 +509,18 @@ class ConsentAndPhrasingTests(AssistantTestCase):
         self.assertEqual(parsed[1][1], {'reason': 'timeout'})
         self.assertEqual(parsed[0][1]['answer']['title'], 'Medium-Tall is the chart match')
 
+    def test_lock_is_released_when_building_the_facts_fails(self):
+        # review fix 6: phrase() owns the lock from the first line, facts_text() included
+        answer = answer_of(ask(self.client, FIGMA_QUESTION))
+        lock = ratelimit.Lock('assistant-phrasing:test-facts', 30)
+        self.assertTrue(lock.acquire())
+        with mock.patch.object(phrasing, 'facts_text', side_effect=RuntimeError('bad facts')):
+            with self.assertRaises(RuntimeError):
+                phrasing.phrase(answer, FIGMA_QUESTION, lock=lock)
+        again = ratelimit.Lock('assistant-phrasing:test-facts', 30)
+        self.assertTrue(again.acquire())
+        again.release()
+
     def test_phrase_raises_timeout_and_stops_reading_the_stream(self):
         stop = threading.Event()
         read = []

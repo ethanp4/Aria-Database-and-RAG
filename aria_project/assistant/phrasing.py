@@ -189,11 +189,11 @@ def phrase(answer, question, timeout=None, lock=None):
 
     `lock` (an acquired core.ratelimit.Lock) is released when the model call has really ended:
     by the worker thread, which can outlive the timeout, or here if no worker was started."""
-    facts = facts_text(answer)
-    user = f'<question>{_clean(question, 500)}</question>\n<facts>\n{facts}\n</facts>'
     timeout = settings.ARIA_PHRASING_TIMEOUT if timeout is None else timeout
     cancel, result = threading.Event(), {}
-    try:
+    try:  # owns the lock from here: anything that fails before the worker starts releases it
+        facts = facts_text(answer)
+        user = f'<question>{_clean(question, 500)}</question>\n<facts>\n{facts}\n</facts>'
         # a daemon thread, so a model that never answers can't keep the request (or the process) waiting
         worker = threading.Thread(target=_generate, args=(get_chat_provider(), user, cancel, result, lock),
                                   name='aria-phrasing', daemon=True)
