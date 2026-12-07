@@ -75,7 +75,7 @@ which adds overhead on big aggregates, so these run higher than the same queries
 |---|---|---|---|
 | Home, browse (category / search), product, cart | 0.2-25 ms | same | already indexed; the home page's 25 ms is the popular-products query, cached 30 min |
 | Customer order history / detail | 1.4 / 0.5 ms | same | |
-| Staff order list (page 1 / page 10) | 2.8 / 7.0 ms | same | |
+| Staff order list (page 1 / page 10) | 2.8 / 7.0 ms | same; any depth 0.04 ms | keyset paging (Task 15): a page 60,000 orders deep is one index range scan, no OFFSET; the capped count runs on the first page only |
 | Staff order search by customer name | 290 ms | 15 ms | trigram indexes, conditions on `orders` itself (below) |
 | Staff order search by email | 632 ms | 0.9 ms | |
 | Staff order search, no match | 609 ms | 0.7 ms | |
@@ -87,7 +87,7 @@ which adds overhead on big aggregates, so these run higher than the same queries
 | Analytics sales, cold (YTD / 12 months) | 2,099 / 1,835 ms | 146 / 135 ms | rollups; the 12-month product query spilled a 25 MB sort to disk |
 | Analytics products / refunds, cold (12 months) | 188 / 68 ms | 35 / 20 ms | |
 | Analytics pricing, cold (12 months) | 224 ms | 173 ms | |
-| Analytics operations, cold (YTD / 12 months) | 781 / 986 ms | unchanged (noise 0.8-1.3 s) | not rolled up (section 9) |
+| Analytics operations, cold (YTD / 12 months) | 781 / 986 ms | 79 / 95 ms (Task 15, wall clock of the builder) | shipping histograms rollup, `idx_orders_delivered` (section 4) |
 | Policy chatbot retrieval (pgvector + full text) | 11-30 ms end to end, 2-3 ms SQL | | 82 chunks; no ANN index needed yet |
 
 **Indexes added** (all in migrations; the big tables with `AddIndexConcurrently` in non-atomic
@@ -141,7 +141,43 @@ analytics cache cleared before each request, best of 2:
 
 (The "raw" column already includes the query rewrite that stopped the 25 MB sort spill; the original
 code took 1.7-2.1 s for overview/sales.) With rollups the order-count-dependent part of these tabs is
-gone except the customer counts (section 9).
+gone except the customer counts (below and section 9).
+
+**Operations and customer counts (Task 15).** Two more tables, built by the same refresh:
+
+- `analytics_daily_shipping`: day x ship country x carrier x whole hours. `shipped` counts orders shipped
+  that day by payment-to-shipping time, `delivered` counts orders delivered that day by transit time.
+  Both are final once the day is over (an order ships once, is delivered once). Medians, on-time share
+  and the time buckets are computed from these hourly histograms, on both the rollup and the raw path:
+  a median is interpolated inside the hour holding the middle order (so one order shipped after exactly
+  10 h reads 10.5 h), and an order is late at `ANALYTICS_SHIP_TARGET_HOURS` (48) hours or more. Carrier
+  deliveries and transit times now count orders delivered in the period. Rows grow with days x carriers x
+  hours, not orders: 154,755 rows (15 MB) for 12 months at 120k orders, at most ~4x that at 100x.
+- `analytics_daily_customers`: one row per signed-in customer per day (paid orders, sign-up time). Active,
+  new and repeat customers stay exact: the rollup rows of whole days and the raw rows of today are
+  unioned and grouped per customer in one query. 94,774 rows (12 MB) at 120k orders: the rows are
+  narrow, so a 12-month count reads about a tenth of the bytes, but the row count grows with
+  customer-days (section 9).
+- Pipeline counts by current status: delivered orders (the bulk) are the rollup's paid orders less the
+  paid ones still confirmed, shipped or refunded, which are counted live through
+  `idx_orders_status_created` with pending and cancelled; failed and sold-out attempts come from the
+  order rollup.
+
+Builder wall clock on a copy of the 120k-order seed, warm database cache, best of 3 (raw path vs rollups):
+
+| 12 months (YTD) | Raw | Rollups |
+|---|---|---|
+| Operations | 259 ms (248) | 95 ms (79) |
+| Customer counts | 68 ms (70) | 40 ms (35) |
+| Overview (incl. customer counts) | 267 ms (242) | 111 ms (113) |
+
+The daily 3-day refresh, all four tables, took 3.6 s at 120k orders including Django start-up. The migration that adds the tables
+forgets the covered range, so every tab reads raw until the next `refresh_analytics_rollups` (which then
+rebuilds everything): run it once after deploying.
+
+**Comparisons (B-M1).** A period that ends now is compared with the window the same number of days (or a
+year) earlier, ending at the same wall-clock time of day, so both cover the same elapsed time; the scope
+line says "up to the same time of day". Custom ranges are whole days and compare with whole days.
 
 Tests (`analytics/test_rollups.py`) build every tab and query both ways on a fixture with orders across
 80 days, both countries, every status and orders at day boundaries, and require identical results;
@@ -165,8 +201,8 @@ after midnight site time, against the **direct** (non-pooled) Neon host like mig
 - **Any host:** `15 0 * * * cd /app && python manage.py refresh_analytics_rollups`.
 
 After the refresh the command warms the admin analytics caches for the default filters (section 9):
-the run takes as long as building those tabs cold (seconds at 120k orders, a few minutes at 12M,
-dominated by Operations). Optional: `*/10 8-18 * * 1-5 ... refresh_analytics_rollups --warm-only`
+the run takes as long as building those tabs cold (seconds at 120k orders; at 12M dominated by the
+customer counts, see section 9). Optional: `*/10 8-18 * * 1-5 ... refresh_analytics_rollups --warm-only`
 keeps the default views warm during office hours.
 
 `ARIA_ANALYTICS_ROLLUPS=false` switches the tabs back to raw queries (e.g. while investigating a
@@ -317,21 +353,13 @@ instances plus Neon at 1-2 CU around the clock; check current pricing (docs/depl
 
 ## 9. What remains
 
-- **Operations tab** (delivery-time medians per carrier) and the **customer counts** on overview/sales are
-  still computed from raw rows: ~0.8-1.3 s and ~0.15 s cold at 120k orders, so roughly 80-130 s and
-  ~15 s at 12M rows a year. They are cached for 10 minutes, but a cold 12-month view would time out
-  (gunicorn `GUNICORN_TIMEOUT` is 120 s).
-  **Done (stopgap):** `refresh_analytics_rollups` now rebuilds every admin tab's cache for its default
-  filters after the refresh (`--warm-only` warms without refreshing, `--no-warm` skips it), so the
-  default views are built by the job, not by an admin's request. A warmed entry lives
-  `ANALYTICS_CACHE_SECONDS` (10 minutes): to keep the default views warm through the working day,
-  schedule `refresh_analytics_rollups --warm-only` at that interval during office hours (each run pays
-  the cold cost above in the job, not in a request), or raise `ANALYTICS_CACHE_SECONDS`. Any other
-  filter (another period, a country, a custom range) on Operations is still built cold in the request
-  and **may time out at full scale**.
-  **Follow-up (2026-12-07):** move the Operations tab (per-day delivery-time histogram per carrier) and
-  the customer counts (daily distinct-customer sets or a HyperLogLog-style approximation) onto the
-  rollups; docs/follow-ups.md, "Analytics".
+- ~~**Operations tab** and **customer counts** read raw orders~~ **done (Task 15)**: both read the daily
+  rollups (section 4); Operations no longer depends on order volume. The **customer counts** stay exact
+  and read one rollup row per customer per day, so they still grow with buyers: about 2x faster than
+  raw here, i.e. a few seconds cold for 12 months at 12M orders/year (estimate, not measured), inside
+  the request timeout. If that is too slow, add a per-month customer table for whole months or switch to
+  an approximate distinct count. `refresh_analytics_rollups` still warms every tab's default view, and
+  `--warm-only` during office hours keeps them warm.
 - **Very broad staff searches** (a term matching most rows, e.g. `example.test`) still take ~0.6 s at
   120k orders because the trigram index returns most of the table. Add a `statement_timeout` for the
   search queries and a minimum search length.

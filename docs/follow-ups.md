@@ -47,10 +47,12 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
   add an attempt counter / "declined by provider" state once a real gateway is wired.
 
 ## Analytics
-- **(2026-12-07) Move the Operations tab and the customer counts onto the rollups.** They still read raw
-  orders: ~80-130 s cold for a 12-month Operations view at 12M orders a year (over the 120 s gunicorn
-  timeout). Today `refresh_analytics_rollups` warms the default-filter caches (stopgap, see
-  docs/performance-and-scale.md section 9); other filters are still built cold in the request.
+- ~~**(2026-12-07) Move the Operations tab and the customer counts onto the rollups.**~~ done (Task 15):
+  `analytics_daily_shipping` (hourly shipping/transit histograms) and `analytics_daily_customers` (one row
+  per customer per day); docs/performance-and-scale.md sections 4 and 9. Still open: the exact customer
+  counts read one rollup row per customer-day, so they grow with buyers (about 2x faster than raw, not
+  100x); if they get slow at full scale, use a per-month table for whole months or an approximate
+  distinct count.
 
 ## Deployment (Aria v2, Task 10; docs/deploy.md)
 - Rate-limit counters on `DatabaseCache` are read-then-write; simultaneous hits can undercount. Fine for abuse limits; use Redis if they must be exact.
@@ -79,11 +81,11 @@ ports, `/admin/` off by default). Not done yet:
 
 ## Final review (2026-12-07): accepted for later
 Low impact, recorded rather than fixed in the final fix wave:
-- Analytics comparison windows: "previous period" compares a partial today with whole days (B-M1).
+- ~~Analytics comparison windows: "previous period" compares a partial today with whole days (B-M1).~~ done (Task 15): the comparison ends at the same time of day, labelled.
 - Ask Aria phrasing: the phrasing lock is released on timeout while the worker thread may still be streaming (B-M5).
 - Ask Aria: guests have no daily cap (only the 10-minute per session/IP limit) (B-M6).
 - Ask Aria routing: "I bought a wetsuit, what size ..." goes to the policy chatbot instead of the size facts (B-M7).
-- Popular-products cache can stampede on expiry (several workers rebuild at once); fine at today's cost (B-M10).
+- ~~Popular-products cache can stampede on expiry (several workers rebuild at once); fine at today's cost (B-M10).~~ done (Task 15): one worker rebuilds under a short cache lock, the others serve the stale list.
 - Some captions use 13 px / 12 px text, below the 16 px body-sm minimum (C-M6).
 - Ask Aria: if reverting an "added to cart" fails, the Undo stays visible (C-M7).
 - theme.js: when storage is blocked, the OS colour-scheme listener isn't attached (C-M8).
