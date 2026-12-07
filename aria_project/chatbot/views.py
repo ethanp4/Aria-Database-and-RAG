@@ -180,9 +180,13 @@ def stream_chat(request):
         return _too_many(MSG_BUSY)
     handed_over = False
     try:
-        rate_limit_hit(request, 'chat', identity)
-        rate_limit_hit(request, 'chat_daily', identity, client=False)
-        response = _respond(request, account, question, lock)
+        def count():
+            # a question counts only once it will be answered: a 409 consent round-trip, or a
+            # retrieval failure, must not use up the visitor's allowance
+            rate_limit_hit(request, 'chat', identity)
+            rate_limit_hit(request, 'chat_daily', identity, client=False)
+
+        response = _respond(request, account, question, lock, count)
         handed_over = isinstance(response, StreamingHttpResponse)
         return response
     finally:
@@ -190,7 +194,7 @@ def stream_chat(request):
             lock.release()
 
 
-def _respond(request, account, question, lock):
+def _respond(request, account, question, lock, count):
     try:
         retrieval = retrieve(question, account)
         # the asking account's own orders (customers) or the orders named by AR reference (staff)
@@ -209,6 +213,7 @@ def _respond(request, account, question, lock):
                              'consent_required': True, 'provider': consent.provider_info()}, status=409)
     else:
         stream = _stream_answer(question, retrieval.sources, orders)
+    count()
     response = StreamingHttpResponse(_LockedStream(stream, lock), content_type='text/event-stream')
     response['Cache-Control'] = 'no-cache'
     response['X-Accel-Buffering'] = 'no'

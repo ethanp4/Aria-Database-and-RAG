@@ -609,6 +609,20 @@ class ChatLimitTests(IndexedTestCase):
                                   content_type='application/json', REMOTE_ADDR='10.0.0.3')
         self.assertEqual(response.status_code, 429)
 
+    @override_settings(ARIA_RATE_LIMITS={'chat': (2, 600)})
+    def test_consent_round_trip_does_not_count_against_the_limits(self, _search, _embed):
+        client = Client()
+        login(client, self.account, ai_consent=False)
+        with self.answer():
+            for _ in range(3):  # three 409s: a count of 3 would exceed the limit of 2
+                self.assertEqual(post(client).status_code, 409)
+            session = client.session
+            consent_for(session)
+            session.save()
+            for _ in range(2):  # both still allowed, and then counted
+                events(post(client))
+            self.assertEqual(post(client).status_code, 429)
+
     @override_settings(ARIA_CHAT_DAILY_LIMIT=2)
     def test_daily_cap_per_account(self, _search, _embed):
         with self.answer():
