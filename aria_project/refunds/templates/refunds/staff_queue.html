@@ -169,8 +169,8 @@
                         <td class="queue-table__check">
                             {% if r.status == 'requested' %}<label><input type="checkbox" name="refund" value="{{ r.pk }}:{{ r.version }}" aria-label="Select {{ r.reference }}" data-row-check{% if r.selected %} checked{% endif %}></label>{% endif %}
                         </td>
-                        <th scope="row"><a href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }}</a>{% if r.changed %} <span class="queue-table__changed">Changed</span>{% endif %}</th>
-                        <td><a href="{% url 'orders:staff_detail' r.order_id %}">{{ r.order.reference }}</a></td>
+                        <th scope="row"><a class="ref-nowrap" href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }}</a>{% if r.changed %} <span class="queue-table__changed">Changed</span>{% endif %}</th>
+                        <td><a class="ref-nowrap" href="{% url 'orders:staff_detail' r.order_id %}">{{ r.order.reference }}</a></td>
                         <td>{{ r.customer }}</td>
                         <td>{{ r.product_label }}</td>
                         <td class="num">{{ r.amount|floatformat:2|intcomma }}</td>

@@ -171,6 +171,26 @@ class ThemeTokenTests(SimpleTestCase):
                       if int(m.group(1)) < 14]
         self.assertEqual(offenders, [])
 
+    def test_staff_table_references_never_wrap(self):
+        """RF-/AR- references in console tables carry .ref-nowrap (console.css), so they
+        don't break at the hyphen on narrow screens (T19)."""
+        link = re.compile(r'<a\b([^>]*)>\{\{ [\w.]*reference \}\}</a>')
+        offenders, checked = [], 0
+        for path in BASE.glob('**/templates/**/*.html'):
+            source = path.read_text(encoding='utf-8')
+            if path.name == '_refund_rows.html':     # rows included into a console table
+                tables = source
+            else:
+                tables = ''.join(re.findall(r'<table class="console-table.*?</table>', source, re.S))
+            for m in link.finditer(tables):
+                if ':staff_detail' not in m.group(1):
+                    continue
+                checked += 1
+                if 'ref-nowrap' not in m.group(1):
+                    offenders.append(f'{path.relative_to(BASE)}: {m.group(0)[:70]}')
+        self.assertGreaterEqual(checked, 10)
+        self.assertEqual(offenders, [])
+
     def test_templates_have_no_hardcoded_colours(self):
         attr = re.compile(r'(?:stroke|fill|color|background)\s*[=:]\s*"?\s*#[0-9a-fA-F]{3,6}\b')
         offenders = []
