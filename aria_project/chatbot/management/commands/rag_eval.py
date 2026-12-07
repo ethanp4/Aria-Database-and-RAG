@@ -121,7 +121,7 @@ class Command(BaseCommand):
         """Answer the questions that passed retrieval; check each answer cites a source title."""
         from chatbot.providers import get_chat_provider
         provider = get_chat_provider()
-        answered = cited = 0
+        answered = cited = words = 0
         self.stdout.write('\n== answers (chat model) ==')
         for q in questions:
             result = results[q['id']]
@@ -137,5 +137,8 @@ class Command(BaseCommand):
             has_citation = any(title in re.findall(r'\[([^\]]+)\]', text) for title in titles)
             answered += 1
             cited += has_citation
+            words += len(text.split())
             self.stdout.write(f'{"cited" if has_citation else "NO CITE"} {q["id"]}: {" ".join(text.split())[:300]}')
         self.stdout.write(f'answers citing a retrieved source: {rag_eval.percent((cited, answered))}')
+        if answered:
+            self.stdout.write(f'mean answer length: {words / answered:.0f} words')

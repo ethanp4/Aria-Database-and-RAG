@@ -317,6 +317,120 @@ class ProviderAgnosticStreamTests(IndexedTestCase):
             parsed = events(post(self.client))
         self.assertEqual([e for e, _ in parsed], ['sources', 'error'])
 
+    def test_short_answer_rules_keep_cite_refuse_and_no_action(self, _search, _embed):
+        # task 13: short answers; every earlier rule stays (CLAUDE.md invariants 5 and 6)
+        rules = views.SYSTEM_INSTRUCTIONS
+        self.assertIn('at most 3 short sentences', rules)
+        self.assertIn('direct answer first', rules)
+        self.assertIn('Do not quote whole passages', rules)
+        self.assertIn('square brackets', rules)
+        self.assertIn('could not find the information', rules)
+        self.assertIn('Do not invent policies', rules)
+        self.assertIn('never claim to have performed an action', rules)
+        self.assertIn('refund-risk scores', rules)
+
+
+def section(path, heading, similarity, content='Items can be returned within 30 days.', title=None):
+    return {'source_path': path, 'title': title or path.rsplit('/', 1)[-1], 'heading': heading,
+            'content': content, 'similarity': similarity}
+
+
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
+@override_settings(ARIA_LLM_PROVIDER='claude', ARIA_RAG_TOP_K=5, ARIA_RAG_MIN_SIMILARITY=0.41)
+class SourcesAndPromptTests(IndexedTestCase):
+    """Sources: one entry per document. Prompt: the best 3 sources, trimmed (retrieval unchanged)."""
+
+    RETURNS = 'rag/documents/shared/returns-and-refunds.md'
+
+    def setUp(self):
+        super().setUp()
+        login(self.client, make_account('cust1'))
+
+    def ask(self, chunks):
+        provider = FakeChatProvider(['Within 30 days [Returns and refunds].'])
+        with mock.patch.object(retrieval, '_search_chunks', return_value=chunks), \
+                mock.patch.object(views, 'get_chat_provider', return_value=provider):
+            parsed = events(post(self.client))
+        return parsed, provider
+
+    def test_two_sections_of_one_document_are_one_source_with_both_headings(self, _embed):
+        parsed, _ = self.ask([section(self.RETURNS, 'Returns', 0.8, title='Returns and refunds'),
+                              section(self.RETURNS, 'Refund timing', 0.7, title='Returns and refunds')])
+        self.assertEqual(parsed[0], ('sources', {'sources': [
+            {'title': 'Returns and refunds', 'heading': 'Returns · Refund timing', 'path': self.RETURNS}]}))
+
+    def test_same_heading_twice_is_listed_once(self, _embed):
+        chunks = [section(self.RETURNS, 'Returns', 0.8), section(self.RETURNS, 'Returns', 0.7)]
+        parsed, _ = self.ask(chunks)
+        self.assertEqual([s['heading'] for s in parsed[0][1]['sources']], ['Returns'])
+
+    def test_only_the_best_three_sources_reach_the_model_and_are_cited(self, _embed):
+        chunks = [section(f'rag/documents/shared/doc-{i}.md', f'H{i}', 0.9 - i / 100, content=f'Fact {i}.')
+                  for i in range(5)]
+        parsed, provider = self.ask(chunks)
+        context = provider.calls[0]['system'][1]
+        self.assertIn('Fact 0.', context)
+        self.assertIn('Fact 2.', context)
+        self.assertNotIn('Fact 3.', context)
+        self.assertEqual([s['path'] for s in parsed[0][1]['sources']],
+                         [f'rag/documents/shared/doc-{i}.md' for i in range(3)])
+
+    def test_long_excerpts_are_trimmed_at_a_sentence(self, _embed):
+        long_text = ('Returns are accepted within 30 days. ' * 40).strip()
+        _, provider = self.ask([section(self.RETURNS, 'Returns', 0.8, content=long_text)])
+        context = provider.calls[0]['system'][1]
+        excerpt = context.split('\n', 2)[-1]
+        self.assertLessEqual(len(excerpt), views.MAX_EXCERPT_CHARS)
+        self.assertTrue(excerpt.endswith('within 30 days.'))
+
+    def test_trimming_does_not_change_the_refusal_decision(self, _embed):
+        # the gate runs on retrieval scores before anything is trimmed: weak sources still refuse
+        provider = FakeChatProvider(['nope'])
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[section(self.RETURNS, 'R', 0.2)]), \
+                mock.patch.object(views, 'get_chat_provider', return_value=provider):
+            parsed = events(post(self.client))
+        self.assertEqual(parsed[-1], ('done', {'refused': True}))
+        self.assertEqual(provider.calls, [])
+
+    def test_customer_sources_never_include_support_documents(self, _embed):
+        parsed, _ = self.ask([section('rag/documents/support/refund-review.md', 'Risk', 0.95),
+                              section(self.RETURNS, 'Returns', 0.8)])
+        self.assertEqual([s['path'] for s in parsed[0][1]['sources']], [self.RETURNS])
+
+
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
+@mock.patch.object(retrieval, '_search_chunks', return_value=[])
+class IdentityHeaderTests(IndexedTestCase):
+    """X-Aria-Account says who the session is signed in as now (stale-tab detection on the page)."""
+
+    def test_signed_in_customer(self, _search, _embed):
+        account = make_account('andres.roy')
+        login(self.client, account)
+        response = post(self.client)
+        self.assertEqual(response[views.IDENTITY_HEADER], f'{account.pk}|user|andres.roy')
+
+    def test_admin_is_reported_as_admin(self, _search, _embed):
+        account = make_account('boss', role='admin')
+        login(self.client, account)
+        self.assertEqual(post(self.client)[views.IDENTITY_HEADER], f'{account.pk}|admin|boss')
+
+    def test_signed_out_is_guest_even_on_401(self, _search, _embed):
+        response = post(self.client)
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(response[views.IDENTITY_HEADER], 'guest')
+
+    def test_error_responses_carry_it_too(self, _search, _embed):
+        account = make_account('cust9')
+        login(self.client, account)
+        response = post(self.client, '   ')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response[views.IDENTITY_HEADER], f'{account.pk}|user|cust9')
+
+    def test_username_is_header_safe(self, _search, _embed):
+        self.assertEqual(views.identity(Account(pk=7, username='zoë ä|x', account_type='user')),
+                         '7|user|zo%C3%AB%20%C3%A4%7Cx')
+        self.assertEqual(views.identity(None), 'guest')
+
 
 def one_hot(i, weight=1.0):
     v = [0.0] * 384

@@ -189,6 +189,30 @@ class OllamaProviderTests(SimpleTestCase):
         self.assertEqual(sent['options']['num_predict'], 300)
         self.assertNotIn('tools', sent)
 
+    def test_chat_keeps_the_model_warm_with_a_small_context(self):
+        # speed on a laptop CPU: no cold reload between questions, and a context sized for the
+        # trimmed prompt (3 short excerpts) rather than 4096 tokens
+        lines = [{'message': {'content': 'Hi'}, 'done': True}]
+        with mock.patch.object(providers, 'urlopen', return_value=FakeResponse(lines)) as urlopen:
+            list(OllamaChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
+        sent = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(sent['keep_alive'], '30m')
+        self.assertEqual(sent['options']['num_ctx'], 2048)
+        self.assertEqual(sent['options']['num_predict'], 350)
+
+    def test_answer_cut_at_num_predict_gets_the_same_note(self):
+        lines = [{'message': {'content': 'Within 30'}, 'done': False},
+                 {'message': {'content': ''}, 'done': True, 'done_reason': 'length'}]
+        with mock.patch.object(providers, 'urlopen', return_value=FakeResponse(lines)):
+            pieces = list(OllamaChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 5))
+        self.assertEqual(pieces, ['Within 30', TRUNCATION_NOTE])
+
+    def test_complete_ollama_answer_has_no_note(self):
+        lines = [{'message': {'content': 'Within 30 days.'}, 'done': True, 'done_reason': 'stop'}]
+        with mock.patch.object(providers, 'urlopen', return_value=FakeResponse(lines)):
+            pieces = list(OllamaChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
+        self.assertEqual(pieces, ['Within 30 days.'])
+
     def test_chat_error_line_raises(self):
         lines = [{'message': {'content': 'Hi'}, 'done': False}, {'error': 'out of memory'}]
         with mock.patch.object(providers, 'urlopen', return_value=FakeResponse(lines)):

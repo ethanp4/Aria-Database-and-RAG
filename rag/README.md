@@ -113,7 +113,7 @@ Caveats: the threshold and weights were tuned on the same 70 questions (the held
 | `ARIA_LLM_PROVIDER` | `ollama`, `claude` | `ollama` | `claude` |
 | `ARIA_EMBED_PROVIDER` | `ollama`, `fastembed` | `ollama` | `fastembed` |
 | `ARIA_CLAUDE_MODEL` | a Claude model id | `claude-haiku-5-5` | same |
-| `ARIA_LLM_MAX_TOKENS` | integer | `1024` | same |
+| `ARIA_LLM_MAX_TOKENS` | integer | `350` (answers are asked for at most 3 short sentences) | same |
 | `ARIA_CLAUDE_TIMEOUT` | seconds per attempt | `60` | same |
 | `ARIA_PHRASING_TIMEOUT` | seconds Ask Aria waits for the optional AI wording of a catalogue answer before showing "AI wording unavailable" | `20` | same |
 | `ARIA_FASTEMBED_MODEL` | fastembed model name | `sentence-transformers/all-MiniLM-L6-v2` | same |
@@ -152,7 +152,7 @@ vectors = get_embedder().embed(["text one", "text two"])        # list of 384-fl
 for text in get_chat_provider().stream(
     [STABLE_INSTRUCTIONS, per_request_context],                  # str or list; first block is cached
     [{"role": "user", "content": question}],                     # ends with a user turn
-    max_tokens=1024,
+    max_tokens=350,
 ):
     ...
 ```

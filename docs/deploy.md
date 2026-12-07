@@ -347,7 +347,7 @@ az containerapp create -g $RG -n $APP --environment $ENV \
 | Neon | $0 on Free | 100 CU-hours/month only if the database can sleep. Launch plan is pay-as-you-go: $0.106 per CU-hour, $0.35 per GB-month storage. |
 | Azure Container Apps | ~$0 with `--min-replicas 0` | Monthly free grant per subscription: 180,000 vCPU-seconds, 360,000 GiB-seconds, 2M requests. Scale to zero means a cold start (container start + model load) on the first request. ACR Basic is a small fixed monthly fee. |
 | Render | $0 free instance (512 MB, sleeps when idle) / $7 a month (512 MB, always on) / $25 a month (1 CPU, 2 GB) | Persistent disk $0.25 per GB-month (not needed with `PRELOAD_EMBED_MODEL=true`). |
-| Claude API | per token | Haiku, `effort: low`, `max_tokens` 1024, cached instructions block. A refusal (no relevant source) never calls the model. |
+| Claude API | per token | Haiku, `effort: low`, `max_tokens` 350, cached instructions block. A refusal (no relevant source) never calls the model. |
 | Email | provider-dependent | Needed before real customers: order confirmations and guest order links. |
 
 The biggest hidden cost is **keeping things awake**. Health probes, uptime monitors and

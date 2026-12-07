@@ -89,6 +89,12 @@ def _ollama_request(endpoint, payload):
     )
 
 
+# appended when the model hit the max_tokens cap mid-answer, so a cut-off answer never reads as complete
+TRUNCATION_NOTE = '\n\n(Answer cut short — ask a narrower question or contact support.)'
+OLLAMA_KEEP_ALIVE = '30m'
+OLLAMA_NUM_CTX = 2048
+
+
 class OllamaChatProvider:
     name = 'ollama'
 
@@ -98,7 +104,10 @@ class OllamaChatProvider:
             'messages': [{'role': 'system', 'content': '\n\n'.join(_system_blocks(system))}, *messages],
             'stream': True,
             'think': False,
-            'options': {'temperature': 0.2, 'num_ctx': 4096, 'num_predict': max_tokens},
+            # keep the model loaded between questions (a cold load costs many seconds on a laptop
+            # CPU); the trimmed prompt (chatbot/views.py) fits a small context, which is faster
+            'keep_alive': OLLAMA_KEEP_ALIVE,
+            'options': {'temperature': 0.2, 'num_ctx': OLLAMA_NUM_CTX, 'num_predict': max_tokens},
         })
         try:
             with _open_ollama(request, 180) as response:
@@ -112,6 +121,8 @@ class OllamaChatProvider:
                     if chunk.get('error'):
                         raise ProviderUnavailable('Ollama reported an error mid-stream')
                     if chunk.get('done'):
+                        if chunk.get('done_reason') == 'length':
+                            yield TRUNCATION_NOTE
                         return
         # URLError/HTTPError/timeouts are OSErrors; JSONDecodeError is a ValueError
         except (OSError, ValueError) as exc:
@@ -140,9 +151,6 @@ class OllamaEmbedder:
 
 
 # --- Claude API (production chat) -------------------------------------------------------
-
-# appended when the model hit the max_tokens cap mid-answer, so a cut-off answer never reads as complete
-TRUNCATION_NOTE = '\n\n(Answer cut short — ask a narrower question or contact support.)'
 
 
 class ClaudeChatProvider:

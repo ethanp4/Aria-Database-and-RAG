@@ -257,7 +257,7 @@ ARIA_RAG_SUGGEST_FLOOR = env.float('ARIA_RAG_SUGGEST_FLOOR', default=0.30)
 # The Claude key is read from the ANTHROPIC_API_KEY environment variable only, never stored here.
 ARIA_LLM_PROVIDER = env('ARIA_LLM_PROVIDER', default='ollama')            # ollama | claude
 ARIA_EMBED_PROVIDER = env('ARIA_EMBED_PROVIDER', default='ollama')        # ollama | fastembed
-ARIA_LLM_MAX_TOKENS = env.int('ARIA_LLM_MAX_TOKENS', default=1024)        # hard cap per answer
+ARIA_LLM_MAX_TOKENS = env.int('ARIA_LLM_MAX_TOKENS', default=350)         # cap per answer (~3 sentences + cite)
 ARIA_CLAUDE_MODEL = env('ARIA_CLAUDE_MODEL', default='claude-haiku-5-5')  # small, cheap current model
 ARIA_CLAUDE_TIMEOUT = env.float('ARIA_CLAUDE_TIMEOUT', default=60.0)      # seconds per attempt
 # Ask Aria's optional AI wording of a catalogue answer gives up after this many seconds (wall clock)
