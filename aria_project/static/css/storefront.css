@@ -21,6 +21,10 @@
 .sf-auth__brand .lede-lg { font-family: var(--font-display); font-weight: 700; font-size: 32px; line-height: 40px; letter-spacing: -0.02em; margin: 0; color: var(--color-text-inverse); }
 .sf-auth__brand img { height: 300px; }
 .sf-auth__links { display: flex; flex-direction: column; }
+/* profile: email verification status (badge + address), wraps on narrow screens */
+.sf-email-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+.sf-email-status__address { overflow-wrap: anywhere; }
+.sf-verify__actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
 
 /* ---------- hero (browse + home) ---------- */
 .sf-hero h2 { font-size: 32px; line-height: 40px; }

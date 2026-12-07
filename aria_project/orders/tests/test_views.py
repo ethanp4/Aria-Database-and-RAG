@@ -1,4 +1,5 @@
 import re
+import time
 from decimal import Decimal
 from smtplib import SMTPRecipientsRefused
 from unittest.mock import patch
@@ -8,6 +9,7 @@ from django.core.cache import cache
 from django.test import TestCase
 from django.urls import reverse
 
+from accounts.middleware import SEEN_KEY
 from accounts.models import Account
 from orders.emails import send_order_confirmation
 from orders.links import guest_order_key, guest_order_url
@@ -39,6 +41,8 @@ def confirm(order):
 def login(client, account):
     session = client.session
     session['account_id'] = account.account_id
+    # as a real sign-in does: a back-office session starts its idle clock (accounts/middleware.py)
+    session[SEEN_KEY] = int(time.time())
     session.save()
 
 

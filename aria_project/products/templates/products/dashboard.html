@@ -192,7 +192,7 @@
                         <td>{{ profile.first_name }}</td>
                         <td>{{ profile.last_name }}</td>
                         <td>{{ profile.phone }}</td>
-                        <td>{{ profile.email }}</td>
+                        <td>{{ profile.email|default_if_none:"Not confirmed yet" }}</td>
                         <td>placeholder</td>
                         <td>{{ profile.created_at|date:"Y-m-d H:i:s" }}</td>
                         <td>{{ profile.updated_at|date:"Y-m-d H:i:s" }}</td>

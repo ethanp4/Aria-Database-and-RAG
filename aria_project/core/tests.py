@@ -341,3 +341,44 @@ class ClientIpTests(TestCase):
             return ratelimit.hit(request, 'orders_lookup')
 
         self.assertEqual([hit('198.51.100.7'), hit('198.51.100.7'), hit('198.51.100.8')], [True, False, True])
+
+
+class Ipv6BucketTests(TestCase):
+    """L4: one host owns a whole IPv6 /64, so rate limits count the /64, not the address."""
+
+    def setUp(self):
+        cache.clear()
+
+    def hit(self, remote):
+        request = RequestFactory().post('/', REMOTE_ADDR=remote)
+        request.session = SessionStore()  # no session key: count by IP only
+        return ratelimit.hit(request, 'orders_lookup')
+
+    def test_bucket_of_each_address_family(self):
+        self.assertEqual(ratelimit.ip_bucket('203.0.113.9'), '203.0.113.9')
+        self.assertEqual(ratelimit.ip_bucket('2001:db8:1:2:aaaa::1'), '2001:db8:1:2::/64')
+        self.assertEqual(ratelimit.ip_bucket('2001:DB8:1:2:0:0:0:9'), '2001:db8:1:2::/64')
+        # an IPv4 client seen through an IPv6 socket is the IPv4 address
+        self.assertEqual(ratelimit.ip_bucket('::ffff:203.0.113.9'), '203.0.113.9')
+        self.assertEqual(ratelimit.ip_bucket('unknown'), 'unknown')
+
+    @override_settings(ARIA_RATE_LIMITS={'orders_lookup': (2, 900)})
+    def test_rotating_addresses_inside_one_64_share_a_limit(self):
+        results = [self.hit(f'2001:db8:1:2::{n}') for n in range(1, 4)]
+        self.assertEqual(results, [True, True, False])
+        # the neighbouring /64 is another customer
+        self.assertTrue(self.hit('2001:db8:1:3::1'))
+
+    @override_settings(ARIA_RATE_LIMITS={'orders_lookup': (1, 900)})
+    def test_ipv4_addresses_are_still_counted_one_by_one(self):
+        self.assertEqual([self.hit('203.0.113.9'), self.hit('203.0.113.10')], [True, True])
+
+    def test_sign_in_limits_bucket_ipv6_too(self):
+        request = RequestFactory().post('/', REMOTE_ADDR='2001:db8:1:2::1')
+        other = RequestFactory().post('/', REMOTE_ADDR='2001:db8:1:2::ffff')
+        with override_settings(ARIA_RATE_LIMITS={'login_ip': (2, 900)}):
+            ratelimit.login_failed(request, 'a')
+            ratelimit.login_failed(other, 'b')
+            self.assertTrue(ratelimit.login_limited(other, 'c'))
+            ratelimit.clear_login_limits(ip='2001:db8:1:2::77')
+            self.assertFalse(ratelimit.login_limited(other, 'c'))

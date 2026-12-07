@@ -28,17 +28,23 @@ environ.Env.read_env(BASE_DIR.parent / '.env')
 # local development (compose, .env.example) and CI set DJANGO_DEBUG=true explicitly.
 DEBUG = env.bool('DJANGO_DEBUG', default=False)
 
+# comma-separated, e.g. DJANGO_ALLOWED_HOSTS=aria.example.com,aria-web.onrender.com
+ALLOWED_HOSTS = env.list('DJANGO_ALLOWED_HOSTS', default=[])
+
 # SECURITY WARNING: keep the secret key used in production secret!
-# The insecure fallback exists only with DEBUG on; without DEBUG the key is required.
+# The insecure fallback exists only for local development (security review L5): DEBUG on and
+# every ALLOWED_HOST local (none set = Django's DEBUG default, localhost only). Anything that
+# answers another host name, e.g. a demo on a public URL with DEBUG left on, needs a real key.
+_LOCAL_HOSTS = {'localhost', '127.0.0.1'}
 SECRET_KEY = env('DJANGO_SECRET_KEY', default='')
 if not SECRET_KEY:
     if not DEBUG:
         raise ImproperlyConfigured('DJANGO_SECRET_KEY is required when DJANGO_DEBUG is off '
                                    '(set DJANGO_DEBUG=true for local development)')
+    if not set(ALLOWED_HOSTS) <= _LOCAL_HOSTS:
+        raise ImproperlyConfigured('DJANGO_SECRET_KEY is required unless every DJANGO_ALLOWED_HOSTS entry '
+                                   'is localhost or 127.0.0.1 (the development key is public)')
     SECRET_KEY = 'django-insecure-bb&hx6pbv_bu_+xx&nuqr7x72b@f=*r$-5lb=na$(9v6o8gd)9'
-
-# comma-separated, e.g. DJANGO_ALLOWED_HOSTS=aria.example.com,aria-web.onrender.com
-ALLOWED_HOSTS = env.list('DJANGO_ALLOWED_HOSTS', default=[])
 # full origins incl. scheme, e.g. https://aria.example.com (needed for POSTs over HTTPS)
 CSRF_TRUSTED_ORIGINS = env.list('DJANGO_CSRF_TRUSTED_ORIGINS', default=[])
 
@@ -94,6 +100,8 @@ ARIA_CDN_BOOTSTRAP = 'https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/'
 ARIA_CDN_PLOTLY = 'https://cdn.jsdelivr.net/npm/plotly.js-basic-dist-min@3.7.0/'
 # Plotly's stylesheet (dist/plotly.css): with strict CSP it can't inject its own <style>
 ARIA_CDN_PLOTLY_CSS = 'https://cdn.jsdelivr.net/npm/plotly.js@3.7.0/dist/'
+# where browsers POST violation reports (core/csp_report.py; also named in core/urls.py)
+ARIA_CSP_REPORT_PATH = '/csp-report/'
 SECURE_CSP = {
     'default-src': [CSP.SELF],
     'script-src': [CSP.SELF, CSP.NONCE, ARIA_CDN_BOOTSTRAP, ARIA_CDN_PLOTLY],
@@ -105,6 +113,10 @@ SECURE_CSP = {
     'base-uri': [CSP.SELF],
     'frame-ancestors': [CSP.NONE],
     'form-action': [CSP.SELF],
+    # violation reports (core/csp_report.py): report-uri for every browser, report-to (the
+    # Reporting API; its endpoint is named in the Reporting-Endpoints header) where supported
+    'report-uri': [ARIA_CSP_REPORT_PATH],
+    'report-to': ['csp'],
 }
 
 
@@ -153,6 +165,9 @@ MIDDLEWARE = [
     # call the container directly by IP over HTTP); see core/health.py
     'core.health.HealthCheckMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    # Reporting-Endpoints header for the CSP report-to directive (outside the CSP middleware, so
+    # it sees the policy header on the way out)
+    'core.csp_report.ReportingEndpointsMiddleware',
     # Content-Security-Policy header from SECURE_CSP (and the per-request nonce)
     'django.middleware.csp.ContentSecurityPolicyMiddleware',
     # serves collected static files from the app process (no separate web server or bucket)
@@ -163,7 +178,13 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
+    # staff/admin sessions end after ARIA_BACKOFFICE_IDLE_MINUTES without a request
+    'accounts.middleware.BackOfficeIdleTimeoutMiddleware',
 ]
+
+# Staff and admin sessions end after this many minutes without a request (checked on every
+# request, accounts/middleware.py). Customers keep the default session length.
+ARIA_BACKOFFICE_IDLE_MINUTES = env.int('ARIA_BACKOFFICE_IDLE_MINUTES', default=30)
 
 ROOT_URLCONF = 'aria.urls'
 
@@ -265,6 +286,8 @@ ARIA_PHRASING_TIMEOUT = env.float('ARIA_PHRASING_TIMEOUT', default=20.0)
 # Chatbot cost/abuse caps (chatbot/views.py; per-minute limits are in core/ratelimit.py, override
 # with ARIA_RATE_LIMITS). Questions per account per UTC day:
 ARIA_CHAT_DAILY_LIMIT = env.int('ARIA_CHAT_DAILY_LIMIT', default=100)
+# Ask Aria questions a guest may ask per (UTC) day, per session and per IP (core/ratelimit.py)
+ARIA_ASSISTANT_GUEST_DAILY_LIMIT = env.int('ARIA_ASSISTANT_GUEST_DAILY_LIMIT', default=200)
 # one open answer stream per account; the lock frees itself after this many seconds if a worker
 # dies mid-stream (keep it above GUNICORN_TIMEOUT)
 ARIA_CHAT_STREAM_LOCK_SECONDS = env.int('ARIA_CHAT_STREAM_LOCK_SECONDS', default=180)
@@ -343,6 +366,12 @@ else:
     raise ImproperlyConfigured(f'ARIA_EMAIL_BACKEND must be console or smtp, not {ARIA_EMAIL_BACKEND!r}')
 
 DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='orders@aria.example')
+# email verification links (accounts/verification.py) stop working after this many hours
+ARIA_EMAIL_VERIFY_MAX_AGE_HOURS = env.int('ARIA_EMAIL_VERIFY_MAX_AGE_HOURS', default=72)
+
+# /healthz probe secret (core/health.py): when set, only a request carrying it in the
+# X-Aria-Healthz-Token header gets the database check; any other request gets 200 {"status": "ok"}
+ARIA_HEALTHZ_TOKEN = env('ARIA_HEALTHZ_TOKEN', default='')
 
 # Payments (TEMPORARY fake gateway until Stripe; see docs/follow-ups.md)
 ARIA_PAYMENT_GATEWAY = env('ARIA_PAYMENT_GATEWAY', default='payments.gateway.FakeGateway')

@@ -38,6 +38,9 @@ POLICY = {
     'core:home': PUBLIC,
     # platform health probe: no auth, reveals only ok/unavailable (core/health.py)
     'core:healthz': PUBLIC,
+    # CSP violation reports from browsers: public POST, CSRF exempt, rate limited, size capped,
+    # logs a summary only (core/csp_report.py)
+    'core:csp_report': PUBLIC,
     # contact our dive staff: guests and customers (staff/admin use the console)
     'core:contact': STOREFRONT,
     'core:contact_sent': STOREFRONT,
@@ -45,6 +48,11 @@ POLICY = {
     'accounts:register': PUBLIC,
     'accounts:logout': ANY_POST,
     'accounts:update_profile': LOGIN,
+    # email verification link: public (opened from the inbox, maybe on another device); the signed
+    # token names the profile and address; GET only shows a confirm button, POST confirms
+    'accounts:verify_email': PUBLIC,
+    # resend the verification email for the signed-in account's own profile (POST, rate limited)
+    'accounts:resend_verification': LOGIN,
     'accounts:address_list': LOGIN,
     'accounts:address_create': LOGIN,
     'accounts:address_edit': LOGIN,
@@ -119,7 +127,7 @@ POLICY = {
 }
 
 # views the spec says are POST only; they are probed with POST
-POST_ONLY = {'accounts:logout', 'accounts:address_delete', 'cart:add', 'cart:update',
+POST_ONLY = {'accounts:logout', 'accounts:resend_verification', 'core:csp_report', 'accounts:address_delete', 'cart:add', 'cart:update',
              'orders:staff_mark_shipped', 'chatbot:stream', 'chatbot:consent', 'assistant:ask', 'refunds:cancel',
              'refunds:staff_approve', 'refunds:staff_undo', 'refunds:staff_decline',
              'refunds:staff_complete', 'refunds:staff_bulk', 'refunds:staff_bulk_undo',
@@ -188,6 +196,7 @@ class UrlGuardTests(TestCase):
         args = {
             'accounts:address_edit': [self.address.pk],
             'accounts:address_delete': [self.address.pk],
+            'accounts:verify_email': ['not-a-valid-token'],
             'products:detail': [self.product.pk],
             'products:product_edit': [self.product.pk],
             'products:category_edit': [self.category.pk],

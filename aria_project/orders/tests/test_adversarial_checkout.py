@@ -15,6 +15,7 @@ from django.core.cache import cache
 from django.db import DatabaseError, IntegrityError, transaction
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import ROLE_STAFF, Account, Address, Profile
 from cart.cart import SESSION_KEY, CartLine
@@ -133,8 +134,9 @@ class CheckoutBase(TestCase):
         self.fins = Product.objects.create(sku='FINS-1', name='Fins', unit_price=Decimal('30.00'),
                                            stock_quantity=3)
         self.alice = make_account('alice')
+        # verified: order emails go only to a verified address (accounts/verification.py)
         Profile.objects.create(account=self.alice, first_name='Alice', last_name='Diver',
-                               email='alice@example.com')
+                               email='alice@example.com', email_verified_at=timezone.now())
         self.alice_ship = Address.objects.create(
             account=self.alice, address_type=Address.AddressType.SHIPPING, line1='1 Reef Rd',
             city='Toronto', region='ON', postal_code='M5V 1A1', country='CA', is_default=True)

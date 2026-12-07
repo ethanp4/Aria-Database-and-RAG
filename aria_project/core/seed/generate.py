@@ -252,6 +252,8 @@ class Seeder(RefundsMixin):
                 account_id=account_id, first_name=first, last_name=last, email=email,
                 phone=places.phone(rng, country, region) if rng.random() < 0.7 or role != ROLE_CUSTOMER else None,
                 department=department, job_title=title, created_at=created, updated_at=created,
+                # synthetic addresses, treated as verified so the demo sends order emails
+                email_verified_at=created,
             ))
             return account_id, username, email, country, region
 

@@ -1,6 +1,7 @@
 """Back-office refund console (Task 4): role gates, the confirmation step the server requires
 for approve / undo approval / decline / issue refund / bulk actions, stale versions, bulk undo,
 the rule-based assist panel and the duplicate-flag review."""
+import time
 import uuid
 from datetime import timedelta
 from unittest import mock
@@ -12,6 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
+from accounts.middleware import SEEN_KEY
 from accounts.models import ROLE_ADMIN, ROLE_STAFF, Profile
 from core.models import SupportMessage
 from refunds import assist, services
@@ -24,6 +26,8 @@ def login(client, account):
     session = client.session
     session['account_id'] = account.account_id
     session['username'] = account.username
+    # as a real sign-in does: a back-office session starts its idle clock (accounts/middleware.py)
+    session[SEEN_KEY] = int(time.time())
     session.save()
 
 

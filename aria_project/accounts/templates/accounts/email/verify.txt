@@ -1,0 +1,12 @@
+{% autoescape off %}Hello from Aria,
+
+Please confirm this email address for your Aria account. Open the link below and press Confirm:
+
+{{ url }}
+
+The link works for {{ hours }} hours. Until you confirm, we don't send order emails to this address.
+
+If you didn't ask for this, you can ignore this email; nothing changes.
+
+Aria Dive Supply
+{% endautoescape %}

@@ -6,6 +6,7 @@ from unittest.mock import patch
 from django.core import mail
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account, Address, Profile
 from orders.links import guest_order_url
@@ -67,8 +68,9 @@ class CheckoutTests(TestCase):
         self.mask = Product.objects.create(sku='MASK-1', name='Mask', unit_price=Decimal('50.00'),
                                            stock_quantity=5)
         self.alice = make_account('alice')
+        # verified: order emails go only to a verified address (accounts/verification.py)
         Profile.objects.create(account=self.alice, first_name='Alice', last_name='Diver',
-                               email='alice@example.com')
+                               email='alice@example.com', email_verified_at=timezone.now())
         self.alice_ship = make_address(self.alice)
 
     def add_to_cart(self, qty=1):
