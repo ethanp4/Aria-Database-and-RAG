@@ -79,6 +79,22 @@ def tab_data(tab, f):
     return data
 
 
+def warm_default_tabs():
+    """Rebuild the cached figures of every admin tab for its default filters (what an admin sees
+    on opening the tab), so the first visit after the daily rollup refresh doesn't pay the cold
+    build. Returns [(tab, seconds)]. Run by `refresh_analytics_rollups` (docs/performance-and-scale.md)."""
+    import time
+    timings = []
+    for tab in TAB_INFO:
+        started = time.monotonic()
+        f = Filters.from_query({}, default_period='ytd' if tab == 'overview' else 'qtd')
+        extra = str(cache.get(PRICING_GENERATION_KEY, 0)) if tab == 'pricing' else ''
+        cache.delete(f.cache_key(tab, extra))
+        tab_data(tab, f)
+        timings.append((tab, time.monotonic() - started))
+    return timings
+
+
 def _shell(tab, f, data):
     title, intro = TAB_INTRO[tab]
     return {

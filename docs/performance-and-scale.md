@@ -164,6 +164,11 @@ after midnight site time, against the **direct** (non-pooled) Neon host like mig
 - **Render:** a Cron Job service with the same image and command.
 - **Any host:** `15 0 * * * cd /app && python manage.py refresh_analytics_rollups`.
 
+After the refresh the command warms the admin analytics caches for the default filters (section 9):
+the run takes as long as building those tabs cold (seconds at 120k orders, a few minutes at 12M,
+dominated by Operations). Optional: `*/10 8-18 * * 1-5 ... refresh_analytics_rollups --warm-only`
+keeps the default views warm during office hours.
+
 `ARIA_ANALYTICS_ROLLUPS=false` switches the tabs back to raw queries (e.g. while investigating a
 mismatch).
 
@@ -314,9 +319,19 @@ instances plus Neon at 1-2 CU around the clock; check current pricing (docs/depl
 
 - **Operations tab** (delivery-time medians per carrier) and the **customer counts** on overview/sales are
   still computed from raw rows: ~0.8-1.3 s and ~0.15 s cold at 120k orders, so roughly 80-130 s and
-  ~15 s at 12M rows a year. They are cached for 10 minutes, but a cold 12-month view would time out.
-  Next step: extend the rollups (per-day delivery-time histogram per carrier; daily distinct-customer
-  sets or HyperLogLog-style approximation), or warm the cache nightly from the same job.
+  ~15 s at 12M rows a year. They are cached for 10 minutes, but a cold 12-month view would time out
+  (gunicorn `GUNICORN_TIMEOUT` is 120 s).
+  **Done (stopgap):** `refresh_analytics_rollups` now rebuilds every admin tab's cache for its default
+  filters after the refresh (`--warm-only` warms without refreshing, `--no-warm` skips it), so the
+  default views are built by the job, not by an admin's request. A warmed entry lives
+  `ANALYTICS_CACHE_SECONDS` (10 minutes): to keep the default views warm through the working day,
+  schedule `refresh_analytics_rollups --warm-only` at that interval during office hours (each run pays
+  the cold cost above in the job, not in a request), or raise `ANALYTICS_CACHE_SECONDS`. Any other
+  filter (another period, a country, a custom range) on Operations is still built cold in the request
+  and **may time out at full scale**.
+  **Follow-up (2026-12-07):** move the Operations tab (per-day delivery-time histogram per carrier) and
+  the customer counts (daily distinct-customer sets or a HyperLogLog-style approximation) onto the
+  rollups; docs/follow-ups.md, "Analytics".
 - **Very broad staff searches** (a term matching most rows, e.g. `example.test`) still take ~0.6 s at
   120k orders because the trigram index returns most of the table. Add a `statement_timeout` for the
   search queries and a minimum search length.

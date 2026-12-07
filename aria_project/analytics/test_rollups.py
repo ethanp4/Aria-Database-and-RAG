@@ -200,6 +200,41 @@ class RollupEqualsRawTests(RollupFixture):
         self.assertEqual(raw, rolled)
 
 
+class WarmTabsTests(RollupFixture):
+    """C-I4: the daily rollup job leaves every admin tab's default view in the cache."""
+
+    def keys(self):
+        from analytics.views import TAB_INFO, PRICING_GENERATION_KEY
+        from django.core.cache import cache
+        keys = []
+        for tab in TAB_INFO:
+            f = Filters.from_query({}, default_period='ytd' if tab == 'overview' else 'qtd')
+            keys.append(f.cache_key(tab, str(cache.get(PRICING_GENERATION_KEY, 0)) if tab == 'pricing' else ''))
+        return keys
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+
+    def test_refresh_warms_the_default_tab_caches(self):
+        from django.core.cache import cache
+        from io import StringIO
+        out = StringIO()
+        call_command('refresh_analytics_rollups', '--rebuild', stdout=out)
+        self.assertIn('Warmed analytics tabs', out.getvalue())
+        for key in self.keys():
+            self.assertIsNotNone(cache.get(key), key)
+
+    def test_no_warm_and_warm_only(self):
+        from django.core.cache import cache
+        call_command('refresh_analytics_rollups', '--no-warm', verbosity=0)
+        self.assertTrue(all(cache.get(key) is None for key in self.keys()))
+        RollupState.objects.all().delete()
+        call_command('refresh_analytics_rollups', '--warm-only', verbosity=0)
+        self.assertFalse(RollupState.objects.exists())  # no refresh
+        self.assertTrue(all(cache.get(key) is not None for key in self.keys()))
+
+
 class PromotionResultsTests(RollupFixture):
     """B-I4: promotion results read whole days from the product rollup and the partial edges raw,
     and equal a plain scan of the order lines; B-M4: promotions that never ran report nothing."""

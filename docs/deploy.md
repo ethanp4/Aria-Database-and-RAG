@@ -219,7 +219,8 @@ python manage.py refresh_analytics_rollups --rebuild
 - Schedule `python manage.py refresh_analytics_rollups` **daily** shortly after midnight site time,
   with the direct connection string (Container Apps scheduled job, Render Cron Job or cron; commands in
   docs/performance-and-scale.md, "Scheduling the rollups"). If it stops running, analytics stays
-  correct but long-range tabs get slower.
+  correct but long-range tabs get slower. It also warms the admin analytics caches for the default
+  filters afterwards, so give the job a timeout of several minutes at full scale.
 - **Index migrations run `CREATE INDEX CONCURRENTLY`** (non-atomic migrations: accounts 0007, orders
   0006, products 0006, refunds 0004). They don't block writes, but if one is interrupted (timeout,
   lost connection, release job killed) Postgres leaves an **INVALID** index behind and Django does not

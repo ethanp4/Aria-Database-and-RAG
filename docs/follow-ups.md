@@ -43,6 +43,12 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 - A promotion ending between the cart total check and `place_order` charges the list price (same gap as price changes
   above); the expected-total fix covers both.
 
+## Analytics
+- **(2026-12-07) Move the Operations tab and the customer counts onto the rollups.** They still read raw
+  orders: ~80-130 s cold for a 12-month Operations view at 12M orders a year (over the 120 s gunicorn
+  timeout). Today `refresh_analytics_rollups` warms the default-filter caches (stopgap, see
+  docs/performance-and-scale.md section 9); other filters are still built cold in the request.
+
 ## Deployment (Aria v2, Task 10; docs/deploy.md)
 - Rate-limit counters on `DatabaseCache` are read-then-write; simultaneous hits can undercount. Fine for abuse limits; use Redis if they must be exact.
 - `ARIA_TRUSTED_PROXY_HOPS=1` for Azure Container Apps and Render is from their docs, not measured; verify on the first deploy.
