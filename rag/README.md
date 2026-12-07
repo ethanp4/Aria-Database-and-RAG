@@ -128,7 +128,7 @@ Caveats: the threshold and weights were tuned on the same 70 questions (the held
 
 | Setting | Values | Default | Production |
 |---|---|---|---|
-| `ARIA_LLM_PROVIDER` | `ollama`, `claude`, `off` (no chat model; see "No-model mode" above) | `ollama` | `claude` or `off` (docs/deploy.md "Keeping Azure costs low") |
+| `ARIA_LLM_PROVIDER` | `ollama`, `claude`, `azure`, `off` (no chat model; see "No-model mode" above) | `ollama` | `azure`, `claude` or `off` (docs/deploy.md "Keeping Azure costs low") |
 | `ARIA_LLM_DAILY_CALLS` | chat-model calls for the whole site per UTC day (policy answers + AI wording); `0` = none | `300` | same, or lower |
 | `ARIA_EMBED_PROVIDER` | `ollama`, `fastembed` | `ollama` | `fastembed` |
 | `ARIA_CLAUDE_MODEL` | a Claude model id | `claude-haiku-5-5` | same |
@@ -138,9 +138,16 @@ Caveats: the threshold and weights were tuned on the same 70 questions (the held
 | `ARIA_FASTEMBED_MODEL` | fastembed model name | `sentence-transformers/all-MiniLM-L6-v2` | same |
 | `ARIA_FASTEMBED_CACHE_DIR` | directory | fastembed's temp dir | `/var/cache/aria/fastembed` in the image (baked in with `PRELOAD_EMBED_MODEL=true`) |
 | `ANTHROPIC_API_KEY` | secret | empty | set in the host's secret store |
+| `ARIA_AZURE_OPENAI_ENDPOINT` | `https://<resource>.openai.azure.com/` (or `.cognitiveservices.azure.com`); nothing else is accepted | empty | the Foundry resource's endpoint |
+| `ARIA_AZURE_OPENAI_DEPLOYMENT` | deployment name | `aria-chat` | same |
+| `ARIA_AZURE_OPENAI_API_VERSION` | dated api-version | `2024-10-21` (latest GA, checked 2026-12-07) | same |
+| `ARIA_AZURE_OPENAI_MODEL` | the deployment's model, shown before consent | `gpt-4.1-mini` | same |
+| `ARIA_AZURE_OPENAI_TIMEOUT` | seconds per attempt | `60` | same |
+| `ARIA_AZURE_OPENAI_API_KEY` | secret | empty | set in the host's secret store |
 
 - **Claude (production chat):** streams with the official `anthropic` SDK. It uses the small, cheap Haiku model at `effort: low` with a bounded `max_tokens`. The stable instructions block of the system prompt is marked for prompt caching, and the per-question excerpts follow it. Current Claude models reject sampling parameters, so no `temperature` is sent; the prompt keeps answers grounded instead. The key is read from the `ANTHROPIC_API_KEY` environment variable only. Never put it in the repo; `.env` is git-ignored.
 - **fastembed (production embeddings):** runs all-MiniLM-L6-v2 in-process on the CPU (ONNX). The model downloads on first use. `manage.py warm_models` (run by the image before gunicorn) downloads and test-loads it before traffic, so no request waits for the download (each gunicorn worker still loads it from disk on its first question); build with `--build-arg PRELOAD_EMBED_MODEL=true` to bake it into the image, or point `ARIA_FASTEMBED_CACHE_DIR` at persistent storage.
+- **Azure OpenAI (production chat on an Azure credit):** streams chat completions from the deployment over HTTPS with urllib (no SDK, no new dependency): `POST {endpoint}/openai/deployments/{deployment}/chat/completions?api-version=...`, header `api-key`, `stream: true`, the system blocks joined into one system message, `max_tokens` = `ARIA_LLM_MAX_TOKENS`, `temperature` 0.2, no tools. It parses the `data:` lines (`choices[0].delta.content`) until `[DONE]`; a stream that ends without a finish reason is an error, `finish_reason: length` adds the same "Answer cut short" note, and `content_filter` is an error (the visitor gets the standard failure message, never the half answer). 429, 5xx and network errors are retried (3 attempts in total). With `azure` selected, the app refuses to start without a key or with an endpoint that is not an Azure OpenAI host over https. The key is read from the `ARIA_AZURE_OPENAI_API_KEY` environment variable only and never appears in a log or error message. Setup and costs: docs/deploy.md section 8, option (e).
 - `anthropic` and `fastembed` are imported only when their provider is selected, so a missing package fails only that provider.
 
 - If Claude stops at the `max_tokens` cap (`stop_reason: max_tokens`), the stream ends with "(Answer cut short — ask a narrower question or contact support.)" so a cut-off answer never reads as complete.
@@ -162,6 +169,21 @@ effort, a wrong `ARIA_CLAUDE_MODEL` or a bad key stops it there), the last line 
 answers citing a retrieved source, and no answer line ends with the "Answer cut short" note (if some
 do, raise `ARIA_LLM_MAX_TOKENS`). The container needs internet access to reach the API.
 
+### Before switching production to Azure OpenAI
+
+The Azure path is covered by mocked tests only (`chatbot/tests/test_azure_provider.py`). Run the same
+smoke test once with your own key (repo root, Git Bash, indexed database up; the key stays in your
+shell, never in a file):
+
+```bash
+read -rs ARIA_AZURE_OPENAI_API_KEY && export ARIA_AZURE_OPENAI_API_KEY
+MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps -e ARIA_LLM_PROVIDER=azure -e ARIA_AZURE_OPENAI_API_KEY   -e ARIA_AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/   -v "$(pwd -W)/aria_project:/app" -v "$(pwd -W)/rag:/rag:ro" django   python manage.py rag_eval --with-model --category exact --verbose
+unset ARIA_AZURE_OPENAI_API_KEY
+```
+
+Pass: as for Claude above. "HTTP 401" means a wrong key, "HTTP 404" a wrong deployment name or
+endpoint, "HTTP 429" the deployment's tokens-per-minute quota.
+
 ### Interface (for new callers)
 
 ```python
@@ -176,7 +198,7 @@ for text in get_chat_provider().stream(
     ...
 ```
 
-Every failure (service down, timeout, bad response, missing package or key, unknown provider, Claude refusing) raises `ProviderUnavailable`. The chat endpoint turns it into a 503 before streaming starts, or an `error` event after. The request is sent on the first iteration, not when `stream()` is called. Providers only generate text: no tools and no database access (invariant 5). The refusal for no relevant source (invariant 6) happens before any provider is called.
+Every failure (service down, timeout, bad response, missing package or key, unknown provider, Claude refusing, Azure's content filter) raises `ProviderUnavailable`. The chat endpoint turns it into a 503 before streaming starts, or an `error` event after. The request is sent on the first iteration, not when `stream()` is called. Providers only generate text: no tools and no database access (invariant 5). The refusal for no relevant source (invariant 6) happens before any provider is called.
 
 ### Embedding parity (Ollama vs fastembed)
 

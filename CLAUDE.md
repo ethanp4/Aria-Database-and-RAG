@@ -11,7 +11,8 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   `DB_PASSWORD`, `DB_HOST`, `DB_PORT` (or one `DATABASE_URL`, used for Neon in production) from the
   environment or the `.env` file in the repo root (template: `.env.example`). ACID matters here.
 - RAG chatbot (built): pgvector + full-text hybrid retrieval over `rag/documents/`; providers in
-  `chatbot/providers.py`: chat = Claude API in production / Ollama locally (`ARIA_LLM_PROVIDER`),
+  `chatbot/providers.py`: chat = Azure OpenAI `gpt-4.1-mini` (`azure`, urllib, no SDK) or Claude API
+  (`claude`) in production / Ollama locally (`ARIA_LLM_PROVIDER`),
   embeddings = fastembed in production / Ollama locally (`ARIA_EMBED_PROVIDER`). See `rag/README.md`.
   `ARIA_LLM_PROVIDER=off` answers with cited excerpts only; `ARIA_LLM_DAILY_CALLS` is a site-wide
   daily cap on model calls (`chatbot/budget.py`).

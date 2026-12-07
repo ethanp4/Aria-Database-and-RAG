@@ -5,7 +5,7 @@ Nothing in this guide has been created in any cloud account yet. It describes th
 ```
 browser ──HTTPS──> platform proxy (TLS) ──HTTP──> Django container (gunicorn + WhiteNoise)
                                                      ├── Neon Postgres (+ pgvector), pooled connection
-                                                     ├── Claude API (chat answers)
+                                                     ├── chat model API: Azure OpenAI or Claude (answers)
                                                      └── fastembed, in-process (question embeddings)
 ```
 
@@ -13,7 +13,8 @@ browser ──HTTPS──> platform proxy (TLS) ──HTTP──> Django contain
   RAG index (`rag_document_chunks`, `rag_index_meta`) and the shared cache table (`aria_cache`).
 - **App:** the repo's `Dockerfile` image. It is provider-agnostic. Below are the steps for **Azure Container
   Apps** (CLAUDE.md "Azure later") and **Render** (the cheap alternative).
-- **Models:** no model server in production. `ARIA_LLM_PROVIDER=claude`, `ARIA_EMBED_PROVIDER=fastembed`
+- **Models:** no model server in production. `ARIA_LLM_PROVIDER=azure` (Azure OpenAI, recommended on an
+  Azure credit, section 8 option e) or `claude`, and `ARIA_EMBED_PROVIDER=fastembed`
   (see `rag/README.md` "Providers").
 
 ALL DATA IS SYNTHETIC. Never load real personal data into any of these environments.
@@ -122,16 +123,22 @@ env vars), never in the image or the repo:
 |---|---|---|
 | `DJANGO_SECRET_KEY` | **yes** | 50+ random characters (`python -c "import secrets; print(secrets.token_urlsafe(64))"`) |
 | `DATABASE_URL` | **yes** | Neon **pooled** string, `...-pooler...neon.tech/neondb?sslmode=require` |
-| `ANTHROPIC_API_KEY` | **yes** | Claude API key (read from the environment only; chatbot/providers.py) |
+| `ANTHROPIC_API_KEY` | **yes** | Claude API key, only with `ARIA_LLM_PROVIDER=claude` (read from the environment only; chatbot/providers.py) |
+| `ARIA_AZURE_OPENAI_API_KEY` | **yes** | Azure OpenAI key, only with `ARIA_LLM_PROVIDER=azure` (read from the environment only; never logged). How to get it: section 8, option (e) |
 | `EMAIL_HOST_PASSWORD` | **yes** | SMTP relay password (if `ARIA_EMAIL_BACKEND=smtp`) |
 | `DJANGO_ALLOWED_HOSTS` | no | the site's host names, comma-separated (e.g. `aria.example.com,aria-web.onrender.com`) |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | no | the same hosts with scheme: `https://aria.example.com` |
 | `ARIA_TRUSTED_PROXY_HOPS` | no | `1` on Azure Container Apps and Render (see below) |
 | `ARIA_TRUSTED_PROXY_CIDRS` | no | optional: the proxy's address range, if the platform documents one (comma-separated; a malformed value stops the app at startup) |
 | `ARIA_CACHE_MAX_ENTRIES` | no | rows the `DatabaseCache` table may hold before Django culls a third (default 100000; see "Rate limits") |
-| `ARIA_LLM_PROVIDER` / `ARIA_EMBED_PROVIDER` | no | `claude` / `fastembed`; `off` instead of `claude` runs with no chat model at all (section 8) |
+| `ARIA_LLM_PROVIDER` / `ARIA_EMBED_PROVIDER` | no | `azure` or `claude` / `fastembed`; `off` runs with no chat model at all (section 8) |
 | `ARIA_LLM_DAILY_CALLS` | no | chat-model calls for the whole site per UTC day (policy answers + AI wording); default `300`, `0` = none. At the cap Ask Aria answers without the model until 00:00 UTC (section 8) |
 | `ARIA_CLAUDE_MODEL` | no | default `claude-haiku-5-5` |
+| `ARIA_AZURE_OPENAI_ENDPOINT` | no | with `azure`: `https://<resource>.openai.azure.com/` (the resource's endpoint, not secret). Only `https` hosts on `*.openai.azure.com` or `*.cognitiveservices.azure.com`, with no path, are accepted; anything else, or a missing key, stops the app at startup |
+| `ARIA_AZURE_OPENAI_DEPLOYMENT` | no | the deployment name in Azure AI Foundry; default `aria-chat` |
+| `ARIA_AZURE_OPENAI_API_VERSION` | no | default `2024-10-21`, the latest GA dated data-plane inference version on Microsoft Learn (checked 2026-12-07; chatbot/providers.py cites the page) |
+| `ARIA_AZURE_OPENAI_MODEL` | no | the model behind the deployment, shown to visitors before they consent; default `gpt-4.1-mini`. Change it if you redeploy another model |
+| `ARIA_AZURE_OPENAI_TIMEOUT` | no | seconds per attempt; default `60` |
 | `ARIA_ALLOW_FAKE_GATEWAY` | no | `true` **only for a demo deployment** (see below) |
 | `ARIA_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | no | `smtp` and the relay's settings. The default `console` only logs emails, and `check --deploy` reports it (mail.E001) |
 | `WEB_CONCURRENCY`, `GUNICORN_THREADS` | no | processes × threads; default 2 × 4. Each process holds the embedding model (~100–200 MB RAM). Keep processes at about the container's vCPU count (docs/performance-and-scale.md) |
@@ -311,6 +318,9 @@ az containerapp create -g $RG -n $APP --environment $ENV \
     ARIA_ALLOW_FAKE_GATEWAY=true
 ```
 
+- **Chat with Azure OpenAI** (section 8, option e): instead of `anthropic-key`, add the secret
+  `azure-openai-key=<key>` and set `ARIA_LLM_PROVIDER=azure ARIA_AZURE_OPENAI_API_KEY=secretref:azure-openai-key
+  ARIA_AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/ ARIA_AZURE_OPENAI_DEPLOYMENT=aria-chat`.
 - **Size and replicas:** the values above are the low-cost demo setup from section 8 (scale to zero,
   at most 2 replicas, the smallest size that fits). Real traffic at the 1M transactions/month target
   needs 2 always-on 2-vCPU replicas instead (docs/performance-and-scale.md section 8).
@@ -374,6 +384,7 @@ az containerapp create -g $RG -n $APP --environment $ENV \
 | Azure Container Apps | ~$0 with `--min-replicas 0` | Monthly free grant per subscription: 180,000 vCPU-seconds, 360,000 GiB-seconds, 2M requests. Scale to zero means a cold start (container start + model load) on the first request. ACR Basic is a small fixed monthly fee. |
 | Render | $0 free instance (512 MB, sleeps when idle) / $7 a month (512 MB, always on) / $25 a month (1 CPU, 2 GB) | Persistent disk $0.25 per GB-month (not needed with `PRELOAD_EMBED_MODEL=true`). |
 | Claude API | per token | Haiku, `effort: low`, `max_tokens` 350, cached instructions block. A refusal (no relevant source) never calls the model. |
+| Azure OpenAI (`gpt-4.1-mini`) | per token, on the Azure bill | `max_tokens` 350, temperature 0.2. Same guardrails as Claude: refusals never call it, the daily cap applies. No price is stated here; see the Azure OpenAI pricing page. |
 | Email | provider-dependent | Needed before real customers: order confirmations and guest order links. |
 
 The biggest hidden cost is **keeping things awake**. Health probes, uptime monitors and
@@ -388,7 +399,8 @@ For a demo or portfolio deployment on a small Azure credit (for example $100). T
 - Set budget alerts at $25 / $50 / $75 before creating anything else.
 - Use one Container App with **min replicas 0, max replicas 2, 0.5 vCPU / 1 GiB**, `WEB_CONCURRENCY=1`.
 - Run embeddings in-process (fastembed, already the production setting). Run no model server on Azure.
-- Run the chat model as `ARIA_LLM_PROVIDER=off`, or `claude` with its own budget, capped by `ARIA_LLM_DAILY_CALLS`.
+- Run the chat model as `ARIA_LLM_PROVIDER=azure` (Azure OpenAI `gpt-4.1-mini`, option (e) below), or `off`,
+  capped by `ARIA_LLM_DAILY_CALLS`.
 - Put the database on Neon's free plan. Neon bills separately, not against Azure credit.
 - Check spending once a week (checklist below).
 
@@ -481,12 +493,47 @@ in the image. That way a cold start doesn't download it again (`rag/README.md`, 
 |---|---|---|
 | **(a) Ollama on Container Apps CPU, scale to zero** | a second Container App. `qwen3:4b-instruct` (Q4_K_M) is a 2.5 GB download ([ollama.com](https://ollama.com/library/qwen3:4b-instruct), checked 2026-12-07). With runtime and context it needs about **2 vCPU / 4 GiB**, the largest size a Consumption-only environment allows (our estimate, not measured on Azure). At that size the free grant covers about **25 awake hours** a month (180,000 / 2 vCPU = 90,000 s; 360,000 / 4 GiB = 90,000 s), shared with the web app | **slow**: on a laptop CPU, warm answers took ~6 s and a cold model load ~30-40 s (docs/performance-and-scale.md section 11). A shared cloud vCPU is unlikely to be faster. **Cold starts** stack up: the Ollama app starts, then loads 2.5 GB, on the first question after idle. Needs internal ingress and `OLLAMA_BASE_URL` pointing at it. Bake the model into the image (images up to 8 GB) or it downloads again on every cold start |
 | **(b) GPU (serverless GPU / GPU workload profiles)** | billed per second **on top of** the vCPU and memory charges (pricing page) | **avoid on $100.** A GPU left running, or one that doesn't scale in, can use up the credit quickly |
-| **(c) Claude via Azure AI Foundry** | billed through **Azure Marketplace**, not as Azure compute. Microsoft's Foundry page (updated 2026-11-24) lists as **not supported**: "Azure subscriptions that don't have an active pay-as-you-go billing method (for example, student, free trial, or startup credit–based accounts)" and "Sponsored subscriptions that only use Azure credits". It also says: "If you have an account with a credit card on file, the credit card will be charged instead of Azure Credits." | **Assume the $100 credit does not pay for Claude**, and verify for your own subscription type before deploying. Also, Aria does not use Foundry today. It calls Anthropic's API directly (`ANTHROPIC_API_KEY`, `chatbot/providers.py`), which Anthropic bills, never Azure. Switching to Foundry would need a code change (the SDK's Foundry client and base URL), and nothing for it is built |
+| **(c) Claude via Azure AI Foundry** | billed through **Azure Marketplace**, not as Azure compute. Microsoft's Foundry page (updated 2026-11-24) lists as **not supported**: "Azure subscriptions that don't have an active pay-as-you-go billing method (for example, student, free trial, or startup credit–based accounts)" and "Sponsored subscriptions that only use Azure credits". It also says: "If you have an account with a credit card on file, the credit card will be charged instead of Azure Credits." | **Assume the $100 credit does not pay for Claude**, and verify for your own subscription type before deploying. Also, Aria does not call Claude through Foundry (only Azure OpenAI, option e). With `claude` it calls Anthropic's API directly (`ANTHROPIC_API_KEY`, `chatbot/providers.py`), which Anthropic bills, never Azure. Switching to Foundry would need a code change (the SDK's Foundry client and base URL), and nothing for it is built |
 | **(d) `ARIA_LLM_PROVIDER=off`** | **$0** for the model | Ask Aria still answers catalogue questions (size, stock, price, compatibility) and the customer's own order status, without the model. Policy questions get the cited policy sections themselves, with the note "AI answers are switched off on this site — here are the policy sections." No consent question is shown, and refusals (no relevant source) are unchanged |
+| **(e) Azure OpenAI `gpt-4.1-mini` on your credit (`ARIA_LLM_PROVIDER=azure`)** | per token, billed to the Azure subscription as an Azure service (not through Marketplace like option c). Small: at most ~1,000 tokens in and 350 out per call, and at most `ARIA_LLM_DAILY_CALLS` calls a day. No price is stated here; check the Azure OpenAI pricing page and the resource's cost in Cost Management | **Recommended for this subscription (Azure for Students).** `gpt-4o-mini` could not be deployed on it; `gpt-4.1-mini` as a **GlobalStandard** deployment had quota and is deployed as `aria-chat` in the Foundry resource `example-resource-0001`. Fast hosted answers with no model server. The visitor is asked first and told the text goes to Microsoft Azure OpenAI (chatbot/consent.py). Microsoft lists `gpt-4.1-mini` version `2025-04-14` as retiring on **2027-04-14** ([Foundry Models lifecycle](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirements), checked 2026-12-07); GlobalStandard deployments are then auto-upgraded to the replacement model, so re-check the provider (and `ARIA_AZURE_OPENAI_MODEL`) before that date |
 
-**Recommendation for the $100 credit:** `off`, or `claude` (the direct Anthropic API) only if you have
-a separate Anthropic budget. In that case also set a low `ARIA_LLM_DAILY_CALLS`. Don't run (a) or (b)
-on the credit.
+**Recommendation for this subscription:** (e) `azure` with a low `ARIA_LLM_DAILY_CALLS` (for example
+100), or `off` for $0. Use `claude` (the direct Anthropic API) only with a separate Anthropic budget.
+Don't run (a) or (b) on the credit.
+
+#### Setting up option (e)
+
+1. The deployment already exists: model `gpt-4.1-mini`, deployment name `aria-chat`, type GlobalStandard,
+   in the Foundry resource `example-resource-0001`. Its endpoint (not a secret) is
+   `https://example-resource-0001.openai.azure.com/`.
+2. Get a key. **You run this yourself**; never paste the key into the repo, a commit, an issue, a chat or
+   a log:
+   ```bash
+   az cognitiveservices account keys list -g <resource-group> -n example-resource-0001
+   ```
+   It prints `key1` and `key2`; use one, keep the other for rotation
+   (`az cognitiveservices account keys regenerate ... --key-name key2`).
+3. Set the configuration. Locally, in the git-ignored `.env` (placeholders in `.env.example`):
+   `ARIA_LLM_PROVIDER=azure`, `ARIA_AZURE_OPENAI_ENDPOINT=https://example-resource-0001.openai.azure.com/`,
+   `ARIA_AZURE_OPENAI_API_KEY=<key>` (`docker compose` passes them to the `django` service). In production,
+   store the key as a platform secret (section 5) and set the other values as plain variables.
+4. Start the app. With `azure` selected, a missing key or an endpoint that is not
+   `https://<name>.openai.azure.com/` (or `.cognitiveservices.azure.com`) stops it at startup with an
+   `ImproperlyConfigured` message naming the setting (never the key).
+5. Check it once: `python manage.py rag_eval --with-model` (inside the container) answers the fixed question
+   set through the deployment and reports how many answers cite a source. It is an operator command and
+   does not count against the daily cap, so it costs one call per answerable question.
+
+How the provider talks to Azure (`chatbot/providers.py`): `POST {endpoint}/openai/deployments/{deployment}/chat/completions?api-version=2024-10-21`
+with the `api-key` header and `stream: true`, over urllib (no new dependency). `max_tokens` is
+`ARIA_LLM_MAX_TOKENS`; `gpt-4.1-mini` is not a reasoning model, so it takes `max_tokens` (reasoning
+models such as the o-series need `max_completion_tokens` and reject `temperature`; this provider does not
+support them). Throttling (429), server errors and network failures are retried up to 3 attempts in
+total; a `Retry-After` over 4 seconds fails at once instead of holding the worker. Every failure
+becomes the normal "could not complete the response" message. A `content_filter` stop from Azure's
+content filter is treated as a failure too: the page replaces any text already shown with that
+message, and Ask Aria's AI wording discards it. Keep the deployment on Azure's default (synchronous)
+content filtering, not asynchronous filtering, so the text that streams out has been filtered.
 
 ### The app's own daily cap: `ARIA_LLM_DAILY_CALLS`
 
@@ -500,7 +547,7 @@ holds across gunicorn processes and replicas. Each call claims a numbered slot w
   replica), so the real limit is the cap times the number of processes.
 - `DatabaseCache` culls a third of its rows when the table passes `MAX_ENTRIES`, and a culled slot key
   can be claimed again. On a busy cache the day's total can then go somewhat over the cap. Watch the
-  Anthropic usage page rather than treating the cap as exact.
+  provider's usage (Azure OpenAI metrics or the Anthropic usage page) rather than treating the cap as exact.
 
 At the cap:
 
@@ -515,8 +562,8 @@ What one call can cost, roughly: the instructions plus at most 3 excerpts of ~70
 question (at most 1,000 characters) is under ~4,000 characters in (very roughly 1,000 tokens), and at
 most `ARIA_LLM_MAX_TOKENS` (350) out (AI wording: at most 220). So 300 calls a day are at most about
 300 k input and 105 k output tokens a day. Multiply by the model's current per-token price on
-Anthropic's pricing page; this guide states no price. The Claude client retries a failed request
-up to twice, and that still counts as one call here. `manage.py rag_eval --with-model` is an operator
+the provider's pricing page; this guide states no price. The Claude client and the Azure OpenAI
+provider retry a failed request up to twice, and that still counts as one call here. `manage.py rag_eval --with-model` is an operator
 command and does not count against the cap.
 
 ### Weekly spend checklist (10 minutes)
@@ -531,8 +578,9 @@ command and does not count against the cap.
    (GPU apps, extra environments, workspaces, old revisions or jobs).
 5. **Logs**: how often `daily chat-model cap reached` appeared. Every day means the cap is
    doing its job, or that it is too low for real use.
-6. **Anthropic usage** (only with `claude`): the usage page in the Claude Console against your own
-   limit. It is not on the Azure bill.
+6. **Model usage**: with `azure`, the Azure OpenAI resource's cost in Cost analysis and its
+   token metrics (resource → **Monitoring → Metrics**); with `claude`, the usage page in the Claude
+   Console against your own limit (not on the Azure bill).
 7. **Neon**: compute hours used against the free plan's allowance (section 2). If it never sleeps,
    find what keeps querying it.
 
@@ -567,8 +615,8 @@ vCPU-second grant. The section 4 schedule is sized for real traffic. On the $100
 - A real payment gateway (Stripe) replaces FakeGateway, after which `ARIA_ALLOW_FAKE_GATEWAY` is never set
   (`docs/follow-ups.md`).
 - A real email provider (`ARIA_EMAIL_BACKEND=smtp`).
-- Chat transcript retention (90 days, then anonymised) and the Claude API's own data retention must be
-  configured and verified before the privacy notice claims them.
+- Chat transcript retention (90 days, then anonymised) and the chat provider's own data retention
+  (Claude API or Azure OpenAI) must be configured and verified before the privacy notice claims them.
 - Index migrations on large tables: every new index on `orders`/`order_items`-sized tables must use
   `AddIndexConcurrently` (non-atomic migration, as the existing index migrations do) and run through
   the direct host.

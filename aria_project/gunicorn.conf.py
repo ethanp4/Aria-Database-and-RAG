@@ -15,7 +15,7 @@ workers = int(os.environ.get('WEB_CONCURRENCY', '2'))
 worker_class = 'gthread'
 threads = int(os.environ.get('GUNICORN_THREADS', '4'))
 # a request may run this long before the worker is restarted (a chat stream is capped at ~60 s
-# per model attempt, see ARIA_CLAUDE_TIMEOUT)
+# per model attempt, see ARIA_CLAUDE_TIMEOUT / ARIA_AZURE_OPENAI_TIMEOUT)
 timeout = int(os.environ.get('GUNICORN_TIMEOUT', '120'))
 graceful_timeout = 30
 keepalive = int(os.environ.get('GUNICORN_KEEPALIVE', '5'))
