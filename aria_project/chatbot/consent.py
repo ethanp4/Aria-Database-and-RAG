@@ -30,6 +30,12 @@ PROVIDERS = {
         'external': False,
         'where': "It runs on Aria's servers, so nothing leaves Aria.",
     },
+    # ARIA_LLM_PROVIDER=off: no model at all, so nothing to consent to (chatbot/budget.py)
+    'off': {
+        'label': 'No AI service',
+        'external': False,
+        'where': 'AI answers are switched off on this site, so nothing is sent to an AI service.',
+    },
     'claude': {
         'label': "Anthropic's Claude API",
         'external': True,

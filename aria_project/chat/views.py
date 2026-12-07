@@ -13,7 +13,7 @@ Entry points: landing "Find my fit" (?start=fit), product page "Ask Aria about f
 from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
-from chatbot import consent
+from chatbot import budget, consent
 from accounts.permissions import current_account
 from chatbot.views import MAX_QUESTION_LENGTH, identity
 from products.models import Product
@@ -39,6 +39,8 @@ def ask_view(request):
         'prefill': prefill,
         'ai_consent': consent.has_consent(request),
         'ai_provider': consent.provider_info(),
+        # 'on' | 'off' | 'paused' (today's model calls used up): off/paused never ask for consent
+        'ai_mode': budget.mode(),
         # the page compares this with X-Aria-Account on every answer (stale-tab check)
         'aria_identity': identity(current_account(request)),
     })

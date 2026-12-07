@@ -734,7 +734,9 @@
   // --- policy chatbot (signed in): chatbot:stream ------------------------------------------
 
   function runPolicy(li, question) {
-    if (!state.consent) {
+    // aiMode 'off' / 'paused' (task 20): no model will be called, so there is nothing to consent
+    // to; the server answers with the cited policy sections instead
+    if (!state.consent && data.aiMode === 'on') {
       resetBubble(li, 'assistant');
       li.appendChild(el('p', 'sf-bubble__text', 'This is a policy question. Aria’s AI model writes policy answers from Aria’s documents.'));
       consentPanel(li, 'policy', function () { ask(question, { reuse: li, policy: true }); }, function () {
@@ -750,7 +752,7 @@
     var dots = typing(li);
     var text = el('p', 'sf-bubble__text');
     li.appendChild(text);
-    var cited = [], suggestions = [], started = false, finished = false;
+    var cited = [], suggestions = [], excerpts = [], started = false, finished = false;
 
     function fail(message, refused) {
       resetBubble(li, 'refusal');
@@ -771,10 +773,22 @@
         text.textContent += payload.text || '';
       } else if (name === 'suggestions') {
         suggestions = payload.suggestions || [];
+      } else if (name === 'excerpts') {
+        excerpts = payload.excerpts || [];
       } else if (name === 'done') {
         finished = true;
         if (payload.refused) {
           fail(text.textContent, true);
+        } else if (payload.paused) {
+          // no model today: the note, then the policy sections themselves, then their sources
+          excerpts.forEach(function (x) {
+            var title = x.heading && x.heading !== x.title ? x.title + ' · ' + x.heading : x.title;
+            li.appendChild(card(title, String(x.text || '').split('\n').filter(Boolean), 'source'));
+          });
+          sources(li, cited);
+          humanHelp(li);
+          spokenReply(li, 'Here are the policy sections. They are on screen.');
+          announce(text.textContent + ' Policy sections shown.');
         } else {
           sources(li, cited);
           spokenReply(li, 'Here’s what Aria’s policy says. The details are on screen.');
@@ -792,7 +806,12 @@
         staleReply(li, question);
         return;
       }
-      if (response.status === 409) { setConsent(false); return runPolicy(li, question); }
+      if (response.status === 409) {
+        // the server will call the model after consent: the model is on again (e.g. a new UTC day)
+        data.aiMode = 'on';
+        setConsent(false);
+        return runPolicy(li, question);
+      }
       if (response.status === 401 || response.status === 403) { fail('Your session has ended. Please sign in again.', false); return; }
       if (!response.ok || !response.body) {
         return response.json().catch(function () { return {}; }).then(function (body) {
@@ -893,7 +912,9 @@
       var why = {
         unchecked: 'it didn’t match the catalogue facts.',
         timeout: 'the AI took too long.',
-        busy: 'your previous answer is still being worded.'
+        busy: 'your previous answer is still being worded.',
+        paused: 'AI answers are paused for today.',
+        off: 'AI answers are switched off on this site.'
       }[reason] || 'the AI service isn’t responding.';
       li.insertBefore(el('p', 'ask-note', 'AI wording unavailable: ' + why + ' The answer above is from Aria’s catalogue.'),
         li.querySelector('.ask-actions'));

@@ -23,7 +23,7 @@ Every failure (provider down, timeout, bad response, missing optional dependency
 unknown provider name, Claude refusing) is raised as ProviderUnavailable, so callers handle a
 single error type: 503 before streaming starts, an `error` SSE event once it has.
 
-Settings: ARIA_LLM_PROVIDER (ollama | claude), ARIA_EMBED_PROVIDER (ollama | fastembed),
+Settings: ARIA_LLM_PROVIDER (ollama | claude | off), ARIA_EMBED_PROVIDER (ollama | fastembed),
 ARIA_CLAUDE_MODEL, ARIA_CLAUDE_TIMEOUT, ARIA_FASTEMBED_MODEL, ARIA_FASTEMBED_CACHE_DIR,
 OLLAMA_BASE_URL, OLLAMA_CHAT_MODEL, OLLAMA_EMBED_MODEL. The Claude key is read from the
 ANTHROPIC_API_KEY environment variable only (never from settings or the repo).
@@ -248,6 +248,9 @@ EMBEDDERS = {'ollama': OllamaEmbedder, 'fastembed': FastEmbedEmbedder}
 
 
 def get_chat_provider():
+    if settings.ARIA_LLM_PROVIDER == 'off':
+        # callers check chatbot.budget.mode() first and never get here; this is the backstop
+        raise ProviderUnavailable('ARIA_LLM_PROVIDER is off')
     provider = CHAT_PROVIDERS.get(settings.ARIA_LLM_PROVIDER)
     if provider is None:
         raise ProviderUnavailable(f'unknown ARIA_LLM_PROVIDER {settings.ARIA_LLM_PROVIDER!r}')

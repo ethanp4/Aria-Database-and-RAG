@@ -9,6 +9,13 @@ customer with no orders gets the fixed NO_ORDERS message (also done {refused: tr
 An answer that needs the model requires consent (chatbot/consent.py): without it the view returns
 409 {consent_required: true} and nothing is sent to the provider.
 
+Cost guardrail (chatbot/budget.py): with ARIA_LLM_PROVIDER=off, or once the site-wide daily cap on
+model calls (ARIA_LLM_DAILY_CALLS) is used up, an answerable question gets the same cited sources
+without model wording: sources {sources}, token {text: NOTE_OFF | NOTE_PAUSED},
+excerpts {excerpts:[{title, heading, path, text}]} (what the model would have been given), then
+done {paused: true}. No consent is asked and the provider is never called. Refusals (invariant 6)
+and the no-orders message come first and are unchanged.
+
 Abuse and cost limits (checked before retrieval, so a refused request costs nothing): per account
 and per IP (core/ratelimit.py scope 'chat'), a daily per-account cap (ARIA_CHAT_DAILY_LIMIT) and
 one open stream per account (a cache lock held until the stream ends, ARIA_CHAT_STREAM_LOCK_SECONDS
@@ -33,7 +40,7 @@ from django.views.decorators.http import require_POST
 from accounts.permissions import current_account
 from core.ratelimit import Lock, hit as rate_limit_hit, is_limited
 
-from . import consent, order_records
+from . import budget, consent, order_records
 from .claims import ActionClaimFilter
 from .providers import ProviderUnavailable, get_chat_provider
 from .retrieval import retrieve
@@ -49,6 +56,8 @@ REFUSAL = (
     "I couldn't find that in Aria's policy documents, so I won't guess. "
     "Please contact our support team and a staff member will help you."
 )
+NOTE_PAUSED = 'AI answers are paused for today — here are the policy sections.'
+NOTE_OFF = 'AI answers are switched off on this site — here are the policy sections.'
 NO_ORDERS = (
     "I can't find any orders on your account. If you checked out as a guest, use Find my order "
     "with your order number and email, or contact our support team and a staff member will help you."
@@ -191,6 +200,28 @@ def _stream_answer(question, sources, orders=None):
     yield _sse('done', {})
 
 
+def _record_text(orders):
+    # the prompt block without its <order_records> delimiters (they are for the model)
+    lines = orders.text.splitlines()
+    return '\n'.join(line for line in lines if line not in ('<order_records>', '</order_records>')).strip()
+
+
+def _stream_excerpts(note, sources, orders=None):
+    """No model (provider off, or today's cap reached): the cited excerpts the model would have
+    been given, with a note. Same citations as _stream_answer; never calls the provider."""
+    shown = prompt_sources(sources)
+    cited = cited_sources(shown)
+    excerpts = [{'title': s['title'], 'heading': (s.get('heading') or '').strip(), 'path': s['source_path'],
+                 'text': s['content']} for s in shown]
+    if orders is not None:
+        cited.insert(0, orders.source)
+        excerpts.insert(0, {**orders.source, 'text': _record_text(orders)})
+    yield _sse('sources', {'sources': cited})
+    yield _sse('token', {'text': note})
+    yield _sse('excerpts', {'excerpts': excerpts})
+    yield _sse('done', {'paused': True})
+
+
 class _LockedStream:
     """Streams `stream` and releases `lock` when the response is closed, even if the client went
     away before the first event (Django closes the response either way)."""
@@ -276,10 +307,18 @@ def _respond(request, account, question, lock, count):
         stream = _stream_refusal(retrieval.suggestions)
     elif not retrieval.sources and orders.empty:
         stream = _stream_no_orders()
+    elif not budget.model_enabled():
+        stream = _stream_excerpts(NOTE_OFF, retrieval.sources, orders)
+    elif budget.exhausted():
+        # today's model calls are used up: no consent question, no model call
+        stream = _stream_excerpts(NOTE_PAUSED, retrieval.sources, orders)
     elif not consent.has_consent(request):
         # the answer needs the model: nothing is sent to it before the visitor agrees (AI-09)
         return JsonResponse({'error': 'Please allow Ask Aria to use its AI service first.',
                              'consent_required': True, 'provider': consent.provider_info()}, status=409)
+    elif not budget.reserve():
+        # another request took the last call of the day between exhausted() and here
+        stream = _stream_excerpts(NOTE_PAUSED, retrieval.sources, orders)
     else:
         stream = _stream_answer(question, retrieval.sources, orders)
     count()

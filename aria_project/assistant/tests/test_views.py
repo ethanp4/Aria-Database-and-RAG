@@ -702,3 +702,56 @@ class AdminRoleTests(AssistantTestCase):
     def test_admin_order_questions_go_to_the_policy_route(self):
         login(self.client, account('adm', ROLE_ADMIN))
         self.assertEqual(answer_of(ask(self.client, 'What is the status of AR-000001?'))['kind'], 'policy')
+
+
+class CostGuardrailTests(AssistantTestCase):
+    """Task 20: the site-wide daily cap on chat-model calls and ARIA_LLM_PROVIDER=off. The facts always
+    come back; the AI wording is never attempted and consent is never asked."""
+
+    def give_consent(self):
+        ConsentAndPhrasingTests.give_consent(self)
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=1)
+    def test_wording_calls_count_against_the_daily_cap(self):
+        from chatbot import budget
+        self.give_consent()
+        provider = FakeProvider('SPOKEN: Medium-Tall fits you.\nEXPLANATION: The 175–183 cm row matches.')
+        with mock.patch.object(phrasing, 'get_chat_provider', return_value=provider):
+            self.assertEqual(events(ask(self.client, FIGMA_QUESTION, refine=True))[1][0], 'phrasing')
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(budget.calls_today(), 1)
+        self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'paused'}))
+        answer = parsed[0][1]['answer']
+        self.assertEqual(answer['title'], 'Medium-Tall is the chart match')  # catalogue facts still work
+        self.assertFalse(answer['refine'])  # the page offers no "Explain with AI" button today
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=0)
+    def test_at_the_cap_consent_is_not_asked(self):
+        with mock.patch.object(phrasing, 'get_chat_provider') as get_provider:
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual([e for e, _ in parsed], ['facts', 'phrasing_unavailable', 'done'])
+        self.assertEqual(parsed[1][1], {'reason': 'paused'})
+        get_provider.assert_not_called()
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=1)
+    def test_a_lost_race_for_the_last_call_releases_the_session_lock(self):
+        from chatbot import budget
+        self.give_consent()
+        with mock.patch.object(budget, 'reserve', return_value=False), \
+                mock.patch.object(phrasing, 'get_chat_provider') as get_provider:
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'paused'}))
+        get_provider.assert_not_called()
+        lock = ratelimit.Lock(f'assistant-phrasing:s:{self.client.session.session_key}', 30)
+        self.assertTrue(lock.acquire())  # not left held
+
+    @override_settings(ARIA_LLM_PROVIDER='off')
+    def test_provider_off_keeps_the_facts_and_asks_nothing(self):
+        with mock.patch.object(phrasing, 'get_chat_provider') as get_provider:
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual([e for e, _ in parsed], ['facts', 'phrasing_unavailable', 'done'])
+        self.assertEqual(parsed[1][1], {'reason': 'off'})
+        self.assertFalse(parsed[0][1]['answer']['refine'])
+        self.assertEqual(parsed[0][1]['answer']['title'], 'Medium-Tall is the chart match')
+        get_provider.assert_not_called()

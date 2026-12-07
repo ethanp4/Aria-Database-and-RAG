@@ -276,7 +276,8 @@ ARIA_RAG_SUGGEST_FLOOR = env.float('ARIA_RAG_SUGGEST_FLOOR', default=0.30)
 # Chatbot providers (chatbot/providers.py). Local default is the Ollama compose service for both.
 # Production (no model server): ARIA_LLM_PROVIDER=claude, ARIA_EMBED_PROVIDER=fastembed.
 # The Claude key is read from the ANTHROPIC_API_KEY environment variable only, never stored here.
-ARIA_LLM_PROVIDER = env('ARIA_LLM_PROVIDER', default='ollama')            # ollama | claude
+# `off` = no chat model at all: policy questions get the cited source excerpts, no consent is asked.
+ARIA_LLM_PROVIDER = env('ARIA_LLM_PROVIDER', default='ollama')            # ollama | claude | off
 ARIA_EMBED_PROVIDER = env('ARIA_EMBED_PROVIDER', default='ollama')        # ollama | fastembed
 ARIA_LLM_MAX_TOKENS = env.int('ARIA_LLM_MAX_TOKENS', default=350)         # cap per answer (~3 sentences + cite)
 ARIA_CLAUDE_MODEL = env('ARIA_CLAUDE_MODEL', default='claude-haiku-5-5')  # small, cheap current model
@@ -286,6 +287,9 @@ ARIA_PHRASING_TIMEOUT = env.float('ARIA_PHRASING_TIMEOUT', default=20.0)
 # Chatbot cost/abuse caps (chatbot/views.py; per-minute limits are in core/ratelimit.py, override
 # with ARIA_RATE_LIMITS). Questions per account per UTC day:
 ARIA_CHAT_DAILY_LIMIT = env.int('ARIA_CHAT_DAILY_LIMIT', default=100)
+# Chat-model calls for the whole site per UTC day (policy answers + AI wording; chatbot/budget.py).
+# At the cap Ask Aria answers without the model until 00:00 UTC; 0 = no model calls at all.
+ARIA_LLM_DAILY_CALLS = env.int('ARIA_LLM_DAILY_CALLS', default=300)
 # Ask Aria questions a guest may ask per (UTC) day, per session and per IP (core/ratelimit.py)
 ARIA_ASSISTANT_GUEST_DAILY_LIMIT = env.int('ARIA_ASSISTANT_GUEST_DAILY_LIMIT', default=200)
 # one open answer stream per account; the lock frees itself after this many seconds if a worker

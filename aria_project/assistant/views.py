@@ -6,8 +6,10 @@ POST assistant:ask  JSON {message, product_id?, refine?} -> text/event-stream:
                                          shown only in the "In plain words" card: the headline and
                                          spoken line always stay the deterministic answer
     phrasing_unavailable {reason}        'unavailable' (model down), 'timeout' (no wording within
-                                         ARIA_PHRASING_TIMEOUT), 'unchecked' (failed the facts check)
-                                         or 'busy' (this session already has a wording call running)
+                                         ARIA_PHRASING_TIMEOUT), 'unchecked' (failed the facts check),
+                                         'busy' (this session already has a wording call running),
+                                         'paused' (today's site-wide model calls are used up) or
+                                         'off' (ARIA_LLM_PROVIDER=off); paused/off never ask consent
     consent_required {provider}          refine requested without consent: nothing was sent
     done {}
 
@@ -18,6 +20,11 @@ call per session (or per IP without a session) runs at a time; its lock is relea
 wording worker when the model call has ended (assistant/phrasing.py). Order status needs sign-in and shows only
 the customer's own orders (chatbot/order_records.py). Nothing here writes (invariant 5): adding
 to the cart is a separate, user-approved POST to the normal cart endpoint from the page.
+
+Cost guardrail (chatbot/budget.py): each wording call takes one of the site's ARIA_LLM_DAILY_CALLS
+for the UTC day. While no model is available (off or cap reached) answer['refine'] is False, so the
+page offers no "Explain this answer with AI" button; a refine request that races the cap gets
+phrasing_unavailable instead of a model call.
 """
 import json
 import logging
@@ -28,7 +35,7 @@ from django.views.decorators.http import require_POST
 
 from accounts.models import ROLE_CUSTOMER
 from accounts.permissions import current_account
-from chatbot import consent
+from chatbot import budget, consent
 from chatbot.providers import ProviderUnavailable
 from chatbot.views import IDENTITY_HEADER, MAX_QUESTION_LENGTH, identity
 from core.ratelimit import Lock, client_ip, hit as rate_limit_hit, ip_bucket
@@ -57,13 +64,22 @@ def _phrasing_lock(request):
     return Lock(f'assistant-phrasing:{who}', ttl)
 
 
-def _stream(answer, question, refine, consented, lock):
+def _stream(answer, question, refine, consented, lock, ai_mode='on'):
+    wanted = refine and answer['refine']
+    # no model today (off, or the daily cap is used up): no "Explain with AI" button on the page
+    answer = {**answer, 'refine': answer['refine'] and ai_mode == 'on'}
     yield _sse('facts', {'answer': answer})
-    if refine and answer['refine']:
-        if not consented:
+    if wanted:
+        if ai_mode != 'on':
+            yield _sse('phrasing_unavailable', {'reason': ai_mode})
+        elif not consented:
             yield _sse('consent_required', {'provider': consent.provider_info()})
         elif not lock.acquire():
             yield _sse('phrasing_unavailable', {'reason': 'busy'})
+        elif not budget.reserve():
+            # the last call of the day went to another request since mode() was read
+            lock.release()
+            yield _sse('phrasing_unavailable', {'reason': 'paused'})
         else:
             try:
                 # phrase() owns the lock from here and releases it when the model call ends
@@ -122,7 +138,7 @@ def _ask(request):
     answer = compose(question, account=account, product=product, can_shop=can_shop)
     response = StreamingHttpResponse(
         _stream(answer, question, payload.get('refine') is True, consent.has_consent(request),
-                _phrasing_lock(request)),
+                _phrasing_lock(request), budget.mode()),
         content_type='text/event-stream')
     response['Cache-Control'] = 'no-cache'
     response['X-Accel-Buffering'] = 'no'

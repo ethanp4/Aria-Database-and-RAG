@@ -2,7 +2,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from django.conf import settings
-from django.test import Client, TestCase
+from django.core.cache import cache
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account
@@ -244,3 +245,33 @@ class AskAriaConversationTests(TestCase):
         self.assertIn('.ask-sources[open] > summary::before', css)
         self.assertRegex(css, r'\.sf-bubble \{[^}]*overflow-wrap: anywhere')
         self.assertNotIn('ask-progress', css)
+
+
+class AskAriaCostModeTests(TestCase):
+    """Task 20: the page knows whether the chat model is on, off or paused for today, so it never
+    asks for consent when no model will be called."""
+
+    def setUp(self):
+        cache.clear()  # the daily call count lives in the cache
+
+    def test_mode_on_by_default(self):
+        self.assertContains(self.client.get(ASK), 'data-ai-mode="on"')
+
+    @override_settings(ARIA_LLM_PROVIDER='off')
+    def test_provider_off(self):
+        response = self.client.get(ASK)
+        self.assertContains(response, 'data-ai-mode="off"')
+        self.assertContains(response, 'AI answers are switched off')
+        self.assertNotContains(response, 'Nothing is sent to an AI service unless you allow it.')
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=0)
+    def test_daily_cap_reached(self):
+        response = self.client.get(ASK)
+        self.assertContains(response, 'data-ai-mode="paused"')
+        self.assertContains(response, 'AI answers are paused for today')
+
+    def test_script_skips_the_consent_panel_when_no_model_is_called(self):
+        source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+        self.assertIn("if (!state.consent && data.aiMode === 'on')", source)
+        self.assertIn("} else if (payload.paused) {", source)  # excerpts rendered, not an error
+        self.assertIn("paused: 'AI answers are paused for today.'", source)
