@@ -16,7 +16,7 @@
     <section class="aria-card sf-stack-sm" aria-labelledby="verify-heading">
         {% if state == 'confirm' %}
         <h2 id="verify-heading" class="h3">Is this your address?</h2>
-        <p>Confirm <strong>{{ email }}</strong> for your Aria account.</p>
+        <p>Confirm <strong>{{ email }}</strong> for the Aria account <strong>{{ username }}</strong>.</p>
         <form method="post" class="sf-verify__actions">
             {% csrf_token %}
             <button type="submit" class="btn btn-primary">Confirm email address</button>

@@ -144,16 +144,23 @@ def resend_verification(request):
 
 
 # the link from the verification email; public (it may be opened signed out or on another device).
-# GET only shows the address and a Confirm button, so a mail scanner opening it confirms nothing.
+# GET only shows the address, the account it belongs to and a Confirm button, so a mail scanner
+# opening it confirms nothing. The token carries a hash of the address, never the address.
 @require_http_methods(['GET', 'POST'])
 def verify_email(request, token):
     try:
-        profile_id, email = verification.read_token(token)
+        profile_id, digest = verification.read_token(token)
     except signing.BadSignature:  # includes SignatureExpired
         return render(request, 'accounts/verify_email.html', {'state': 'invalid'}, status=400)
     if request.method == 'GET':
-        return render(request, 'accounts/verify_email.html', {'state': 'confirm', 'email': email})
-    outcome = verification.confirm(profile_id, email)
+        target = verification.link_target(profile_id, digest)
+        if target is None:
+            return render(request, 'accounts/verify_email.html', {'state': 'invalid'}, status=400)
+        profile, email = target
+        return render(request, 'accounts/verify_email.html', {
+            'state': 'confirm', 'email': email, 'username': profile.account.username,
+        })
+    outcome, email = verification.confirm(profile_id, digest)
     if outcome in (verification.VERIFIED, verification.ALREADY):
         messages.success(request, f'Email address confirmed: {email}.')
         return redirect('accounts:update_profile' if current_account(request) else 'accounts:login')

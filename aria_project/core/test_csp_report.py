@@ -55,6 +55,15 @@ class CspReportTests(TestCase):
             self.assertNotIn(secret, line)
         self.assertIn('/orders/guest/12/[redacted]', line)
 
+    def test_verify_email_link_in_a_report_is_redacted(self):
+        report = {'csp-report': {'document-uri': 'https://aria.example.com/verify-email/secret-token:1x:sig/',
+                                 'violated-directive': 'img-src', 'blocked-uri': 'inline'}}
+        with self.assertLogs('core.csp_report', level='WARNING') as logs:
+            send(self.client, report)
+        line = ' '.join(logs.output)
+        self.assertIn('/verify-email/[redacted]/', line)
+        self.assertNotIn('secret-token', line)
+
     def test_report_to_format_is_logged(self):
         with self.assertLogs('core.csp_report', level='WARNING') as logs:
             response = send(self.client, REPORT_TO, content_type='application/reports+json')

@@ -6,8 +6,10 @@
 - Whether an address is registered is never revealed: an address another account uses gets the
   same on-screen answer, and its inbox gets a notice instead of a link.
 """
+import base64
 import re
 import uuid
+import zlib
 from datetime import timedelta
 from unittest import mock
 
@@ -76,6 +78,8 @@ class NewEmailTests(VerificationTestCase):
         url = link_in(mail.outbox[0])
         page = self.client.get(url)
         self.assertContains(page, 'avery@example.test')
+        # which account the address will belong to (review fix 5)
+        self.assertContains(page, 'Aria account <strong>avery</strong>')
         self.assertContains(page, 'method="post"')
         # GET alone (a mail scanner opening the link) changes nothing
         self.assertIsNone(Profile.objects.get(account=self.account).email_verified_at)
@@ -183,7 +187,14 @@ class NoEnumerationTests(VerificationTestCase):
         self.assertContains(response, 'already used by another Aria account')
         self.assertEqual(Profile.objects.get(email='taken@example.test').account.username, 'owner')
 
-    def test_register_and_profile_errors_never_mention_registered_emails(self):
+    def test_profile_form_never_says_an_address_is_registered(self):
+        # the taken address is accepted like any other: no form error, no "already exists"
+        response = self.client.post(PROFILE, {**DETAILS, 'email': 'taken@example.test'})
+        self.assertRedirects(response, reverse('products:browse'), fetch_redirect_response=False)
+        page = self.client.get(PROFILE)
+        self.assertNotContains(page, 'already exists')
+        self.assertNotContains(page, 'already used')
+        # a malformed address is the only email error the form gives
         response = self.client.post(PROFILE, {**DETAILS, 'email': 'not-an-email'})
         self.assertContains(response, 'Enter a valid email address')
         self.assertNotContains(response, 'already exists')
@@ -228,9 +239,27 @@ class TokenTests(TestCase):
     def test_token_is_signed_and_bound_to_profile_and_address(self):
         profile = Profile.objects.create(account=make_account('t'), email='a@example.test')
         token = verification.make_token(profile, 'a@example.test')
-        self.assertEqual(verification.read_token(token), (profile.pk, 'a@example.test'))
+        self.assertEqual(verification.read_token(token),
+                         (profile.pk, verification.address_digest('a@example.test')))
         with self.assertRaises(signing.BadSignature):
             verification.read_token(token.replace(token[-4:], 'AAAA'))
+
+    def test_token_does_not_carry_the_address(self):
+        # review fix 1a: the token sits in URLs (access logs, 400 warnings); signed is not secret
+        profile = Profile.objects.create(account=make_account('t2'), email='private.person@example.test')
+        token = verification.make_token(profile, 'private.person@example.test')
+        payload = token.split(':')[0]
+        compressed = payload.startswith('.')
+        raw = base64.urlsafe_b64decode(payload.lstrip('.') + '=' * (-len(payload.lstrip('.')) % 4))
+        if compressed:
+            raw = zlib.decompress(raw)
+        self.assertNotIn(b'private.person', raw)
+        self.assertNotIn(b'example.test', raw)
+        self.assertNotIn('private', token)
+
+    def test_digest_is_case_insensitive_and_keyed(self):
+        self.assertEqual(verification.address_digest('A@Example.TEST'), verification.address_digest('a@example.test'))
+        self.assertNotEqual(verification.address_digest('a@example.test'), verification.address_digest('b@example.test'))
 
 
 class OrderEmailGateTests(TestCase):

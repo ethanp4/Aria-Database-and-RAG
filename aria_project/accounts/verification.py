@@ -1,9 +1,11 @@
 """Email verification (security review L7; controller ruling 2026-12-07).
 
 - A new or changed profile address goes into Profile.pending_email; its owner gets a signed link
-  (TimestampSigner, ARIA_EMAIL_VERIFY_MAX_AGE_HOURS, default 72 h) naming the profile and the
-  address. Opening it shows a Confirm button; the POST moves the address into Profile.email and
-  stamps email_verified_at. A mail scanner that only GETs the link confirms nothing.
+  (TimestampSigner, ARIA_EMAIL_VERIFY_MAX_AGE_HOURS, default 72 h) naming the profile and a
+  keyed hash of the address (never the address itself: the token sits in URLs and logs, and
+  core/logredact.py strips it from logs as well). Opening it shows a Confirm button naming the
+  address and the account; the POST moves the address into Profile.email and stamps
+  email_verified_at. A mail scanner that only GETs the link confirms nothing.
 - The account works before verification. Order emails (orders/emails.py) for a signed-in
   customer go only to verified_email(account); refunds send no email today, and any that do must
   use the same function.
@@ -23,6 +25,7 @@ from django.db import IntegrityError, transaction
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from core.ratelimit import hit as rate_limit_hit, is_limited
 
@@ -36,22 +39,43 @@ SENT, LIMITED = 'sent', 'limited'
 VERIFIED, ALREADY, IN_USE, STALE = 'verified', 'already', 'in_use', 'stale'
 
 
-def _signer():
-    return signing.TimestampSigner(salt=SALT)
+def address_digest(email):
+    """A short keyed hash of an address (case-insensitive): what a link token carries instead of
+    the address, so a token in a URL or log never reveals it."""
+    return salted_hmac(SALT + '.address', (email or '').strip().lower()).hexdigest()[:24]
 
 
 def make_token(profile, email):
-    payload = signing.dumps({'p': profile.pk, 'e': email}, compress=True)
-    return _signer().sign(payload)
+    return signing.TimestampSigner(salt=SALT).sign_object(
+        {'p': profile.pk, 'h': address_digest(email)}, compress=True)
 
 
 def read_token(token):
-    """(profile id, email) from a link token. Raises signing.SignatureExpired / BadSignature."""
+    """(profile id, address digest) from a link token. Raises signing.SignatureExpired / BadSignature."""
     max_age = settings.ARIA_EMAIL_VERIFY_MAX_AGE_HOURS * 3600
-    data = signing.loads(_signer().unsign(token, max_age=max_age))
-    if not isinstance(data, dict) or not isinstance(data.get('p'), int) or not isinstance(data.get('e'), str):
+    data = signing.TimestampSigner(salt=SALT).unsign_object(token, max_age=max_age)
+    if not isinstance(data, dict) or not isinstance(data.get('p'), int) or not isinstance(data.get('h'), str):
         raise signing.BadSignature('unexpected payload')
-    return data['p'], data['e']
+    return data['p'], data['h']
+
+
+def _matching_address(profile, digest):
+    """The profile's address the link was sent to: its pending change, else its unconfirmed (or
+    already confirmed) current address; None when the link no longer matches either."""
+    if profile.pending_email:
+        return profile.pending_email if address_digest(profile.pending_email) == digest else None
+    if profile.email and address_digest(profile.email) == digest:
+        return profile.email
+    return None
+
+
+def link_target(profile_id, digest):
+    """(profile, address) a valid link points at, or None when it is out of date."""
+    profile = Profile.objects.select_related('account').filter(pk=profile_id).first()
+    if profile is None:
+        return None
+    email = _matching_address(profile, digest)
+    return (profile, email) if email else None
 
 
 def verified_email(account):
@@ -115,22 +139,22 @@ def set_email(profile, email):
     return True
 
 
-def confirm(profile_id, email):
-    """Apply a confirmed link. Returns VERIFIED, ALREADY, IN_USE or STALE."""
+def confirm(profile_id, digest):
+    """Apply a confirmed link (profile id + address digest from read_token). Returns
+    (outcome, address): VERIFIED, ALREADY, IN_USE or STALE (address None when STALE)."""
     with transaction.atomic():
         profile = Profile.objects.select_for_update().filter(pk=profile_id).first()
-        if profile is None:
-            return STALE
-        if profile.email and profile.email.lower() == email.lower() and not profile.pending_email:
+        email = _matching_address(profile, digest) if profile is not None else None
+        if email is None:
+            return STALE, None  # superseded by a newer change, or the profile is gone
+        if not profile.pending_email:
             if profile.email_verified_at is not None:
-                return ALREADY
+                return ALREADY, email
             profile.email_verified_at = timezone.now()
             profile.save(update_fields=['email_verified_at', 'updated_at'])
-            return VERIFIED
-        if not profile.pending_email or profile.pending_email.lower() != email.lower():
-            return STALE  # superseded by a newer change, or already applied
+            return VERIFIED, email
         if _in_use_by_another(profile, email):
-            return IN_USE
+            return IN_USE, email
         profile.email = profile.pending_email
         profile.pending_email = ''
         profile.email_verified_at = timezone.now()
@@ -138,5 +162,5 @@ def confirm(profile_id, email):
             with transaction.atomic():
                 profile.save(update_fields=['email', 'pending_email', 'email_verified_at', 'updated_at'])
         except IntegrityError:  # another profile took it at the same moment
-            return IN_USE
-    return VERIFIED
+            return IN_USE, email
+    return VERIFIED, email
