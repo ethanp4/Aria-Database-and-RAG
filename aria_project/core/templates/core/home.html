@@ -15,7 +15,7 @@
         <p class="sf-landing-hero__lede">Masks, fins, wetsuits and dive computers, tested by divers in Canadian water</p>
         <div class="sf-hero__actions">
             <a class="btn btn-primary sf-landing-hero__cta" href="{% url 'products:browse' %}">Shop dive gear</a>
-            {% if ask_url %}<a class="btn btn-secondary sf-landing-hero__cta" href="{{ ask_url }}">Find my fit</a>{% endif %}
+            {% if ask_url %}<a class="btn btn-secondary sf-landing-hero__cta" href="{{ ask_url }}?start=fit">Find my fit</a>{% endif %}
         </div>
     </div>
 </section>

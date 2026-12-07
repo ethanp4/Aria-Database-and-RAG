@@ -1,0 +1,87 @@
+/* Ask Aria shopping assistant (Figma "AI Feature" 2104:25). Tokens only: both themes work. */
+
+.ask-list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; color: var(--color-text-secondary); }
+.ask-identity-actions { display: flex; align-items: center; gap: 8px; }
+
+.ask-context {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 0;
+  padding: 8px 16px; border-radius: var(--radius-md); background: var(--color-brand-subtle); color: var(--color-text-primary);
+}
+.ask-context .btn-link { min-height: var(--tap); padding: 0 8px; }
+
+.ask-try { display: flex; flex-direction: column; gap: 12px; }
+.ask-try__heading { font-size: var(--text-h3); line-height: 28px; margin: 0; }
+.ask-chips { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.ask-chips .btn { width: 100%; justify-content: flex-start; text-align: left; font-weight: 400; }
+
+.ask-composer-actions { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+.ask-person { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  margin: 0; padding-top: 16px; border-top: 1px solid var(--color-border-default); color: var(--color-text-secondary); }
+
+/* one assistant turn: eyebrow, title, cards, products, actions, spoken reply */
+.ask-answer, .ask-panel, .ask-capture { display: flex; flex-direction: column; gap: 12px; }
+.ask-panel { padding-top: 12px; border-top: 1px solid var(--color-border-default); }
+.ask-capture { padding: 16px; border-radius: var(--radius-md); background: var(--color-bg-page);
+  border: 1px solid var(--color-border-control); }
+.ask-eyebrow { margin: 0; font-size: var(--text-body-sm); color: var(--color-text-secondary); }
+.ask-title { margin: 0; font-size: var(--text-h3); line-height: 28px; overflow-wrap: anywhere; }
+.ask-sub { margin: 0; color: var(--color-text-secondary); }
+.ask-note { margin: 0; font-size: var(--text-body-sm); color: var(--color-text-secondary); }
+
+.ask-card {
+  display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: var(--radius-md);
+  background: var(--color-bg-surface); border: 1px solid var(--color-border-default); overflow-wrap: anywhere;
+}
+.ask-card p { margin: 0; }
+.ask-card__heading { font-family: var(--font-display); font-weight: 600; font-size: var(--text-body); color: var(--color-text-primary); }
+.ask-card--source { border-left: 4px solid var(--color-brand-primary); }
+.ask-card--ai { border-left: 4px solid var(--color-info-border); background: var(--color-info-bg); color: var(--color-text-primary); }
+.ask-card--warning { background: var(--color-warning-bg); border-color: var(--color-warning-border); border-left-width: 4px; }
+.ask-card--flag { border-left: 4px solid var(--color-error-border); }
+.ask-card--warning .ask-card__heading::before { content: "! "; }
+.ask-card--flag .ask-card__heading::before { content: "⚑ "; }
+
+.ask-products { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ask-product { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-radius: var(--radius-md);
+  background: var(--color-bg-surface); border: 1px solid var(--color-border-default); }
+.ask-product__name { display: inline-flex; align-items: center; min-height: var(--tap); font-weight: 600;
+  color: var(--color-brand-primary); overflow-wrap: anywhere; }
+.ask-product__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+
+.ask-actions { display: flex; flex-direction: column; gap: 12px; }
+.ask-actions .btn { width: 100%; }
+.ask-actions .btn-link { min-height: var(--tap); }
+
+.ask-guide { display: flex; flex-direction: column; gap: 12px; }
+.ask-guide summary { min-height: var(--tap); display: flex; align-items: center; cursor: pointer;
+  color: var(--color-brand-primary); font-weight: 600; }
+.ask-guide__sizes { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.ask-guide__sizes legend { margin-bottom: 4px; float: none; width: auto; }
+.ask-size {
+  display: flex; gap: 12px; align-items: flex-start; min-height: var(--tap); padding: 12px 16px; cursor: pointer;
+  border-radius: var(--radius-md); background: var(--color-bg-surface); border: 1px solid var(--color-border-default);
+}
+.ask-size input { width: 22px; height: 22px; margin-top: 2px; flex: none; accent-color: var(--color-brand-primary); }
+.ask-size:has(input:checked) { border: 2px solid var(--color-brand-primary); background: var(--color-brand-subtle); }
+.ask-size__text { display: flex; flex-direction: column; gap: 2px; }
+.ask-size__name { font-weight: 600; }
+.ask-size__stock { font-size: var(--text-body-sm); color: var(--color-text-secondary); }
+
+/* "Spoken reply" (Figma): the line read aloud, always also shown as text */
+.ask-spoken { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px; border-radius: var(--radius-md);
+  background: var(--color-bg-subtle); }
+.ask-spoken p { margin: 0; }
+.ask-spoken__label { font-size: var(--text-body-sm); color: var(--color-text-secondary); }
+
+/* AI-03 waiting: indeterminate progress; AI-10 undo: countdown bar */
+.ask-progress, .ask-countdown { height: 8px; border-radius: var(--radius-pill); background: var(--color-bg-subtle); overflow: hidden; }
+.ask-progress__fill { height: 100%; width: 40%; border-radius: inherit; background: var(--color-brand-primary);
+  animation: ask-progress 1.4s ease-in-out infinite; }
+.ask-countdown__fill { height: 100%; width: 100%; background: var(--color-brand-primary); transform-origin: left center;
+  transition: transform 1s linear; }
+@keyframes ask-progress { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .ask-progress__fill { animation: none; width: 100%; opacity: 0.6; }
+  .ask-countdown__fill { transition: none; }
+}

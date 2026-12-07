@@ -29,7 +29,7 @@
 
                 {% if sizes %}
                 <p class="sf-muted">Available sizes: {{ sizes.names|join:", " }}</p>
-                <details class="sf-filters sf-size-guide">
+                <details class="sf-filters sf-size-guide" id="size-guide">
                     <summary>Size guide</summary>
                     <div class="table-wrap">
                         <table class="table">
@@ -41,6 +41,7 @@
                         </table>
                     </div>
                 </details>
+                {% if ask_url %}<a class="text-action" href="{{ ask_url }}?product={{ product.pk }}">Ask Aria about fit</a>{% endif %}
                 {% endif %}
 
                 {% if can_shop and product.stock_quantity > 0 %}
@@ -90,6 +91,11 @@
 
 {% block extra_js %}
 <script>
+  // Ask Aria's "Size guide" link (product URL + #size-guide) opens the guide
+  (function () {
+    var guide = document.getElementById('size-guide');
+    if (guide && window.location.hash === '#size-guide') { guide.open = true; }
+  }());
   // −/+ buttons for the quantity field; without JS the number input works alone.
   document.querySelectorAll('[data-stepper]').forEach(function (stepper) {
     var input = stepper.querySelector('input');

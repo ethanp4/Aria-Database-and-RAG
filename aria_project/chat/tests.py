@@ -1,8 +1,11 @@
+from decimal import Decimal
+
 from django.test import Client, TestCase
 from django.urls import reverse
 
 from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account
 from chatbot.views import MAX_QUESTION_LENGTH
+from products.models import Product
 
 ASK = reverse('chat:ask')
 STREAM = reverse('chatbot:stream')
@@ -30,14 +33,17 @@ class AskAriaPageTests(TestCase):
                 self.assertContains(response, f'maxlength="{MAX_QUESTION_LENGTH}"')
                 self.assertContains(response, 'js/ask-aria.js')
 
-    def test_guest_is_asked_to_sign_in_and_gets_no_composer(self):
-        # chatbot:stream returns 401 to anonymous users, so guests don't get a box that can't work
+    def test_guest_gets_the_shopping_assistant(self):
+        # ruling R3: catalogue questions are public; policy answers still need sign-in
         response = self.client.get(ASK)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'Sign in to ask Aria')
-        self.assertContains(response, reverse('accounts:login'))
-        self.assertNotContains(response, 'id="ask-form"')
-        self.assertNotContains(response, 'js/ask-aria.js')
+        self.assertContains(response, 'id="ask-form"')
+        self.assertContains(response, f'data-assist-url="{reverse("assistant:ask")}"')
+        self.assertContains(response, 'data-signed-in="0"')
+        self.assertContains(response, 'data-can-shop="1"')
+        self.assertContains(response, 'js/ask-aria.js')
+        self.assertContains(response, 'js/ask-aria-voice.js')
+        self.assertNotContains(response, 'Where is my order?')
 
     def test_page_has_no_preview_sample_data(self):
         self.login_as(ROLE_CUSTOMER)
@@ -48,9 +54,10 @@ class AskAriaPageTests(TestCase):
     def test_page_offers_a_human_and_states_aria_cannot_act(self):
         self.login_as(ROLE_CUSTOMER)
         response = self.client.get(ASK)
-        self.assertContains(response, "It can't place, cancel or refund anything.")
-        self.assertContains(response, 'data-help-label="Contact customer service"')
-        self.assertContains(response, f'data-help-url="{reverse("orders:history")}"')
+        self.assertContains(response, 'Explains and informs only')
+        self.assertContains(response, 'Nothing changes in your cart without your approval.')
+        self.assertContains(response, 'data-help-label="Talk to Aria staff"')
+        self.assertContains(response, f'data-help-url="{reverse("core:contact")}"')
 
     def test_staff_help_goes_to_the_staff_order_list(self):
         self.login_as(ROLE_STAFF)
@@ -71,3 +78,53 @@ class AskAriaPageTests(TestCase):
         session.save()
         response = client.post(STREAM, data='{"message": "hi"}', content_type='application/json')
         self.assertEqual(response.status_code, 403)
+
+
+class AskAriaShoppingPageTests(TestCase):
+    """Task 8 entry points, consent state and the "can't check" list (Figma 2104:26)."""
+
+    def test_feature_card_lists_what_aria_cannot_check(self):
+        response = self.client.get(ASK)
+        for text in ('Dive certification or medical fitness', 'Suitability for a dive plan or depth',
+                     'Service history of gear you own', 'Prices or reviews on other sites'):
+            self.assertContains(response, text)
+
+    def test_consent_state_and_provider_label(self):
+        response = self.client.get(ASK)
+        self.assertContains(response, 'data-consent="0"')
+        self.assertContains(response, 'Nothing is sent to an AI service unless you allow it.')
+        self.assertContains(response, f'data-consent-url="{reverse("chatbot:consent")}"')
+        self.client.post(reverse('chatbot:consent'), data='{"consent": true}', content_type='application/json')
+        response = self.client.get(ASK)
+        self.assertContains(response, 'data-consent="1"')
+        self.assertContains(response, "Allowed for this visit: Aria&#x27;s own AI model (Ollama).")
+
+    def test_product_context_from_the_product_page(self):
+        product = Product.objects.create(sku='W-MT', name='Pacific 7 mm wetsuit — MT', unit_price=Decimal('459.00'),
+                                         stock_quantity=3)
+        response = self.client.get(ASK, {'product': product.pk})
+        self.assertContains(response, f'data-product-id="{product.pk}"')
+        self.assertContains(response, 'Asking about:')
+        self.assertContains(response, 'Which size fits me?')
+        for bogus in ('abc', '-1', '999999', '１２'):
+            with self.subTest(product=bogus):
+                self.assertNotContains(self.client.get(ASK, {'product': bogus}), 'data-product-id=')
+
+    def test_find_my_fit_prefills_the_question(self):
+        self.assertContains(self.client.get(ASK, {'start': 'fit'}), 'Which wetsuit fits ')
+        home = self.client.get(reverse('core:home'))
+        self.assertContains(home, f'href="{ASK}?start=fit"')
+
+    def test_staff_cannot_be_offered_add_to_cart(self):
+        account = Account.objects.create(username='stf-ask', password_hash='h', account_type=ROLE_STAFF)
+        session = self.client.session
+        session['account_id'] = account.account_id
+        session.save()
+        self.assertContains(self.client.get(ASK), 'data-can-shop="0"')
+
+    def test_product_page_links_to_ask_aria_about_fit(self):
+        product = Product.objects.create(sku='W-M', name='Pacific 7 mm wetsuit — M', unit_price=Decimal('459.00'),
+                                         stock_quantity=3, size_chart=[{'size': 'M', 'height_cm': '170-178'}])
+        response = self.client.get(reverse('products:detail', args=[product.pk]))
+        self.assertContains(response, f'href="{ASK}?product={product.pk}">Ask Aria about fit</a>')
+        self.assertContains(response, 'id="size-guide"')
