@@ -27,13 +27,15 @@ from django.utils import timezone
 
 from accounts.management.commands.create_default_accounts import Command as CreateDefaultAccounts
 from accounts.models import Account
+from analytics import rollups
 from core.seed.generate import Seeder
 from core.seed.verify import verify
 from orders.models import Order
 from products.models import Product
 
-# app tables wiped by --reset (TRUNCATE ... CASCADE also clears the promotions/products link)
-RESET_APPS = ('accounts', 'products', 'orders', 'payments', 'refunds', 'core')
+# app tables wiped by --reset (TRUNCATE ... CASCADE also clears the promotions/products link);
+# analytics = the daily rollups, derived from orders and rebuilt after seeding
+RESET_APPS = ('accounts', 'products', 'orders', 'payments', 'refunds', 'core', 'analytics')
 TEST_MAX_SCALE = 0.01
 
 
@@ -125,6 +127,9 @@ class Command(BaseCommand):
             with connection.cursor() as cursor:
                 cursor.execute('SET CONSTRAINTS ALL IMMEDIATE')
             self._verify()
+            # the analytics tabs read whole days from the rollups: rebuild them for the new orders
+            result = rollups.refresh(rebuild=True)
+            self.stdout.write('analytics rollups rebuilt' + (f': {result[0]} to {result[1]}' if result else ''))
         self.stdout.write(f'committed; total time {time.monotonic() - started:.1f}s')
 
     def _reset(self):

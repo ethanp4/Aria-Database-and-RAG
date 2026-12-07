@@ -147,6 +147,26 @@ class SeedBusinessTests(TransactionTestCase):
         self.assertIn(f"emptying database {connection.settings_dict['NAME']!r}", output)
         self.assertFalse(Session.objects.exists())
 
+    def test_reseed_leaves_the_analytics_rollups_matching_the_new_data(self):
+        # B-I1: the daily rollup job ran on the old data; a reseed must not leave its rows behind
+        from analytics import rollups
+        from analytics.models import DailyOrderRollup, DailyProductRollup, RollupState
+
+        def rows():
+            return (sorted(DailyOrderRollup.objects.values_list('day', 'ship_country', 'ship_region', 'paid',
+                                                                'revenue', 'collected', 'declined', 'oos')),
+                    sorted(DailyProductRollup.objects.values_list('day', 'ship_country', 'product_id', 'units',
+                                                                  'revenue')))
+        seed()
+        rollups.refresh(rebuild=True)
+        output = seed('--reset', '--i-know-this-is-dev', '--seed', '8')
+        self.assertIn('analytics rollups rebuilt', output)
+        after_reseed = rows()
+        self.assertTrue(after_reseed[0] and after_reseed[1])
+        self.assertEqual(RollupState.objects.get().last_day, timezone.localdate() - timedelta(days=1))
+        rollups.refresh(rebuild=True)
+        self.assertEqual(after_reseed, rows())
+
     def test_failed_verify_rolls_back_reset_and_seed(self):
         seed()
         before = self._fingerprint()

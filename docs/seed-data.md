@@ -54,6 +54,10 @@ Safety rails:
 - Reset, seeding and the checks run in one transaction (Postgres `TRUNCATE` is transactional): an
   error or a failed check anywhere leaves the database exactly as it was, old data included.
 - In tests it refuses any `--scale` above 0.01.
+- `--reset` also empties the analytics daily rollups, and every run ends by rebuilding them
+  (`refresh_analytics_rollups --rebuild`) in the same transaction, so the analytics tabs never mix
+  old and new data. **Rebuild the rollups after any reseed or database restore** done another way:
+  `python manage.py refresh_analytics_rollups --rebuild`.
 
 At the end it prints row counts, orders and refunds by status, and one username per role to sign
 in with (customers use `--password`, staff and admins `--staff-password`).

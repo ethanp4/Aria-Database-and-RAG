@@ -212,7 +212,7 @@ python manage.py migrate --noinput
 python manage.py createcachetable            # idempotent; creates aria_cache on first deploy
 # (re)build the RAG index when documents changed (first deploy: always)
 ARIA_EMBED_PROVIDER=fastembed python /rag/ingest_documents.py
-# first deploy, and after restoring a backup: build the analytics daily rollups
+# first deploy, and after restoring a backup or any reseed: (re)build the analytics daily rollups
 python manage.py refresh_analytics_rollups --rebuild
 ```
 
