@@ -11,7 +11,7 @@ from django.test import SimpleTestCase, override_settings
 
 from chatbot import providers
 from chatbot.providers import (
-    ClaudeChatProvider, FastEmbedEmbedder, OllamaChatProvider, OllamaEmbedder, ProviderUnavailable,
+    TRUNCATION_NOTE, ClaudeChatProvider, FastEmbedEmbedder, OllamaChatProvider, OllamaEmbedder, ProviderUnavailable,
     get_chat_provider, get_embedder,
 )
 
@@ -155,6 +155,18 @@ class ClaudeChatProviderTests(SimpleTestCase):
     def test_refusal_becomes_provider_unavailable(self):
         with self.assertRaises(ProviderUnavailable):
             self.run_stream(FakeClaudeStream(['partial'], stop_reason='refusal'))
+
+    def test_answer_cut_at_max_tokens_gets_a_note(self):
+        # B-I5: a stream that stops at the token cap must not look like a complete answer
+        pieces, _, _ = self.run_stream(FakeClaudeStream(['Returns are accepted within'], stop_reason='max_tokens'))
+        self.assertEqual(pieces[0], 'Returns are accepted within')
+        self.assertEqual(''.join(pieces[1:]), TRUNCATION_NOTE)
+        self.assertIn('answer cut short', TRUNCATION_NOTE.lower())
+        self.assertIn('contact support', TRUNCATION_NOTE)
+
+    def test_complete_answer_has_no_note(self):
+        pieces, _, _ = self.run_stream(FakeClaudeStream(['Within 30 days.'], stop_reason='end_turn'))
+        self.assertEqual(pieces, ['Within 30 days.'])
 
     def test_nothing_is_sent_before_iteration(self):
         patcher, client = fake_anthropic(FakeClaudeStream(['ok']))

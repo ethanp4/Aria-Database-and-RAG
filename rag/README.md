@@ -124,6 +124,25 @@ Caveats: the threshold and weights were tuned on the same 70 questions (the held
 - **fastembed (production embeddings):** runs all-MiniLM-L6-v2 in-process on the CPU (ONNX). The model downloads on first use. `manage.py warm_models` (run by the image before gunicorn) loads it ahead of the first question; build with `--build-arg PRELOAD_EMBED_MODEL=true` to bake it into the image, or point `ARIA_FASTEMBED_CACHE_DIR` at persistent storage.
 - `anthropic` and `fastembed` are imported only when their provider is selected, so a missing package fails only that provider.
 
+- If Claude stops at the `max_tokens` cap (`stop_reason: max_tokens`), the stream ends with "(Answer cut short — ask a narrower question or contact support.)" so a cut-off answer never reads as complete.
+
+### Before switching production to Claude
+
+The Claude path is covered by mocked tests only; it has not been run against the live API. Before
+setting `ARIA_LLM_PROVIDER=claude` in production, run this smoke test once with your own key (repo
+root, Git Bash, indexed database up; the key stays in your shell, never in a file):
+
+```bash
+read -rs ANTHROPIC_API_KEY && export ANTHROPIC_API_KEY
+MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps -e ARIA_LLM_PROVIDER=claude -e ANTHROPIC_API_KEY   -v "$(pwd -W)/aria_project:/app" -v "$(pwd -W)/rag:/rag:ro" django   python manage.py rag_eval --with-model --category exact --verbose
+unset ANTHROPIC_API_KEY
+```
+
+Pass: the command finishes without "chat model failed" (a model that rejects `output_config`
+effort, a wrong `ARIA_CLAUDE_MODEL` or a bad key stops it there), the last line reports (nearly) all
+answers citing a retrieved source, and no answer line ends with the "Answer cut short" note (if some
+do, raise `ARIA_LLM_MAX_TOKENS`). The container needs internet access to reach the API.
+
 ### Interface (for new callers)
 
 ```python

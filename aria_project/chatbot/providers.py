@@ -141,6 +141,10 @@ class OllamaEmbedder:
 
 # --- Claude API (production chat) -------------------------------------------------------
 
+# appended when the model hit the max_tokens cap mid-answer, so a cut-off answer never reads as complete
+TRUNCATION_NOTE = '\n\n(Answer cut short — ask a narrower question or contact support.)'
+
+
 class ClaudeChatProvider:
     name = 'claude'
 
@@ -177,6 +181,8 @@ class ClaudeChatProvider:
             raise ProviderUnavailable(f'Claude request failed: {type(exc).__name__}') from exc
         if final.stop_reason == 'refusal':
             raise ProviderUnavailable('Claude declined the request')
+        if final.stop_reason == 'max_tokens':
+            yield TRUNCATION_NOTE
 
 
 # --- fastembed (production embeddings, in-process, CPU) ---------------------------------
