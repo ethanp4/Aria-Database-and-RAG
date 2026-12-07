@@ -5,6 +5,8 @@ SSE events: sources {sources:[{title, heading, path}]}, token {text}*, then done
 suggestions {suggestions:[{title, question}]}, then done {refused: true}; the model is never called.
 Order records alone (no policy chunk passed) answer only narrow order-status questions; a
 customer with no orders gets the fixed NO_ORDERS message (also done {refused: true}, no model).
+An answer that needs the model requires consent (chatbot/consent.py): without it the view returns
+409 {consent_required: true} and nothing is sent to the provider.
 """
 import json
 import logging
@@ -16,7 +18,7 @@ from django.views.decorators.http import require_POST
 
 from accounts.permissions import current_account
 
-from . import order_records
+from . import consent, order_records
 from .providers import ProviderUnavailable, get_chat_provider
 from .retrieval import retrieve
 
@@ -146,6 +148,10 @@ def stream_chat(request):
         response = StreamingHttpResponse(_stream_refusal(retrieval.suggestions), content_type='text/event-stream')
     elif not retrieval.sources and orders.empty:
         response = StreamingHttpResponse(_stream_no_orders(), content_type='text/event-stream')
+    elif not consent.has_consent(request):
+        # the answer needs the model: nothing is sent to it before the visitor agrees (AI-09)
+        return JsonResponse({'error': 'Please allow Ask Aria to use its AI service first.',
+                             'consent_required': True, 'provider': consent.provider_info()}, status=409)
     else:
         response = StreamingHttpResponse(
             _stream_answer(question, retrieval.sources, orders),

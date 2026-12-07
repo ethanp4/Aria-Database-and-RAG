@@ -2,17 +2,32 @@ import json
 from unittest import mock
 from urllib.error import URLError
 
+from django.conf import settings
 from django.db import connection
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import Account
-from chatbot import providers, retrieval, views
+from chatbot import consent, providers, retrieval, views
 from chatbot.providers import ProviderUnavailable
-from orders.tests.test_views import login
+from orders.tests.test_views import login as login_only
 
 URL = reverse('chatbot:stream')
 SUPPORT = 'rag/documents/support/'
+
+
+def consent_for(session, provider=None):
+    session[consent.SESSION_KEY] = {'provider': provider or settings.ARIA_LLM_PROVIDER,
+                                    'at': '2026-12-06T00:00:00+00:00'}
+
+
+def login(client, account, ai_consent=True):
+    """Sign in; by default the visitor has also agreed to the AI service (chatbot/consent.py)."""
+    login_only(client, account)
+    if ai_consent:
+        session = client.session
+        consent_for(session)
+        session.save()
 
 
 def make_account(username, role='user'):

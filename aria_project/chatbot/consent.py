@@ -1,0 +1,69 @@
+"""Consent before any text is sent to the chat model (Figma AI-09, 2104:36).
+
+Ask Aria sends nothing to the language model until the visitor agrees, for this browser session
+and this provider. Agreeing is remembered in the session; it can be withdrawn at any time
+(POST chatbot:consent {"consent": false}). Both model callers check has_consent() server-side:
+chatbot.views (policy answers) and assistant.views (wording of catalogue answers). Refusals and
+the catalogue facts themselves never need the model, so they work without consent.
+
+The local Ollama provider also asks (design parity), but is labelled as running on Aria's own
+servers. Changing ARIA_LLM_PROVIDER invalidates earlier consent: it was given for another service.
+"""
+import json
+
+from django.conf import settings
+from django.http import JsonResponse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+SESSION_KEY = 'ai_consent'
+
+PROVIDERS = {
+    'ollama': {
+        'label': "Aria's own AI model (Ollama)",
+        'external': False,
+        'where': "It runs on Aria's servers, so nothing leaves Aria.",
+    },
+    'claude': {
+        'label': "Anthropic's Claude API",
+        'external': True,
+        'where': "It is sent to Anthropic, an external AI service, only to word Aria's answer. "
+                 "Anthropic's API data-retention terms apply.",
+    },
+}
+
+
+def provider_info():
+    name = settings.ARIA_LLM_PROVIDER
+    info = PROVIDERS.get(name, {'label': f'the AI service "{name}"', 'external': True,
+                                'where': 'It is sent to that service only to word the answer.'})
+    return {'name': name, **info}
+
+
+def has_consent(request):
+    given = request.session.get(SESSION_KEY)
+    return isinstance(given, dict) and given.get('provider') == settings.ARIA_LLM_PROVIDER
+
+
+def give(request):
+    request.session[SESSION_KEY] = {'provider': settings.ARIA_LLM_PROVIDER, 'at': timezone.now().isoformat()}
+
+
+def withdraw(request):
+    request.session.pop(SESSION_KEY, None)
+
+
+@require_POST
+def consent_view(request):
+    """{"consent": true|false} -> {"consent": bool, "provider": {...}}. Guests may consent too."""
+    try:
+        payload = json.loads(request.body)
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        payload = None
+    if not isinstance(payload, dict) or not isinstance(payload.get('consent'), bool):
+        return JsonResponse({'error': 'Send {"consent": true} or {"consent": false}.'}, status=400)
+    if payload['consent']:
+        give(request)
+    else:
+        withdraw(request)
+    return JsonResponse({'consent': has_consent(request), 'provider': provider_info()})
