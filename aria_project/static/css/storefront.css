@@ -186,10 +186,13 @@
 .sf-hero-scene__photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
 .sf-hero-scene__layer { position: absolute; inset: 0; }
 .sf-hero-scene__layer--mobile { display: none; }
+/* WCAG 2.2.2: two 12 s loops, then the scene rests on its last frame (no endless motion beside the
+   copy); the keyframes end where they start, so the stop is not a jump */
 .sf-shaft { position: absolute; max-width: none; mix-blend-mode: screen; transform-origin: 50% 50%;
-  animation-duration: 12s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; }
+  animation-duration: 12s; animation-timing-function: ease-in-out; animation-iteration-count: 2;
+  animation-fill-mode: forwards; }
 .sf-particle { position: absolute; max-width: none;
-  animation: sf-particle 12s linear infinite backwards; }
+  animation: sf-particle 12s linear 2 both; }
 /* fades in the page colour: left (text water), top (under the nav), bottom (into the page), right edge */
 .sf-hero-scene__fade {
   position: absolute; inset: 0;
@@ -222,7 +225,7 @@
 .sf-particle--13 { left: 84.31%; top: 52.22%; --dx: 4px; --dy: -170px; animation-delay: 1.1s; }
 .sf-particle--14 { left: 51.53%; top: 66.67%; --dx: -6px; --dy: -230px; animation-delay: 2s; }
 
-/* Figma motion (12 s loop): shafts breathe and sway, particles drift up and fade */
+/* Figma motion (12 s loop, played twice): shafts breathe and sway, particles drift up and fade */
 @keyframes sf-shaft-a { 0% { opacity: .7; rotate: 0deg; } 37.5% { opacity: 1; } 50% { rotate: -1.6deg; } 75% { opacity: .6; } 100% { opacity: .7; rotate: 0deg; } }
 @keyframes sf-shaft-b { 0% { opacity: 1; rotate: 0deg; } 29.2% { opacity: .55; } 33.3% { rotate: 1.2deg; } 66.7% { opacity: .95; } 70.8% { rotate: -.8deg; } 100% { opacity: 1; rotate: 0deg; } }
 @keyframes sf-shaft-c { 0% { opacity: .6; rotate: 0deg; } 45.8% { opacity: 1; } 58.3% { rotate: 1.8deg; } 100% { opacity: .6; rotate: 0deg; } }

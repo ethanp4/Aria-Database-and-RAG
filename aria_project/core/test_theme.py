@@ -171,6 +171,18 @@ class ThemeTokenTests(SimpleTestCase):
                       if int(m.group(1)) < 14]
         self.assertEqual(offenders, [])
 
+    def test_hero_motion_stops_by_itself(self):
+        """WCAG 2.2.2 (C-M11): the decorative hero shafts and particles play a few loops and
+        then rest on a static frame instead of moving forever next to the page content."""
+        css = (CSS_DIR / 'storefront.css').read_text(encoding='utf-8')
+        for selector in ('.sf-shaft', '.sf-particle'):
+            rule = re.search(re.escape(selector) + r' \{([^}]*)\}', css).group(1)
+            with self.subTest(selector):
+                self.assertNotIn('infinite', rule)
+                count = re.search(r'(?:animation-iteration-count:\s*|\d+s [\w-]+ )(\d+)', rule)
+                self.assertTrue(count and 1 <= int(count.group(1)) <= 3, rule)
+                self.assertRegex(rule, r'forwards|both')
+
     def test_staff_table_references_never_wrap(self):
         """RF-/AR- references in console tables carry .ref-nowrap (console.css), so they
         don't break at the hyphen on narrow screens (T19)."""
