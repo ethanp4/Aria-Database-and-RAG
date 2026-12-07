@@ -46,8 +46,20 @@ CSRF_TRUSTED_ORIGINS = env.list('DJANGO_CSRF_TRUSTED_ORIGINS', default=[])
 # Number of proxies that append to X-Forwarded-For. 0 (default) = trust nothing from the
 # proxy headers: the rate limiter uses REMOTE_ADDR and X-Forwarded-Proto is ignored.
 ARIA_TRUSTED_PROXY_HOPS = env.int('ARIA_TRUSTED_PROXY_HOPS', default=0)
-# optional: only requests whose REMOTE_ADDR is in these networks count as from the proxy
-ARIA_TRUSTED_PROXY_CIDRS = env.list('ARIA_TRUSTED_PROXY_CIDRS', default=[])
+# optional: only requests whose REMOTE_ADDR is in these networks count as from the proxy.
+# Parsed here, so a typo stops the app at startup instead of failing every request.
+def _networks(name):
+    import ipaddress
+    networks = []
+    for value in env.list(name, default=[]):
+        try:
+            networks.append(ipaddress.ip_network(value.strip(), strict=False))
+        except ValueError:
+            raise ImproperlyConfigured(f'{name}: {value.strip()!r} is not a network like 10.0.0.0/8') from None
+    return networks
+
+
+ARIA_TRUSTED_PROXY_CIDRS = _networks('ARIA_TRUSTED_PROXY_CIDRS')
 if ARIA_TRUSTED_PROXY_HOPS > 0:
     # the proxy talks plain HTTP to the container and says what the browser used
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
@@ -220,7 +232,9 @@ if ARIA_CACHE_BACKEND == 'database':
     CACHES = {'default': {
         'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
         'LOCATION': 'aria_cache',
-        'OPTIONS': {'MAX_ENTRIES': 20000},
+        # room for every live rate-limit and analytics key: culling deletes a third of the rows,
+        # including the sign-in generation keys (docs/deploy.md, "Rate limits")
+        'OPTIONS': {'MAX_ENTRIES': env.int('ARIA_CACHE_MAX_ENTRIES', default=100000)},
     }}
 elif ARIA_CACHE_BACKEND == 'locmem':
     CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}

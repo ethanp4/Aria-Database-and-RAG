@@ -125,7 +125,8 @@ env vars), never in the image or the repo:
 | `DJANGO_ALLOWED_HOSTS` | no | the site's host names, comma-separated (e.g. `aria.example.com,aria-web.onrender.com`) |
 | `DJANGO_CSRF_TRUSTED_ORIGINS` | no | the same hosts with scheme: `https://aria.example.com` |
 | `ARIA_TRUSTED_PROXY_HOPS` | no | `1` on Azure Container Apps and Render (see below) |
-| `ARIA_TRUSTED_PROXY_CIDRS` | no | optional: the proxy's address range, if the platform documents one |
+| `ARIA_TRUSTED_PROXY_CIDRS` | no | optional: the proxy's address range, if the platform documents one (comma-separated; a malformed value stops the app at startup) |
+| `ARIA_CACHE_MAX_ENTRIES` | no | rows the `DatabaseCache` table may hold before Django culls a third (default 100000; see "Rate limits") |
 | `ARIA_LLM_PROVIDER` / `ARIA_EMBED_PROVIDER` | no | `claude` / `fastembed` |
 | `ARIA_CLAUDE_MODEL` | no | default `claude-haiku-5-5` |
 | `ARIA_ALLOW_FAKE_GATEWAY` | no | `true` **only for a demo deployment** (see below) |
@@ -193,10 +194,10 @@ as one. That is acceptable for abuse limits. Revisit with Redis if the limits mu
 
 The sign-in "generation" keys written by `clear_login_limits` (`rl:login:gen:*`) are stored with no
 timeout, so they only disappear if `DatabaseCache` culls them. It does that when the table passes
-`MAX_ENTRIES` (set to 20000 in `aria/settings.py`; Django deletes a third of the rows once exceeded),
-and a culled key silently re-locks a cleared username or IP. Keep `MAX_ENTRIES` well above the number of
-live rate-limit and analytics keys (for example `OPTIONS: {'MAX_ENTRIES': 100000}` in the production
-`CACHES`) and re-run `clear_login_limits` if a cleared account is locked again.
+`MAX_ENTRIES` (100000 by default, `ARIA_CACHE_MAX_ENTRIES` to change it; Django deletes a third of the
+rows once exceeded), and a culled key silently re-locks a cleared username or IP. Keep `MAX_ENTRIES` well
+above the number of live rate-limit and analytics keys and re-run `clear_login_limits` if a cleared
+account is locked again.
 
 In development the cache is per-process local memory, so running `clear_login_limits` in another
 process (or a `docker compose exec`) does not affect a running dev server: restart the server to

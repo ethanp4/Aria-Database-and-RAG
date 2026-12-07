@@ -31,7 +31,9 @@ PRINT_SETTINGS = (
     '"max_age": db["CONN_MAX_AGE"], "health": db["CONN_HEALTH_CHECKS"], '
     '"no_ssc": db["DISABLE_SERVER_SIDE_CURSORS"], "cache": s.CACHES["default"]["BACKEND"], '
     '"proxy": s.SECURE_PROXY_SSL_HEADER, "debug": s.DEBUG, "ssl_redirect": s.SECURE_SSL_REDIRECT, '
-    '"storage": s.STORAGES["staticfiles"]["BACKEND"]}))'
+    '"storage": s.STORAGES["staticfiles"]["BACKEND"], '
+    '"max_entries": s.CACHES["default"].get("OPTIONS", {}).get("MAX_ENTRIES"), '
+    '"cidrs": [str(c) for c in s.ARIA_TRUSTED_PROXY_CIDRS]}))'
 )
 
 
@@ -88,6 +90,21 @@ class DeploySettingsTests(SimpleTestCase):
         self.assertEqual(s['proxy'], ['HTTP_X_FORWARDED_PROTO', 'https'])
         self.assertEqual((s['debug'], s['ssl_redirect']), (False, True))
         self.assertEqual(s['storage'], 'core.storage.ForgivingManifestStaticFilesStorage')
+
+    def test_cache_max_entries_default_and_override(self):
+        # A-M4: room for every live rate-limit and analytics key (docs/deploy.md)
+        self.assertEqual(self.settings_for(**PRODUCTION)['max_entries'], 100000)
+        self.assertEqual(self.settings_for(**dict(PRODUCTION, ARIA_CACHE_MAX_ENTRIES='250000'))['max_entries'],
+                         250000)
+
+    def test_trusted_proxy_cidrs_are_parsed_at_startup(self):
+        # A-M5: a typo fails the deploy, not every request
+        s = self.settings_for(**dict(PRODUCTION, ARIA_TRUSTED_PROXY_CIDRS='10.0.0.0/8, 2001:db8::/32'))
+        self.assertEqual(s['cidrs'], ['10.0.0.0/8', '2001:db8::/32'])
+        result = run(['manage.py', 'check'], **dict(PRODUCTION, ARIA_TRUSTED_PROXY_CIDRS='10.0.0.0/8,10.0.0.300/8'))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ARIA_TRUSTED_PROXY_CIDRS', result.stderr)
+        self.assertIn('10.0.0.300/8', result.stderr)
 
     def test_direct_host_keeps_server_side_cursors_and_explicit_sslmode(self):
         url = 'postgresql://app:pw@ep-cool-name-123.eu-central-1.aws.neon.tech/neondb?sslmode=verify-full'

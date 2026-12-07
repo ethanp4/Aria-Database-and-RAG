@@ -66,6 +66,8 @@ def _from_trusted_proxy(remote_addr):
     if address is None:
         return False
     address = ipaddress.ip_address(address)
+    # settings parse the env value into networks at startup; ip_network() also takes a string
+    # (tests override the setting with strings)
     return any(address in ipaddress.ip_network(cidr, strict=False) for cidr in cidrs)
 
 
