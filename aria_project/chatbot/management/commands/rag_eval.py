@@ -133,7 +133,8 @@ class Command(BaseCommand):
                                                settings.ARIA_LLM_MAX_TOKENS))
             except ProviderUnavailable as exc:
                 raise CommandError(f'chat model failed: {exc}')
-            titles = {s['title'] for s in result.sources}
+            # only a source the model was given counts (the same top sources as at runtime)
+            titles = {s['title'] for s in views.prompt_sources(result.sources)}
             has_citation = any(title in re.findall(r'\[([^\]]+)\]', text) for title in titles)
             answered += 1
             cited += has_citation

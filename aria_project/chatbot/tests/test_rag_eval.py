@@ -97,3 +97,28 @@ class ScoreTests(SimpleTestCase):
         result = Retrieval(sources=[], candidates=[chunk('shared/a.md', .5), chunk('shared/b.md', .3)])
         self.assertTrue(rag_eval.score_question(q, result, threshold=0.4)['hit'])
         self.assertTrue(rag_eval.score_question(q, result, threshold=0.6)['refused'])
+
+
+class WithModelCitationTests(SimpleTestCase):
+    """--with-model counts a citation only for a source the model was actually given
+    (views.prompt_sources: the best 3), as at runtime."""
+
+    def run_with_model(self, answer):
+        from io import StringIO
+        from unittest import mock
+
+        from chatbot.management.commands.rag_eval import Command
+
+        sources = [chunk(f'shared/doc-{i}.md', 0.9 - i / 10, title=f'Doc {i}') for i in range(5)]
+        provider = mock.Mock()
+        provider.stream.return_value = iter([answer])
+        command = Command(stdout=StringIO())
+        with mock.patch('chatbot.providers.get_chat_provider', return_value=provider):
+            command._with_model([{'id': 'q1', 'question': 'Q?'}], {'q1': Retrieval(sources=sources)})
+        return command.stdout.getvalue()
+
+    def test_citing_a_prompt_source_counts(self):
+        self.assertIn('answers citing a retrieved source: 1/1', self.run_with_model('Yes [Doc 2].'))
+
+    def test_citing_a_source_the_model_never_saw_does_not_count(self):
+        self.assertIn('answers citing a retrieved source: 0/1', self.run_with_model('Yes [Doc 4].'))
