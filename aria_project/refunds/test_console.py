@@ -13,7 +13,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from accounts.middleware import SEEN_KEY
+from accounts.middleware import BACKOFFICE_ROLES, SEEN_KEY
 from accounts.models import ROLE_ADMIN, ROLE_STAFF, Profile
 from core.models import SupportMessage
 from refunds import assist, services
@@ -26,8 +26,10 @@ def login(client, account):
     session = client.session
     session['account_id'] = account.account_id
     session['username'] = account.username
-    # as a real sign-in does: a back-office session starts its idle clock (accounts/middleware.py)
-    session[SEEN_KEY] = int(time.time())
+    # as a real sign-in does (accounts/views.py): only a back-office session starts its idle clock
+    # (accounts/middleware.py); a customer session carrying the stamp is treated as demoted
+    if account.account_type in BACKOFFICE_ROLES:
+        session[SEEN_KEY] = int(time.time())
     session.save()
 
 

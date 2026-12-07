@@ -32,14 +32,14 @@ DEFAULT_CATEGORY_PHOTO = 'img/photos/reef-hero.jpg'
 
 
 # {category_id: static image path} from the first active product with a photo in each category;
-# categories without one get DEFAULT_CATEGORY_PHOTO
+# categories without one get DEFAULT_CATEGORY_PHOTO. One row per category (DISTINCT ON), so a big
+# category never crowds the others out of the result.
 def category_photos(categories):
     ids = [c.pk for c in categories]
     rows = (Product.objects.filter(is_active=True, category_id__in=ids).exclude(image='')
-            .order_by('category_id', 'product_id').values_list('category_id', 'image')[:500])
-    photos = {}
-    for category_id, image in rows:
-        photos.setdefault(category_id, image)
+            .order_by('category_id', 'product_id').distinct('category_id')
+            .values_list('category_id', 'image'))
+    photos = dict(rows)
     for category_id in ids:
         photos.setdefault(category_id, DEFAULT_CATEGORY_PHOTO)
     return photos
@@ -94,7 +94,7 @@ POPULAR_LOCK_SECONDS = 60
 
 
 def _popular_cache_key(limit, days):
-    return f'products:popular:v2:{limit}:{days}'
+    return f'products:popular:v3:{limit}:{days}'
 
 
 def cached_stale_while_rebuild(key, build, fresh_seconds, stale_seconds=POPULAR_STALE_SECONDS,

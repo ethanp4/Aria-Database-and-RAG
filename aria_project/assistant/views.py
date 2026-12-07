@@ -104,16 +104,16 @@ def _stream(answer, question, refine, consented, lock, ai_mode='on'):
 
 @require_POST
 def ask_view(request):
-    response = _ask(request)
+    account = current_account(request)
+    response = _ask(request, account)
     # who the session is signed in as now: the page warns when another tab changed it (task 13)
-    response[IDENTITY_HEADER] = identity(current_account(request))
+    response[IDENTITY_HEADER] = identity(account)
     return response
 
 
-def _ask(request):
+def _ask(request, account):
     if not rate_limit_hit(request, 'assistant'):
         return JsonResponse({'error': MSG_RATE_LIMITED}, status=429)
-    account = current_account(request)
     if account is None and not rate_limit_hit(request, 'assistant_guest_daily'):
         return JsonResponse({'error': MSG_GUEST_DAILY_LIMIT}, status=429)
     try:

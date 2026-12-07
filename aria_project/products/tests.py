@@ -1099,6 +1099,23 @@ class ConsoleProductListTests(TestCase):
                 self.assertTrue(r.context['form'].errors.get(field))
 
 
+class CategoryPhotoTests(TestCase):
+    def test_every_category_gets_its_own_photo_however_big_the_first_one_is(self):
+        # A seam: the query was capped at 500 rows ordered by category, so a category after a big
+        # photographed one silently fell back to the default photo
+        from products.display import DEFAULT_CATEGORY_PHOTO, category_photos
+        big, small, bare = (Category.objects.create(name=n) for n in ('Big', 'Small', 'Bare'))
+        Product.objects.bulk_create(
+            Product(sku=f'BIG-{i}', name=f'Big {i}', category=big, unit_price=Decimal('1.00'),
+                    stock_quantity=1, image='img/products/big.jpg') for i in range(501))
+        Product.objects.create(sku='SMALL-1', name='Small', category=small, unit_price=Decimal('1.00'),
+                               stock_quantity=1, image='img/products/small.jpg')
+        with self.assertNumQueries(1):
+            photos = category_photos([big, small, bare])
+        self.assertEqual(photos, {big.pk: 'img/products/big.jpg', small.pk: 'img/products/small.jpg',
+                                  bare.pk: DEFAULT_CATEGORY_PHOTO})
+
+
 class CardSubtitleTests(TestCase):
     """Landing "Popular this week" subtitle: two attributes, e.g. "Low-volume lens · Navy"."""
     def subtitle(self, attributes, category=None):

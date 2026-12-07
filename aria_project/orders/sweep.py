@@ -11,7 +11,12 @@ Rules:
 - Rows locked by a running checkout are skipped (skip_locked) and picked up by a later run.
 - Every AUTHORIZED payment with a gateway ref is voided: VOIDED when the gateway confirms, else
   VOID_FAILED (admin follow-up; it may also mean the money was captured before the crash, so the
-  follow-up needs reconciling with the gateway, not only a retried void). An AUTHORIZED row without a ref can't be voided: FAILED.
+  follow-up needs reconciling with the gateway, not only a retried void: "Mark reconciled" on the
+  Payment follow-ups page). An AUTHORIZED row without a ref can't be voided: FAILED.
+- The void is called inside the transaction that holds the order and payment row locks (like the
+  capture in place_order), so a slow gateway holds them for its timeout; a void that succeeded
+  before a later failure in the same transaction is rolled back to AUTHORIZED and voided again on
+  the next run (harmless: a void is idempotent).
 - The order becomes PAYMENT_FAILED with an OrderEvent (payment_swept). Nothing was captured, so
   no stock was taken and nothing is restocked.
 - Idempotent: a second run finds no PENDING_PAYMENT order and does nothing.
