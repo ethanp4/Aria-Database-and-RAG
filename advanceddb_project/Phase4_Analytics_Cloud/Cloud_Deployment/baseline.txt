@@ -1,0 +1,17 @@
+-- Baseline for Cloud_Deployment/check_query.sql
+-- Neon project sweet-boat-25453384, branch production, database neondb
+-- Captured 2026-12-06 23:45:23 UTC, PostgreSQL 18.7 (3190d2f) on aarch64-unknown-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit, latest ETL run_id 3
+
+ sort |  check_type  |               item                |                                 value                                 
+------+--------------+-----------------------------------+-----------------------------------------------------------------------
+    1 | row count    | dw.dim_date                       | 365
+    2 | row count    | dw.dim_category                   | 6
+    3 | row count    | dw.dim_product                    | 200
+    4 | row count    | dw.dim_customer                   | 201
+    5 | row count    | dw.dim_carrier                    | 5
+    6 | row count    | dw.fact_order_line                | 884
+    7 | row count    | dw.fact_refund                    | 137
+    8 | total        | sum(fact_order_line.line_revenue) | 160081.36
+    9 | known record | fact_order_line order_item_id = 2 | 2025-10-01 | GEN-REG1-03 | 1 | 450.45 | 54.06 | Purolator | DELIVERED
+(9 rows)
+

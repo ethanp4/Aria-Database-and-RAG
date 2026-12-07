@@ -1,0 +1,80 @@
+---
+title: Aria Phase 4 - Data warehouse (schema dw)
+---
+erDiagram
+    dim_date {
+        int date_key PK "yyyymmdd"
+        date full_date UK
+        smallint day_of_month
+        smallint day_of_week
+        varchar day_name
+        boolean is_weekend
+        smallint month_number
+        varchar month_name
+        char year_month "month level"
+        smallint quarter
+        smallint year
+    }
+    dim_category {
+        int category_key PK
+        bigint category_id UK "source key"
+        varchar category_name
+    }
+    dim_product {
+        int product_key PK
+        bigint product_id UK "source key"
+        varchar sku
+        varchar product_name
+        int category_key FK
+        numeric list_price
+        boolean is_active
+    }
+    dim_customer {
+        int customer_key PK "0 = Guest"
+        bigint account_id UK "source key"
+        varchar customer_type
+        varchar city
+        varchar region
+        varchar country
+        date signup_date
+    }
+    dim_carrier {
+        int carrier_key PK "0 = Not shipped"
+        bigint carrier_id UK "source key"
+        varchar carrier_name
+    }
+    fact_order_line {
+        bigint order_item_id PK "grain: one product on one paid order"
+        bigint order_id "degenerate dim"
+        int date_key FK "payment confirmed"
+        int product_key FK
+        int customer_key FK
+        int carrier_key FK
+        varchar order_status
+        varchar shipping_method
+        int quantity
+        numeric unit_price
+        numeric line_revenue
+        numeric allocated_shipping
+        numeric allocated_tax
+        smallint delivery_days
+    }
+    fact_refund {
+        bigint refund_id PK "grain: one refund request"
+        bigint order_id "degenerate dim"
+        int requested_date_key FK
+        int resolved_date_key FK
+        int customer_key FK
+        varchar refund_status
+        numeric refund_amount
+        smallint days_to_resolve
+    }
+
+    dim_category ||--o{ dim_product : "groups"
+    dim_date ||--o{ fact_order_line : "confirmed on"
+    dim_product ||--o{ fact_order_line : "sold as"
+    dim_customer ||--o{ fact_order_line : "bought by"
+    dim_carrier ||--o{ fact_order_line : "shipped by"
+    dim_date ||--o{ fact_refund : "requested on"
+    dim_date |o--o{ fact_refund : "resolved on"
+    dim_customer ||--o{ fact_refund : "requested by"
