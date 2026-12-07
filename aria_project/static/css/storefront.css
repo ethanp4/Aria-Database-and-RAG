@@ -229,7 +229,7 @@
 .sf-footer-links { flex: 0 1 228px; display: flex; flex-direction: column; gap: 12px; }
 .sf-footer-heading { font-family: var(--font-body); font-size: var(--text-body-sm); font-weight: 600; line-height: 1.5; letter-spacing: 0; color: var(--color-text-inverse); margin: 0; }
 .sf-footer-links ul { display: flex; flex-direction: column; gap: 4px; }
-.sf-footer-links a { display: inline-flex; align-items: center; min-height: var(--tap); color: var(--color-text-on-inverse-muted); text-decoration: none; }
+.sf-footer-links a { display: inline-flex; align-items: center; min-height: var(--tap); min-width: var(--tap); color: var(--color-text-on-inverse-muted); text-decoration: none; }
 .sf-footer-links a:hover { color: var(--color-text-inverse); text-decoration: underline; }
 
 /* ---------- product detail extras ---------- */

@@ -252,6 +252,11 @@ class BulkTests(ConsoleTestBase):
     def picked(self, *refunds):
         return [f'{r.pk}:{r.version}' for r in refunds]
 
+    def test_row_checkbox_has_a_44px_label_target(self):
+        # 390 px check (E2E item 27): the 20 px box alone was the only tap target
+        queue = self.client.get(reverse('refunds:staff_queue'))
+        self.assertContains(queue, f'<label><input type="checkbox" name="refund" value="{self.r1.pk}:{self.r1.version}"')
+
     def test_bulk_approve_without_confirm_changes_nothing(self):
         r = self.client.post(reverse('refunds:staff_bulk'), {'action': 'approve', 'refund': self.picked(self.r1, self.r2)})
         self.assertTemplateUsed(r, 'refunds/staff_bulk_confirm.html')

@@ -151,7 +151,7 @@
                 <caption class="visually-hidden">Refund requests</caption>
                 <thead>
                     <tr>
-                        <th scope="col" class="queue-table__check"><input type="checkbox" aria-label="Select all requested refunds on this page" data-select-all hidden></th>
+                        <th scope="col" class="queue-table__check"><label><input type="checkbox" aria-label="Select all requested refunds on this page" data-select-all hidden></label></th>
                         <th scope="col">Refund #</th>
                         <th scope="col">Order #</th>
                         <th scope="col">Customer</th>
@@ -167,7 +167,7 @@
                     {% for r in rows %}
                     <tr{% if r.changed %} class="is-changed"{% endif %}>
                         <td class="queue-table__check">
-                            {% if r.status == 'requested' %}<input type="checkbox" name="refund" value="{{ r.pk }}:{{ r.version }}" aria-label="Select {{ r.reference }}" data-row-check{% if r.selected %} checked{% endif %}>{% endif %}
+                            {% if r.status == 'requested' %}<label><input type="checkbox" name="refund" value="{{ r.pk }}:{{ r.version }}" aria-label="Select {{ r.reference }}" data-row-check{% if r.selected %} checked{% endif %}></label>{% endif %}
                         </td>
                         <th scope="row"><a href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }}</a>{% if r.changed %} <span class="queue-table__changed">Changed</span>{% endif %}</th>
                         <td><a href="{% url 'orders:staff_detail' r.order_id %}">{{ r.order.reference }}</a></td>

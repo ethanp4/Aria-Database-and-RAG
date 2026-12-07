@@ -269,6 +269,7 @@ a { color: var(--color-brand-primary); }
   display: flex; align-items: center; justify-content: space-between; gap: 16px;
 }
 .aria-wordmark {
+  display: inline-flex; align-items: center; min-height: var(--tap); /* 44px target (390px check) */
   font-family: var(--font-display); font-weight: 700; font-size: 32px; line-height: 40px;
   letter-spacing: -0.02em; color: var(--color-text-primary); text-decoration: none;
 }
@@ -295,6 +296,7 @@ a { color: var(--color-brand-primary); }
   position: relative; display: inline-flex; align-items: center; justify-content: center;
   width: var(--tap); height: var(--tap); border-radius: var(--radius-sm); border: 0; background: none; padding: 0;
   color: var(--color-text-primary);
+  flex: 0 0 auto; /* never squeezed below 44px in a narrow flex row (Ask Aria close at 390px) */
 }
 .aria-iconbtn:hover { background: var(--color-bg-subtle); }
 .aria-iconbtn .count {
@@ -347,6 +349,7 @@ a { color: var(--color-brand-primary); }
   display: flex; align-items: center; gap: 16px;
 }
 .console-nav__wordmark {
+  display: inline-flex; align-items: center; min-height: var(--tap);
   font-family: var(--font-display); font-weight: 700; font-size: 32px; line-height: 40px; letter-spacing: -0.02em;
   color: var(--color-text-inverse); text-decoration: none;
 }
