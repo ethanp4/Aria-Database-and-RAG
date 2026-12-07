@@ -248,6 +248,25 @@ class ConsoleOrderTests(TestCase):
                 response = self._page(after=bad)
                 self.assertEqual([o.pk for o in response.context['rows']], expected)
 
+    def test_a_hold_whose_release_failed_is_not_shown_as_not_charged(self):
+        # A-M1: an out-of-stock order whose void failed may still have a hold on the card
+        order = make_order(status=Order.Status.OUT_OF_STOCK)
+        payment = make_payment(order, status='VOID_FAILED')
+        rows = self.client.get(reverse('orders:staff_list')).context['rows']
+        row = next(o for o in rows if o.pk == order.pk)
+        self.assertEqual((row.payment_label, row.payment_tone), ('Hold not released', 'warning'))
+        page = self.client.get(reverse('orders:staff_detail', args=[order.pk]))
+        self.assertContains(page, 'Hold not released')
+        # once an admin reconciled it, the hold is settled
+        type(payment).objects.filter(pk=payment.pk).update(reconciled_at=order.created_at)
+        rows = self.client.get(reverse('orders:staff_list')).context['rows']
+        row = next(o for o in rows if o.pk == order.pk)
+        self.assertEqual((row.payment_label, row.payment_tone), ('Hold reconciled', 'neutral'))
+        # an ordinary failed checkout is still "Failed" / an out-of-stock one "Not charged"
+        plain = make_order(status=Order.Status.OUT_OF_STOCK)
+        rows = self.client.get(reverse('orders:staff_list')).context['rows']
+        self.assertEqual(next(o for o in rows if o.pk == plain.pk).payment_label, 'Not charged')
+
     def test_payment_filter(self):
         paid = confirm(make_order())
         pending = make_order()

@@ -190,7 +190,9 @@ def _history(refund):
     return {
         'orders': agg['n'], 'total': agg['total'] or 0, 'recent': recent,
         'refunds': sum(by_status.values()),
-        'approved': by_status.get(Refund.Status.APPROVED, 0) + by_status.get(Refund.Status.REFUNDED, 0),
+        # staff approved a payout_declined refund too; only the provider refused the payout
+        'approved': sum(by_status.get(s, 0) for s in (Refund.Status.APPROVED, Refund.Status.PAYOUT_DECLINED,
+                                                      Refund.Status.REFUNDED)),
         'declined': by_status.get(Refund.Status.DECLINED, 0),
         'since': refund.account.created_at,
     }

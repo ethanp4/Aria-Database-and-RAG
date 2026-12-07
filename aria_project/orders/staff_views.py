@@ -87,7 +87,10 @@ def _payment_filter(orders, value):
 
 
 def payment_label(order):
-    """(label, tone) for lists: Paid / Part refunded / Refunded / Processing / Failed."""
+    """(label, tone) for lists: Paid / Part refunded / Refunded / Processing / Failed, or
+    "Hold not released" when releasing an unconfirmed order's authorization failed (Payment
+    VOID_FAILED: the hold may still be on the card; "Hold reconciled" once an admin settled it).
+    Reads order.payments.all(), so prefetch payments for a list."""
     payment = order.confirmed_payment
     if payment is not None:
         if payment.refunded_amount and payment.refunded_amount >= payment.amount:
@@ -95,6 +98,11 @@ def payment_label(order):
         if payment.refunded_amount:
             return 'Part refunded', 'info'
         return 'Paid', 'success'
+    held = [p for p in order.payments.all() if p.status == Payment.Status.VOID_FAILED]
+    if held:
+        if any(p.reconciled_at is None for p in held):
+            return 'Hold not released', 'warning'
+        return 'Hold reconciled', 'neutral'
     if order.status == Order.Status.PENDING_PAYMENT:
         return 'Processing', 'warning'
     if order.status == Order.Status.PAYMENT_FAILED:
@@ -131,7 +139,7 @@ def _render_detail(request, order, ship_form=None, status=200):
 def _staff_order(order_id):
     return get_object_or_404(
         _order_queryset().select_related('account__profile')
-        .prefetch_related('items__product', 'refunds'), pk=order_id)
+        .prefetch_related('items__product', 'refunds', 'payments'), pk=order_id)
 
 
 _EPOCH = datetime(1970, 1, 1, tzinfo=dt_timezone.utc)
@@ -186,7 +194,7 @@ def staff_list_view(request):
             orders = orders.filter(created_at__lt=_day_start(data['date_to'] + timedelta(days=1)))
     before = _parse_cursor(request.GET.get('before'))
     after = None if before else _parse_cursor(request.GET.get('after'))
-    rows, has_prev, has_next = _keyset_page(orders.prefetch_related('items', 'refunds'), after, before)
+    rows, has_prev, has_next = _keyset_page(orders.prefetch_related('items', 'refunds', 'payments'), after, before)
     for order in rows:
         order.customer = customer_name(order)
         order.payment_label, order.payment_tone = payment_label(order)

@@ -164,6 +164,15 @@ class DeclinedPayoutViewTests(FollowupBase):
         return self.client.post(reverse(f'refunds:{name}', args=[refund.pk]),
                                 {'expected_version': refund.version, **data})
 
+    def test_customer_history_counts_a_declined_payout_as_approved(self):
+        # A-M2: staff approved it; only the provider refused the payout
+        self.declined_refund()
+        other = make_paid_order(self.alice)
+        r = request(self.alice, other, [(other.mask_line.pk, 1)])
+        login(self.client, self.staff)
+        page = self.client.get(reverse('refunds:staff_detail', args=[r.pk]))
+        self.assertEqual((page.context['history']['approved'], page.context['history']['refunds']), (1, 1))
+
     def test_staff_see_the_state_but_not_the_actions(self):
         r = self.declined_refund()
         login(self.client, self.staff)
