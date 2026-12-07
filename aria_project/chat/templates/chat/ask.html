@@ -60,7 +60,6 @@
                 <div class="sf-assistant__identity">
                     <span class="status-badge status-badge--info"><img src="{% static 'img/icons/info.svg' %}" width="19" height="19" alt="">{% if is_staff_viewer %}Staff{% elif username %}Customer{% else %}Guest{% endif %}</span>
                     <div class="ask-identity-actions">
-                        <button type="button" class="btn btn-secondary btn-sm" id="ask-voice-replies" aria-pressed="false" hidden>Read replies aloud</button>
                         <a class="aria-iconbtn" href="{{ close_url }}" aria-label="Close Ask Aria">
                             <span class="sf-icon24"><img src="{% static 'img/icons/close.svg' %}" width="26" height="26" alt=""></span>
                         </a>
@@ -68,6 +67,9 @@
                 </div>
                 <h2 id="assistant-heading">Find your size or check stock</h2>
                 <p>Type or speak. Nothing changes in your cart without your approval.</p>
+                {% comment %}Own row: beside the badge and Close it wrapped to four lines at 390 px. The name stays
+                "Read replies aloud"; aria-pressed carries the state, the visible ": off" is for sighted users.{% endcomment %}
+                <button type="button" class="btn btn-secondary btn-sm ask-voice-toggle" id="ask-voice-replies" aria-pressed="false" hidden><span>Read replies aloud<span aria-hidden="true" data-voice-state>: off</span></span></button>
             </div>
 
             {% if context_product %}

@@ -30,6 +30,7 @@
   var voiceButton = document.getElementById('ask-voice');
   var voiceNote = document.getElementById('ask-voice-note');
   var repliesButton = document.getElementById('ask-voice-replies');
+  var repliesState = repliesButton.querySelector('[data-voice-state]');
   var status = document.getElementById('ask-status');
   var announcer = document.getElementById('ask-announce');
   var capture = document.getElementById('ask-capture');
@@ -967,7 +968,7 @@
   function setSpeakReplies(on) {
     state.speakReplies = on;
     repliesButton.setAttribute('aria-pressed', on ? 'true' : 'false');
-    repliesButton.textContent = on ? 'Read replies aloud: on' : 'Read replies aloud: off';
+    repliesState.textContent = on ? ': on' : ': off';
     try { window.localStorage.setItem('aria-voice-replies', on ? '1' : '0'); } catch (e) { /* private mode */ }
     if (!on) { voice.cancelSpeech(); }
   }

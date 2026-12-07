@@ -94,6 +94,20 @@ class AskAriaShoppingPageTests(TestCase):
         self.assertIn('error.status === 409', source)
         self.assertNotIn('Remove item', source)
 
+    def test_read_aloud_toggle_has_its_own_row_and_a_steady_name(self):
+        # Task 18: "Read replies aloud: off" wrapped to four lines beside the badge and Close at
+        # 390 px; it now sits on its own row under the intro, and its accessible name stays
+        # "Read replies aloud" (aria-pressed carries on/off; the visible ": off" is aria-hidden)
+        html = self.client.get(ASK).content.decode()
+        toggle = html.index('id="ask-voice-replies"')
+        self.assertGreater(toggle, html.index('id="assistant-heading"'))
+        self.assertNotIn('ask-voice-replies', html[html.index('ask-identity-actions'):html.index('id="assistant-heading"')])
+        self.assertIn('<span>Read replies aloud<span aria-hidden="true" data-voice-state>: off</span></span>', html)
+        self.assertNotIn('Own row:', html)  # the template comment must not leak
+        source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+        self.assertIn("repliesState.textContent = on ? ': on' : ': off';", source)
+        self.assertNotIn('repliesButton.textContent', source)
+
     def test_failed_undo_shows_an_error_and_removes_undo(self):
         # C-M7: a failed revert re-enabled Undo with a frozen countdown; now the panel is replaced
         # by an error with the cart link, so no Undo is left to press
