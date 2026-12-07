@@ -140,10 +140,29 @@ def _popular_ids(limit, days):
     return top_ids
 
 
-# best sellers of the last `days` days (by units), topped up with photographed products
+# candidates per list: the top POPULAR_POOL best sellers, of which `limit` are shown
+POPULAR_POOL = 12
+
+
+# photographed products (own image) first, keeping the sales order within each group; a sold-out
+# product never leads while an in-stock one is in the pool
+def _rank_for_display(products):
+    ranked = sorted(products, key=lambda p: not p.image)  # stable sort
+    if ranked and ranked[0].stock_quantity <= 0:
+        lead = next((p for p in ranked if p.stock_quantity > 0), None)
+        if lead is not None:
+            ranked.remove(lead)
+            ranked.insert(0, lead)
+    return ranked
+
+
+# best sellers of the last `days` days (by units, topped up with photographed products): the top
+# POPULAR_POOL, photographed first, `limit` shown
 def popular_products(limit=4, days=7):
-    ids = cached_stale_while_rebuild(_popular_cache_key(limit, days), lambda: _popular_ids(limit, days),
+    pool = max(limit, POPULAR_POOL)
+    ids = cached_stale_while_rebuild(_popular_cache_key(limit, days), lambda: _popular_ids(pool, days),
                                      POPULAR_CACHE_SECONDS)
-    # fresh read: a product deactivated since the ids were cached is left out
+    # fresh read: a product deactivated since the ids were cached is left out; stock is current
     found = {p.pk: p for p in Product.objects.filter(pk__in=ids, is_active=True).select_related('category')}
-    return with_prices([found[pk] for pk in ids if pk in found])
+    ranked = _rank_for_display([found[pk] for pk in ids if pk in found])
+    return with_prices(ranked[:limit])

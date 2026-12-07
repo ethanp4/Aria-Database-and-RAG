@@ -880,8 +880,9 @@ class PopularProductsCacheTests(TestCase):
         cat = Category.objects.create(name='Fins')
         self.a = Product.objects.create(sku='FIN-A', name='Fin A', category=cat, unit_price='10.00',
                                         stock_quantity=5, image='img/photos/fins.png')
+        # both photographed, so the order is by units sold (see PopularRankingTests for photos first)
         self.b = Product.objects.create(sku='FIN-B', name='Fin B', category=cat, unit_price='10.00',
-                                        stock_quantity=5)
+                                        stock_quantity=5, image='img/photos/fins.png')
         from orders.tests.test_models import make_order
         from orders.tests.test_views import confirm
         from orders.models import OrderItem
@@ -951,6 +952,49 @@ class PopularProductsCacheTests(TestCase):
                 display.popular_products(2)
         self.assertIsNone(cache.get(display._popular_cache_key(2, 7) + ':rebuild'))
         self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.b.pk, self.a.pk], 1))
+
+
+class PopularRankingTests(TestCase):
+    """Ruling: take the top 12 by recent sales, photographed products (own image) first, then the
+    rest; show `limit`. Never lead with a sold-out product when an in-stock one is in the 12."""
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.cat = Category.objects.create(name='Regulators')
+        from orders.tests.test_models import make_order
+        from orders.tests.test_views import confirm
+        self.order = confirm(make_order())
+
+    def product(self, sku, units, image='', stock=5):
+        from orders.models import OrderItem
+        p = Product.objects.create(sku=sku, name=sku, category=self.cat, unit_price='10.00',
+                                   stock_quantity=stock, image=image)
+        OrderItem.objects.create(order=self.order, product=p, quantity=units, unit_price='10.00',
+                                 line_total='10.00')
+        return p
+
+    def ranked(self, limit=4):
+        from products.display import popular_products
+        return [p.sku for p in popular_products(limit)]
+
+    def test_photographed_best_sellers_come_first_within_the_top_12(self):
+        for i in range(10):
+            self.product(f'HOSE-{i}', units=100 - i)        # best sellers, no photo
+        self.product('MASK-A', units=50, image='img/photos/mask-snorkel.png')
+        self.product('MASK-B', units=40, image='img/photos/mask-snorkel.png')
+        self.product('LIGHT-13', units=1, image='img/photos/dive-light.jpg')  # 13th: outside the 12
+        self.assertEqual(self.ranked(), ['MASK-A', 'MASK-B', 'HOSE-0', 'HOSE-1'])
+
+    def test_a_sold_out_product_never_leads_when_an_in_stock_one_is_available(self):
+        self.product('MASK-A', units=50, image='img/photos/mask-snorkel.png', stock=0)
+        self.product('HOSE-0', units=90)
+        self.product('MASK-B', units=40, image='img/photos/mask-snorkel.png')
+        self.assertEqual(self.ranked(), ['MASK-B', 'MASK-A', 'HOSE-0'])
+        Product.objects.filter(sku='MASK-B').update(stock_quantity=0)
+        self.assertEqual(self.ranked(), ['HOSE-0', 'MASK-A', 'MASK-B'])
+        Product.objects.filter(sku='HOSE-0').update(stock_quantity=0)
+        self.assertEqual(self.ranked(), ['MASK-A', 'MASK-B', 'HOSE-0'])  # all sold out: plain order
 
 
 class ConsoleProductListTests(TestCase):
