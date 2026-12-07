@@ -73,16 +73,12 @@
 .ask-spoken p { margin: 0; }
 .ask-spoken__label { font-size: var(--text-body-sm); color: var(--color-text-secondary); }
 
-/* AI-03 waiting: indeterminate progress; AI-10 undo: countdown bar */
-.ask-progress, .ask-countdown { height: 8px; border-radius: var(--radius-pill); background: var(--color-bg-subtle); overflow: hidden; }
-.ask-progress__fill { height: 100%; width: 40%; border-radius: inherit; background: var(--color-brand-primary);
-  animation: ask-progress 1.4s ease-in-out infinite; }
+/* AI-10 undo: countdown bar (AI-03 waiting is the typing indicator in Aria's bubble) */
+.ask-countdown { height: 8px; border-radius: var(--radius-pill); background: var(--color-bg-subtle); overflow: hidden; }
 .ask-countdown__fill { height: 100%; width: 100%; background: var(--color-brand-primary); transform-origin: left center;
   transition: transform 1s linear; }
-@keyframes ask-progress { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .ask-progress__fill { animation: none; width: 100%; opacity: 0.6; }
   .ask-countdown__fill { transition: none; }
 }
 
@@ -92,7 +88,7 @@
    (the caption stays for screen readers). Tokens only, so light and dark both work. */
 .sf-conversation { gap: 16px; }
 .sf-bubble {
-  position: relative; max-width: 75%; min-width: 0; gap: 8px; padding: 12px 16px;
+  position: relative; max-width: 75%; min-width: 0; gap: 8px; padding: 12px 16px; overflow-wrap: anywhere;
   border: 1px solid var(--color-border-default); color: var(--color-text-primary);
 }
 .sf-bubble--assistant, .sf-bubble--refusal { align-self: flex-start; border-top-left-radius: 4px; }
@@ -160,9 +156,22 @@
 .ask-suggest { display: flex; flex-direction: column; gap: 8px; }
 .ask-suggest__list { display: flex; flex-wrap: wrap; gap: 8px; margin: 0; padding: 0; list-style: none; }
 
-.ask-disclaimer { margin: 0; }
+.ask-disclaimer { margin: 0; overflow-wrap: anywhere; }
 .ask-stale:not([hidden]) {
   display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: var(--radius-md);
   background: var(--color-warning-bg); border: 1px solid var(--color-warning-border); color: var(--color-text-primary);
 }
-.ask-stale p { margin: 0; font-weight: 600; }
+.ask-stale p { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+
+/* disclosures (Sources, full size chart): display:flex drops the native marker, so draw a chevron
+   that turns when open; still in reduced motion */
+.ask-sources summary, .ask-guide summary { gap: 8px; list-style: none; }
+.ask-sources summary::-webkit-details-marker, .ask-guide summary::-webkit-details-marker { display: none; }
+.ask-sources summary::before, .ask-guide summary::before {
+  content: ""; flex: none; width: 8px; height: 8px; margin: 0 2px;
+  border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg);
+}
+.ask-sources[open] > summary::before, .ask-guide[open] > summary::before { transform: rotate(45deg); }
+@media (prefers-reduced-motion: no-preference) {
+  .ask-sources summary::before, .ask-guide summary::before { transition: transform 150ms ease-out; }
+}

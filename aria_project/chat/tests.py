@@ -206,3 +206,10 @@ class AskAriaConversationTests(TestCase):
         self.assertIn("el('details', 'ask-sources')", source)
         self.assertIn("'Sources (' + items.length + ')'", source)
         self.assertNotIn('box.open = true', source)
+
+    def test_disclosures_show_a_chevron_and_bubbles_wrap_long_words(self):
+        css = (Path(settings.BASE_DIR) / 'static' / 'css' / 'assistant.css').read_text(encoding='utf-8')
+        self.assertIn('.ask-sources summary::before, .ask-guide summary::before', css)
+        self.assertIn('.ask-sources[open] > summary::before', css)
+        self.assertRegex(css, r'\.sf-bubble \{[^}]*overflow-wrap: anywhere')
+        self.assertNotIn('ask-progress', css)
