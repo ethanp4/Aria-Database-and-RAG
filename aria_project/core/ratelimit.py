@@ -3,9 +3,9 @@
 Counts attempts per client IP and per session, plus optional extra identities (a username, an
 account id) passed as `extra=[(kind, value), ...]`; `client=False` counts only the extras. Use it
 for anything that can be abused or is expensive (sign-in, registration, guest order lookup,
-contact form). Extra identity values are hashed into the key (any text is safe).
-With several app instances the cache must be shared: production uses Django's DatabaseCache (settings ARIA_CACHE_BACKEND, docs/deploy.md), so every
-instance counts against the same table.
+contact form, chatbot). Extra identity values are hashed into the key (any text is safe).
+With several app instances the cache must be shared: production uses Django's DatabaseCache
+(settings ARIA_CACHE_BACKEND, docs/deploy.md), so every instance counts against the same table.
 
 Client IP: REMOTE_ADDR by default. Behind a reverse proxy (Azure Container Apps, Render) set
 ARIA_TRUSTED_PROXY_HOPS to the number of proxies that append to X-Forwarded-For; the client is
@@ -16,6 +16,7 @@ REMOTE_ADDR is one of those proxies.
 import functools
 import hashlib
 import ipaddress
+import secrets
 import time
 
 from django.conf import settings
@@ -32,11 +33,16 @@ DEFAULT_LIMITS = {
     'login': (10, 15 * 60),
     # registration attempts per IP
     'register': (10, 60 * 60),
+    # policy chatbot questions, per account and per IP
+    'chat': (20, 10 * 60),
+    # policy chatbot questions per account per (UTC) day; the cap is settings.ARIA_CHAT_DAILY_LIMIT
+    'chat_daily': lambda: (settings.ARIA_CHAT_DAILY_LIMIT, 24 * 60 * 60),
 }
 
 
 def _limit(scope):
-    return getattr(settings, 'ARIA_RATE_LIMITS', {}).get(scope, DEFAULT_LIMITS[scope])
+    limit = getattr(settings, 'ARIA_RATE_LIMITS', {}).get(scope, DEFAULT_LIMITS[scope])
+    return limit() if callable(limit) else limit
 
 
 def _valid_ip(value):
@@ -126,3 +132,26 @@ def limit_failed_logins(login_view):
             hit(request, 'login', identities, client=False)
         return response
     return wrapper
+
+
+class Lock:
+    """A best-effort lock on the shared cache: at most one holder per name until released or
+    `ttl` seconds pass (the TTL frees a lock whose holder died). Used to allow one open chatbot
+    stream per account and one AI-wording call per session."""
+
+    def __init__(self, name, ttl):
+        self.key = f'lock:{_digest(name)}'
+        self.ttl = ttl
+        self.token = None
+
+    def acquire(self):
+        token = secrets.token_hex(8)
+        if cache.add(self.key, token, timeout=self.ttl):
+            self.token = token
+            return True
+        return False
+
+    def release(self):
+        if self.token is not None and cache.get(self.key) == self.token:
+            cache.delete(self.key)
+        self.token = None

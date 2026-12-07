@@ -17,6 +17,7 @@ from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account
 from assistant import phrasing
 from chatbot import consent
 from chatbot.providers import ProviderUnavailable
+from core import ratelimit
 from orders.models import Order, OrderItem
 from orders.tests.test_views import login
 from products.models import Product
@@ -324,6 +325,20 @@ class ConsentAndPhrasingTests(AssistantTestCase):
             parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
         self.assertEqual([e for e, _ in parsed], ['facts', 'phrasing_unavailable', 'done'])
         self.assertEqual(parsed[0][1]['answer']['proposal']['product_id'], self.seven['MT'].pk)
+
+    def test_one_wording_call_per_session_at_a_time(self):
+        # H2: a second tab (same session) asking while a wording call runs gets the facts only
+        self.give_consent()
+        busy = ratelimit.Lock(f'assistant-phrasing:s:{self.client.session.session_key}', 30)
+        self.assertTrue(busy.acquire())
+        provider = FakeProvider('SPOKEN: Medium-Tall fits you.\nEXPLANATION: The 175–183 cm row matches.')
+        with mock.patch.object(phrasing, 'get_chat_provider', return_value=provider):
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+            self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'busy'}))
+            self.assertEqual(provider.calls, [])
+            busy.release()
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual(parsed[1][0], 'phrasing')
 
     @override_settings(ARIA_PHRASING_TIMEOUT=0.2)
     def test_a_slow_model_times_out_with_a_reason_and_keeps_the_facts(self):

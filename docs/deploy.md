@@ -131,6 +131,8 @@ env vars), never in the image or the repo:
 | `ARIA_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | no | `smtp` and the relay's settings. The default `console` only logs emails, and `check --deploy` reports it (mail.E001) |
 | `WEB_CONCURRENCY`, `GUNICORN_THREADS` | no | processes × threads; default 2 × 4. Each process holds the embedding model (~100–200 MB RAM) |
 | `DJANGO_HSTS_SECONDS` | no | default one year; use `3600` for the first deploy on a new custom domain |
+| `ARIA_CHAT_DAILY_LIMIT` | no | policy-chatbot questions per account per UTC day; default `100` |
+| `ARIA_CHAT_STREAM_LOCK_SECONDS` | no | one open chatbot answer per account; a lock left by a crashed worker frees itself after this; default `180` (keep it above `GUNICORN_TIMEOUT`) |
 
 Defaults you normally leave alone: `DJANGO_DEBUG` (unset = False), `ARIA_HTTPS` (on without DEBUG:
 SSL redirect, secure cookies, HSTS), `ARIA_CACHE_BACKEND` (`database` without DEBUG),
@@ -149,6 +151,14 @@ two proxies in front (e.g. a CDN plus a load balancer), set `2`. The container m
 except through the proxy. Otherwise also set `ARIA_TRUSTED_PROXY_CIDRS`. The hop count of 1 for both
 platforms is our reading of their docs. It was not measured on a live deployment, so check it on the
 first deploy: two requests from different networks must not share a rate-limit bucket.
+
+**Abuse and cost limits.** Fixed-window limits on the shared cache (`core/ratelimit.py`, override
+per scope in code with `ARIA_RATE_LIMITS`): failed sign-ins 10 per 15 min per IP and per username
+(app and `/admin/`), registrations 10 per hour per IP, policy-chatbot questions 20 per 10 min per
+account and per IP plus `ARIA_CHAT_DAILY_LIMIT` per account per day, Ask Aria catalogue questions
+40 per 10 min per session and IP. A signed-in account may have one chatbot answer streaming at a time
+and each session one AI-wording call (a second request gets 429 or a "busy" note), so a few users
+cannot hold all `WEB_CONCURRENCY` x `GUNICORN_THREADS` workers.
 
 **FakeGateway.** Payments are still the temporary `FakeGateway` (test cards, no money moves;
 `docs/follow-ups.md`). The app refuses to start with it unless `ARIA_ALLOW_FAKE_GATEWAY=true`. Set that

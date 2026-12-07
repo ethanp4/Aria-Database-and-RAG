@@ -216,6 +216,12 @@ ARIA_CLAUDE_MODEL = env('ARIA_CLAUDE_MODEL', default='claude-haiku-5-5')  # smal
 ARIA_CLAUDE_TIMEOUT = env.float('ARIA_CLAUDE_TIMEOUT', default=60.0)      # seconds per attempt
 # Ask Aria's optional AI wording of a catalogue answer gives up after this many seconds (wall clock)
 ARIA_PHRASING_TIMEOUT = env.float('ARIA_PHRASING_TIMEOUT', default=20.0)
+# Chatbot cost/abuse caps (chatbot/views.py; per-minute limits are in core/ratelimit.py, override
+# with ARIA_RATE_LIMITS). Questions per account per UTC day:
+ARIA_CHAT_DAILY_LIMIT = env.int('ARIA_CHAT_DAILY_LIMIT', default=100)
+# one open answer stream per account; the lock frees itself after this many seconds if a worker
+# dies mid-stream (keep it above GUNICORN_TIMEOUT)
+ARIA_CHAT_STREAM_LOCK_SECONDS = env.int('ARIA_CHAT_STREAM_LOCK_SECONDS', default=180)
 # same model as Ollama's all-minilm:l6-v2 (384 dims); vectors match, see rag/README.md
 ARIA_FASTEMBED_MODEL = env('ARIA_FASTEMBED_MODEL', default='sentence-transformers/all-MiniLM-L6-v2')
 ARIA_FASTEMBED_CACHE_DIR = env('ARIA_FASTEMBED_CACHE_DIR', default='')    # '' = fastembed's default

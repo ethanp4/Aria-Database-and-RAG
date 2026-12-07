@@ -647,7 +647,10 @@
       if (response.status === 401 || response.status === 403) { fail('Your session has ended. Please sign in again.', false); return; }
       if (!response.ok || !response.body) {
         return response.json().catch(function () { return {}; }).then(function (body) {
-          fail(response.status === 400 && body.error ? body.error : MSG_UNAVAILABLE, response.status !== 400);
+          // 400 (bad question) and 429 (too many questions, one at a time, daily cap) carry a
+          // message written for the shopper
+          var told = (response.status === 400 || response.status === 429) && body.error;
+          fail(told ? body.error : MSG_UNAVAILABLE, !told);
         });
       }
       return readEvents(response, onEvent).then(function () { if (!finished) { fail(MSG_UNAVAILABLE); } });
@@ -724,7 +727,8 @@
     function wordingUnavailable(reason) {
       var why = {
         unchecked: 'The AI wording didn’t match the catalogue facts, so it isn’t shown.',
-        timeout: 'The AI took too long, so Aria stopped waiting.'
+        timeout: 'The AI took too long, so Aria stopped waiting.',
+        busy: 'Aria is still wording your previous answer, so this one wasn’t sent to the AI.'
       }[reason] || 'Aria’s AI service isn’t responding.';
       li.insertBefore(card('AI wording unavailable — the answer above is from Aria’s catalogue',
         [why + ' The facts above come straight from the catalogue.'], 'warning'),

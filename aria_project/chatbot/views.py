@@ -7,6 +7,11 @@ Order records alone (no policy chunk passed) answer only narrow order-status que
 customer with no orders gets the fixed NO_ORDERS message (also done {refused: true}, no model).
 An answer that needs the model requires consent (chatbot/consent.py): without it the view returns
 409 {consent_required: true} and nothing is sent to the provider.
+
+Abuse and cost limits (checked before retrieval, so a refused request costs nothing): per account
+and per IP (core/ratelimit.py scope 'chat'), a daily per-account cap (ARIA_CHAT_DAILY_LIMIT) and
+one open stream per account (a cache lock held until the stream ends, ARIA_CHAT_STREAM_LOCK_SECONDS
+at most). Each refusal is a 429 {error} with a message the page shows as is.
 """
 import json
 import logging
@@ -17,6 +22,7 @@ from django.http import JsonResponse, StreamingHttpResponse
 from django.views.decorators.http import require_POST
 
 from accounts.permissions import current_account
+from core.ratelimit import Lock, hit as rate_limit_hit, is_limited
 
 from . import consent, order_records
 from .providers import ProviderUnavailable, get_chat_provider
@@ -25,6 +31,10 @@ from .retrieval import retrieve
 logger = logging.getLogger(__name__)
 
 MAX_QUESTION_LENGTH = 1000
+MSG_RATE_LIMITED = 'You have asked a lot of questions in a short time. Please wait a few minutes and try again.'
+MSG_DAILY_LIMIT = ("You have reached today's limit of questions for Ask Aria. Please try again tomorrow, "
+                   "or contact our support team and a staff member will help you.")
+MSG_BUSY = 'Aria is still answering your previous question. Please wait for it to finish, then ask again.'
 REFUSAL = (
     "I couldn't find that in Aria's policy documents, so I won't guess. "
     "Please contact our support team and a staff member will help you."
@@ -118,6 +128,30 @@ def _stream_answer(question, sources, orders=None):
     yield _sse('done', {})
 
 
+class _LockedStream:
+    """Streams `stream` and releases `lock` when the response is closed, even if the client went
+    away before the first event (Django closes the response either way)."""
+
+    def __init__(self, stream, lock):
+        self._stream, self._lock = stream, lock
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return next(self._stream)
+
+    def close(self):
+        try:
+            self._stream.close()
+        finally:
+            self._lock.release()
+
+
+def _too_many(message):
+    return JsonResponse({'error': message}, status=429)
+
+
 @require_POST
 def stream_chat(request):
     account = current_account(request)
@@ -136,6 +170,27 @@ def stream_chat(request):
     if len(question) > MAX_QUESTION_LENGTH:
         return JsonResponse({'error': 'Message is too long.'}, status=400)
 
+    identity = [('a', account.pk)]
+    if is_limited(request, 'chat', identity):
+        return _too_many(MSG_RATE_LIMITED)
+    if is_limited(request, 'chat_daily', identity, client=False):
+        return _too_many(MSG_DAILY_LIMIT)
+    lock = Lock(f'chat-stream:{account.pk}', settings.ARIA_CHAT_STREAM_LOCK_SECONDS)
+    if not lock.acquire():
+        return _too_many(MSG_BUSY)
+    handed_over = False
+    try:
+        rate_limit_hit(request, 'chat', identity)
+        rate_limit_hit(request, 'chat_daily', identity, client=False)
+        response = _respond(request, account, question, lock)
+        handed_over = isinstance(response, StreamingHttpResponse)
+        return response
+    finally:
+        if not handed_over:
+            lock.release()
+
+
+def _respond(request, account, question, lock):
     try:
         retrieval = retrieve(question, account)
         # the asking account's own orders (customers) or the orders named by AR reference (staff)
@@ -145,18 +200,16 @@ def stream_chat(request):
         return JsonResponse({'error': 'The assistant is unavailable. Please try again later.'}, status=503)
 
     if not retrieval.sources and not _records_may_answer(question, retrieval, orders):
-        response = StreamingHttpResponse(_stream_refusal(retrieval.suggestions), content_type='text/event-stream')
+        stream = _stream_refusal(retrieval.suggestions)
     elif not retrieval.sources and orders.empty:
-        response = StreamingHttpResponse(_stream_no_orders(), content_type='text/event-stream')
+        stream = _stream_no_orders()
     elif not consent.has_consent(request):
         # the answer needs the model: nothing is sent to it before the visitor agrees (AI-09)
         return JsonResponse({'error': 'Please allow Ask Aria to use its AI service first.',
                              'consent_required': True, 'provider': consent.provider_info()}, status=409)
     else:
-        response = StreamingHttpResponse(
-            _stream_answer(question, retrieval.sources, orders),
-            content_type='text/event-stream',
-        )
+        stream = _stream_answer(question, retrieval.sources, orders)
+    response = StreamingHttpResponse(_LockedStream(stream, lock), content_type='text/event-stream')
     response['Cache-Control'] = 'no-cache'
     response['X-Accel-Buffering'] = 'no'
     return response

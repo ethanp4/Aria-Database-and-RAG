@@ -3,13 +3,15 @@ from unittest import mock
 from urllib.error import URLError
 
 from django.conf import settings
-from django.db import connection
+from django.core.cache import cache
+from django.db import DatabaseError, connection
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import Account
 from chatbot import consent, providers, retrieval, views
 from chatbot.providers import ProviderUnavailable
+from core import ratelimit
 from orders.tests.test_views import login as login_only
 
 URL = reverse('chatbot:stream')
@@ -61,6 +63,7 @@ class IndexedTestCase(TestCase):
 
     def setUp(self):
         super().setUp()
+        cache.clear()  # rate limits and stream locks live in the cache
         write_index_meta()
         # the vocabulary is cached per rag_index_meta.updated_at, which now() freezes inside a
         # test transaction; each test builds its own chunks
@@ -458,6 +461,7 @@ class IndexEmbeddingSpaceTests(TestCase):
     """Index and query must share an embedding space; anything else fails closed (503)."""
 
     def setUp(self):
+        cache.clear()
         login(self.client, make_account('cust1'))
 
     def ask(self, provider, model_setting):
@@ -469,6 +473,8 @@ class IndexEmbeddingSpaceTests(TestCase):
                 mock.patch.object(retrieval, '_search_chunks', return_value=[]), \
                 mock.patch.object(views, 'get_chat_provider') as chat:
             response = post(self.client)
+            if response.streaming:
+                b''.join(response.streaming_content)  # finish the stream (frees the per-account lock)
         return response, embed, chat
 
     def assert_fails_closed(self, provider='ollama', model_setting='all-minilm:l6-v2'):
@@ -565,3 +571,73 @@ class SuggestionTests(IndexedTestCase):
             parsed = events(post(self.client))
         self.assertNotIn('suggestions', [e for e, _ in parsed])
         self.assertNotIn('Gear servicing basics', provider.calls[0]['system'][1])  # below threshold: not used
+
+
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
+@mock.patch.object(retrieval, '_search_chunks', return_value=[chunk(similarity=0.7)])
+class ChatLimitTests(IndexedTestCase):
+    """H2: per-account/IP rate limit, a daily cap and one open stream per account."""
+
+    def setUp(self):
+        super().setUp()
+        self.account = make_account('limited')
+        login(self.client, self.account)
+
+    def answer(self):
+        return mock.patch.object(views, 'get_chat_provider', return_value=FakeChatProvider(['Ok.']))
+
+    @override_settings(ARIA_RATE_LIMITS={'chat': (2, 600)})
+    def test_rate_limited_before_retrieval(self, search, _embed):
+        with self.answer():
+            for _ in range(2):
+                events(post(self.client))
+            search.reset_mock()
+            response = post(self.client)
+        self.assertEqual(response.status_code, 429)
+        self.assertIn('a lot of questions', response.json()['error'])
+        search.assert_not_called()
+
+    @override_settings(ARIA_RATE_LIMITS={'chat': (2, 600)})
+    def test_rate_limit_counts_the_account_across_ips(self, _search, _embed):
+        with self.answer():
+            for ip in ('10.0.0.1', '10.0.0.2'):
+                events(self.client.post(URL, data=json.dumps({'message': 'How do I return an item?'}),
+                                        content_type='application/json', REMOTE_ADDR=ip))
+            other = Client()
+            login(other, self.account)
+            response = other.post(URL, data=json.dumps({'message': 'Returns?'}),
+                                  content_type='application/json', REMOTE_ADDR='10.0.0.3')
+        self.assertEqual(response.status_code, 429)
+
+    @override_settings(ARIA_CHAT_DAILY_LIMIT=2)
+    def test_daily_cap_per_account(self, _search, _embed):
+        with self.answer():
+            for _ in range(2):
+                events(post(self.client))
+            response = post(self.client)
+        self.assertEqual(response.status_code, 429)
+        self.assertIn("today's limit", response.json()['error'])
+
+    def test_second_concurrent_stream_is_refused_until_the_first_ends(self, _search, _embed):
+        with self.answer():
+            first = post(self.client)  # streaming response not consumed yet: still open
+            second = post(self.client)
+            self.assertEqual(second.status_code, 429)
+            self.assertIn('still answering', second.json()['error'])
+            events(first)  # reading to the end closes the response, which releases the lock
+            third = post(self.client)
+        self.assertEqual(third.status_code, 200)
+
+    def test_lock_is_released_when_the_stream_is_closed_unread(self, _search, _embed):
+        # a client that disconnects before the first event: Django still closes the response
+        lock = ratelimit.Lock('chat-stream:test', 60)
+        self.assertTrue(lock.acquire())
+        views._LockedStream((text for text in ['never read']), lock).close()
+        self.assertTrue(ratelimit.Lock('chat-stream:test', 60).acquire())
+
+    def test_lock_is_released_after_a_refusal_without_a_stream(self, search, _embed):
+        search.side_effect = DatabaseError('down')
+        self.assertEqual(post(self.client).status_code, 503)
+        search.side_effect = None
+        with self.answer():
+            self.assertEqual(post(self.client).status_code, 200)
