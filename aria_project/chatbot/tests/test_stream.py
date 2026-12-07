@@ -7,7 +7,7 @@ from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import Account
-from chatbot import providers, views
+from chatbot import providers, retrieval, views
 from chatbot.providers import ProviderUnavailable
 from orders.tests.test_views import login
 
@@ -47,6 +47,9 @@ class IndexedTestCase(TestCase):
     def setUp(self):
         super().setUp()
         write_index_meta()
+        # the vocabulary is cached per rag_index_meta.updated_at, which now() freezes inside a
+        # test transaction; each test builds its own chunks
+        retrieval._vocabularies.clear()
 
 
 def post(client, message='How do I return an item?'):
@@ -96,7 +99,7 @@ class FakeChatProvider:
             raise ProviderUnavailable('boom')
 
 
-@mock.patch.object(views, '_embed_question', return_value=[0.0] * 384)
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
 class ChatStreamRequestTests(IndexedTestCase):
     def setUp(self):
         super().setUp()
@@ -145,33 +148,33 @@ class EmbedderWiringTests(IndexedTestCase):
     def test_question_is_embedded_with_the_configured_embedder(self):
         embedder = mock.Mock(model_id='all-MiniLM-L6-v2')
         embedder.embed.return_value = [[0.5] * 384]
-        with mock.patch.object(views, 'get_embedder', return_value=embedder), \
-                mock.patch.object(views, '_search_chunks', return_value=[]) as search:
+        with mock.patch.object(retrieval, 'get_embedder', return_value=embedder), \
+                mock.patch.object(retrieval, '_search_chunks', return_value=[]) as search:
             post(self.client, 'How do I return an item?')
         embedder.embed.assert_called_once_with(['How do I return an item?'])
-        self.assertEqual(search.call_args.args[0], [0.5] * 384)
+        self.assertEqual(search.call_args.args[0], [[0.5] * 384])
 
 
-@mock.patch.object(views, '_embed_question', return_value=[0.0] * 384)
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
 class RoleScopingTests(IndexedTestCase):
     def test_customer_cannot_retrieve_support_documents(self, _embed):
-        self.assertNotIn(SUPPORT, views.allowed_source_prefixes(make_account('cust1')))
+        self.assertNotIn(SUPPORT, retrieval.allowed_source_prefixes(make_account('cust1')))
 
     def test_staff_and_admin_can_retrieve_support_documents(self, _embed):
-        self.assertIn(SUPPORT, views.allowed_source_prefixes(make_account('staff1', 'staff')))
-        self.assertIn(SUPPORT, views.allowed_source_prefixes(make_account('admin1', 'admin')))
+        self.assertIn(SUPPORT, retrieval.allowed_source_prefixes(make_account('staff1', 'staff')))
+        self.assertIn(SUPPORT, retrieval.allowed_source_prefixes(make_account('admin1', 'admin')))
 
     def test_customer_search_is_scoped_and_leaked_rows_are_dropped(self, _embed):
         customer = make_account('cust1')
         leaked = chunk(path=SUPPORT + 'refund-decision-guide.md', title='Refund decision guide')
-        with mock.patch.object(views, '_search_chunks', return_value=[chunk(), leaked]) as search:
-            sources = views._retrieve_sources('refund?', customer)
-        self.assertNotIn(SUPPORT, search.call_args.args[1])
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk(), leaked]) as search:
+            sources = retrieval.retrieve('refund?', customer).sources
+        self.assertNotIn(SUPPORT, search.call_args.args[2])
         self.assertEqual([s['title'] for s in sources], ['Returns and refunds'])
 
 
-@mock.patch.object(views, '_embed_question', return_value=[0.0] * 384)
-@override_settings(ARIA_RAG_MIN_SIMILARITY=0.35, ARIA_LLM_PROVIDER='ollama')
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
+@override_settings(ARIA_RAG_MIN_SIMILARITY=0.35, ARIA_RAG_SUGGEST_FLOOR=0.34, ARIA_LLM_PROVIDER='ollama')
 class RefusalTests(IndexedTestCase):
     """Invariant 6: no relevant source -> refuse, offer a human, never call the model."""
 
@@ -189,7 +192,7 @@ class RefusalTests(IndexedTestCase):
 
     @mock.patch.object(providers, 'urlopen')
     def test_refuses_when_index_returns_nothing(self, chat_urlopen, _embed):
-        with mock.patch.object(views, '_search_chunks', return_value=[]), \
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[]), \
                 mock.patch.object(views, 'get_chat_provider') as get_provider:
             self.assert_refused(post(self.client, 'What is the capital of France?'))
         get_provider.assert_not_called()
@@ -198,7 +201,7 @@ class RefusalTests(IndexedTestCase):
     @mock.patch.object(providers, 'urlopen')
     def test_refuses_when_best_match_is_below_threshold(self, chat_urlopen, _embed):
         weak = [chunk(similarity=0.32), chunk(similarity=0.10)]
-        with mock.patch.object(views, '_search_chunks', return_value=weak), \
+        with mock.patch.object(retrieval, '_search_chunks', return_value=weak), \
                 mock.patch.object(views, 'get_chat_provider') as get_provider:
             self.assert_refused(post(self.client, 'Can you recommend a stock to buy?'))
         get_provider.assert_not_called()
@@ -206,14 +209,14 @@ class RefusalTests(IndexedTestCase):
 
     @override_settings(ARIA_LLM_PROVIDER='claude')
     def test_claude_is_never_called_when_refusing(self, _embed):
-        with mock.patch.object(views, '_search_chunks', return_value=[chunk(similarity=0.1)]), \
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk(similarity=0.1)]), \
                 mock.patch.object(providers.ClaudeChatProvider, 'stream') as claude_stream:
             self.assert_refused(post(self.client, 'What is the capital of France?'))
         claude_stream.assert_not_called()
 
     @mock.patch.object(providers, 'urlopen', return_value=FakeOllamaStream(['Within ', '30 days [Returns and refunds].']))
     def test_relevant_source_streams_answer_with_citations(self, _chat, _embed):
-        with mock.patch.object(views, '_search_chunks', return_value=[chunk(similarity=0.63), chunk(similarity=0.2)]):
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk(similarity=0.63), chunk(similarity=0.2)]):
             parsed = events(post(self.client))
         self.assertEqual(parsed[0][0], 'sources')
         self.assertEqual([s['title'] for s in parsed[0][1]['sources']], ['Returns and refunds'])
@@ -223,7 +226,7 @@ class RefusalTests(IndexedTestCase):
 
     @mock.patch.object(providers, 'urlopen', side_effect=URLError('model crashed'))
     def test_model_failure_mid_request_emits_error_event(self, _chat, _embed):
-        with mock.patch.object(views, '_search_chunks', return_value=[chunk()]):
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk()]):
             parsed = events(post(self.client))
         self.assertEqual([e for e, _ in parsed], ['sources', 'error'])
 
@@ -231,14 +234,14 @@ class RefusalTests(IndexedTestCase):
     @mock.patch.object(providers, 'urlopen')
     def test_non_http_ollama_url_is_never_opened(self, chat_urlopen, _embed):
         # a misconfigured base URL must not make urlopen read local files (bandit B310)
-        with mock.patch.object(views, '_search_chunks', return_value=[chunk()]):
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk()]):
             parsed = events(post(self.client))
         self.assertEqual([e for e, _ in parsed], ['sources', 'error'])
         chat_urlopen.assert_not_called()
 
 
-@mock.patch.object(views, '_embed_question', return_value=[0.0] * 384)
-@mock.patch.object(views, '_search_chunks', return_value=[chunk(similarity=0.7)])
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
+@mock.patch.object(retrieval, '_search_chunks', return_value=[chunk(similarity=0.7)])
 @override_settings(ARIA_LLM_PROVIDER='claude', ARIA_LLM_MAX_TOKENS=700)
 class ProviderAgnosticStreamTests(IndexedTestCase):
     """The SSE contract is the same whichever chat provider answers."""
@@ -297,7 +300,43 @@ class ProviderAgnosticStreamTests(IndexedTestCase):
         self.assertEqual([e for e, _ in parsed], ['sources', 'error'])
 
 
-class PgvectorSearchTests(IndexedTestCase):
+def one_hot(i, weight=1.0):
+    v = [0.0] * 384
+    v[i] = weight
+    v[383] = (1 - weight ** 2) ** 0.5  # unit length, so cosine with one_hot(i) is `weight`
+    return v
+
+
+def create_chunks_table(cursor):
+    """The index tables as rag/ingest_documents.py creates them (rag/README.md DDL)."""
+    cursor.execute('CREATE EXTENSION IF NOT EXISTS vector')
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS rag_document_chunks (
+            source_path TEXT NOT NULL, chunk_index INTEGER NOT NULL, title TEXT NOT NULL,
+            heading TEXT NOT NULL, content TEXT NOT NULL, document_hash TEXT NOT NULL,
+            embedding VECTOR(384) NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            PRIMARY KEY (source_path, chunk_index))
+    """)
+    cursor.execute("""
+        ALTER TABLE rag_document_chunks ADD COLUMN IF NOT EXISTS search_vector TSVECTOR
+          GENERATED ALWAYS AS (
+            setweight(to_tsvector('english', title), 'A') ||
+            setweight(to_tsvector('english', heading), 'B') ||
+            setweight(to_tsvector('english', content), 'C')
+          ) STORED
+    """)
+    cursor.execute('CREATE INDEX IF NOT EXISTS idx_rag_chunks_search ON rag_document_chunks USING GIN (search_vector)')
+    cursor.execute('DELETE FROM rag_document_chunks')
+
+
+def insert_chunk(cursor, path, title, vector, content='text', heading='', index=0):
+    cursor.execute(
+        "INSERT INTO rag_document_chunks (source_path, chunk_index, title, heading, content, document_hash, "
+        "embedding) VALUES (%s, %s, %s, %s, %s, 'h', %s::vector)",
+        [path, index, title, heading, content, json.dumps(vector)])
+
+
+class PgvectorTestCase(IndexedTestCase):
     """Runs the real SQL against pgvector (skipped where the extension isn't installed)."""
 
     def setUp(self):
@@ -306,35 +345,27 @@ class PgvectorSearchTests(IndexedTestCase):
             cursor.execute("SELECT 1 FROM pg_available_extensions WHERE name = 'vector'")
             if cursor.fetchone() is None:
                 self.skipTest('pgvector not available on this PostgreSQL server')
+            create_chunks_table(cursor)
+        self.query = one_hot(0)
 
-        def one_hot(i):
-            v = [0.0] * 384
-            v[i] = 1.0
-            return json.dumps(v)
+    def retrieve(self, question, account):
+        with mock.patch.object(retrieval, '_embed_question', return_value=self.query):
+            return retrieval.retrieve(question, account)
 
+
+class PgvectorSearchTests(PgvectorTestCase):
+    def setUp(self):
+        super().setUp()
         with connection.cursor() as cursor:
-            cursor.execute('CREATE EXTENSION IF NOT EXISTS vector')
-            cursor.execute("""
-                CREATE TABLE IF NOT EXISTS rag_document_chunks (
-                    source_path TEXT NOT NULL, chunk_index INTEGER NOT NULL, title TEXT NOT NULL,
-                    heading TEXT NOT NULL, content TEXT NOT NULL, document_hash TEXT NOT NULL,
-                    embedding VECTOR(384) NOT NULL, updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-                    PRIMARY KEY (source_path, chunk_index))
-            """)
-            cursor.execute('DELETE FROM rag_document_chunks')
             for path, title, vec in [
                 ('rag/documents/shared/returns.md', 'Returns', one_hot(0)),
                 (SUPPORT + 'refund-decision-guide.md', 'Refund decision guide', one_hot(0)),
                 ('rag/documents/customer/catalogue.md', 'Catalogue', one_hot(1)),
             ]:
-                cursor.execute(
-                    "INSERT INTO rag_document_chunks VALUES (%s, 0, %s, '', 'text', 'h', %s::vector, now())",
-                    [path, title, vec])
-        self.query = [1.0] + [0.0] * 383
+                insert_chunk(cursor, path, title, vec)
 
     def titles_for(self, account):
-        with mock.patch.object(views, '_embed_question', return_value=self.query):
-            return [s['title'] for s in views._retrieve_sources('refund?', account)]
+        return [s['title'] for s in self.retrieve('refund?', account).sources]
 
     def test_customer_never_gets_support_chunks(self):
         self.assertEqual(self.titles_for(make_account('cust1')), ['Returns'])
@@ -342,6 +373,69 @@ class PgvectorSearchTests(IndexedTestCase):
     def test_staff_gets_support_chunks(self):
         self.assertEqual(sorted(self.titles_for(make_account('staff1', 'staff'))),
                          ['Refund decision guide', 'Returns'])
+
+
+@override_settings(ARIA_RAG_MIN_SIMILARITY=0.41, ARIA_RAG_SUGGEST_FLOOR=0.30)
+class HybridSearchTests(PgvectorTestCase):
+    """Full-text scoring, IDF weighting, scoping and the threshold, on real Postgres."""
+
+    def test_word_match_breaks_a_vector_tie_and_title_matches_count_more(self):
+        with connection.cursor() as cursor:
+            insert_chunk(cursor, 'rag/documents/shared/a.md', 'Shipping', one_hot(0, .5), 'Parcels and carriers.')
+            insert_chunk(cursor, 'rag/documents/shared/b.md', 'Warranty coverage', one_hot(0, .5), 'Defects.')
+            insert_chunk(cursor, 'rag/documents/shared/c.md', 'Care', one_hot(0, .5), 'Warranty needs service.')
+        result = self.retrieve('what is the warranty', make_account('cust1'))
+        by_path = {c['source_path'][-4:]: c for c in result.candidates}
+        self.assertEqual([c['title'] for c in result.sources], ['Warranty coverage', 'Care', 'Shipping'])
+        self.assertEqual(by_path['a.md']['lexical'], 0)
+        self.assertGreater(by_path['b.md']['lexical'], by_path['c.md']['lexical'])  # title (A) beats body
+
+    def test_rare_words_weigh_more_than_common_ones(self):
+        with connection.cursor() as cursor:
+            for i in range(4):
+                insert_chunk(cursor, f'rag/documents/shared/common{i}.md', f'Doc {i}', one_hot(5), 'order details')
+            insert_chunk(cursor, 'rag/documents/shared/rare.md', 'Doc rare', one_hot(5), 'hydrostatic test')
+        result = self.retrieve('order hydrostatic', make_account('cust1'))
+        lexical = {c['source_path'].rsplit('/', 1)[1]: c['lexical'] for c in result.candidates}
+        self.assertGreater(lexical['rare.md'], 1.5 * lexical['common0.md'])  # log IDF: ~1.8x here
+
+    def test_full_text_branch_is_role_scoped_too(self):
+        with connection.cursor() as cursor:
+            insert_chunk(cursor, SUPPORT + 'risk.md', 'Risk score', one_hot(7), 'risk score factors')
+            insert_chunk(cursor, 'rag/documents/shared/x.md', 'Other', one_hot(8), 'nothing')
+        result = self.retrieve('risk score', make_account('cust1'))
+        self.assertNotIn(SUPPORT + 'risk.md', [c['source_path'] for c in result.candidates])
+
+    def test_words_alone_cannot_pass_the_threshold(self):
+        # invariant 6: a keyword match with an unrelated meaning is at most a suggestion
+        with connection.cursor() as cursor:
+            insert_chunk(cursor, 'rag/documents/shared/w.md', 'Warranty coverage', one_hot(9),
+                         'Warranty secret answer text.')
+        result = self.retrieve('warranty', make_account('cust1'))
+        self.assertEqual(result.sources, [])
+        self.assertEqual(result.suggestions, [{'title': 'Warranty coverage', 'path': 'rag/documents/shared/w.md',
+                                               'question': 'Tell me about Warranty coverage'}])
+
+    def test_tsquery_syntax_in_the_question_is_harmless(self):
+        with connection.cursor() as cursor:
+            insert_chunk(cursor, 'rag/documents/shared/a.md', 'Returns', one_hot(0), 'return policy')
+        result = self.retrieve("return & !(x) | 'a':* <-> \\ ;DROP TABLE", make_account('cust1'))
+        self.assertEqual([c['title'] for c in result.sources], ['Returns'])
+
+    def test_misspelled_question_is_corrected_against_the_documents(self):
+        with connection.cursor() as cursor:
+            insert_chunk(cursor, 'rag/documents/shared/a.md', 'Warranty coverage', one_hot(0, .3), 'warranty claims')
+        result = self.retrieve('warrenty', make_account('cust1'))
+        self.assertEqual(result.query, 'warranty')
+        self.assertGreater(result.candidates[0]['lexical'], 0)
+
+    def test_at_most_two_chunks_per_document(self):
+        with connection.cursor() as cursor:
+            for i in range(4):
+                insert_chunk(cursor, 'rag/documents/shared/a.md', 'Returns', one_hot(0), f'part {i}', index=i)
+            insert_chunk(cursor, 'rag/documents/shared/b.md', 'Refunds', one_hot(0, .9), 'refunds')
+        result = self.retrieve('returns', make_account('cust1'))
+        self.assertEqual([c['title'] for c in result.sources], ['Returns', 'Returns', 'Refunds'])
 
 
 @override_settings(ARIA_LLM_PROVIDER='ollama')
@@ -357,7 +451,7 @@ class IndexEmbeddingSpaceTests(TestCase):
         setting = {'ollama': 'OLLAMA_EMBED_MODEL', 'fastembed': 'ARIA_FASTEMBED_MODEL'}[provider]
         with override_settings(ARIA_EMBED_PROVIDER=provider, **{setting: model_setting}), \
                 mock.patch.object(cls, 'embed', return_value=[[0.0] * 384]) as embed, \
-                mock.patch.object(views, '_search_chunks', return_value=[]), \
+                mock.patch.object(retrieval, '_search_chunks', return_value=[]), \
                 mock.patch.object(views, 'get_chat_provider') as chat:
             response = post(self.client)
         return response, embed, chat
@@ -396,3 +490,63 @@ class IndexEmbeddingSpaceTests(TestCase):
     def test_wrong_recorded_dimensions_fail_closed(self):
         write_index_meta('all-MiniLM-L6-v2', dimensions=768)
         self.assert_fails_closed()
+
+
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
+@override_settings(ARIA_RAG_MIN_SIMILARITY=0.41, ARIA_RAG_SUGGEST_FLOOR=0.30)
+class SuggestionTests(IndexedTestCase):
+    """A refusal may offer up to 3 near-miss document titles; it never answers from them."""
+
+    def setUp(self):
+        super().setUp()
+        login(self.client, make_account('cust1'))
+
+    def near_misses(self):
+        return [
+            chunk('rag/documents/shared/warranty.md', 0.39, 'Warranty coverage'),
+            chunk('rag/documents/shared/warranty.md', 0.38, 'Warranty coverage'),
+            chunk('rag/documents/shared/servicing.md', 0.35, 'Gear servicing basics'),
+            chunk('rag/documents/shared/care.md', 0.33, 'Product care'),
+            chunk('rag/documents/shared/tax.md', 0.31, 'Sales tax'),
+            chunk('rag/documents/shared/privacy.md', 0.29, 'Privacy policy'),
+        ]
+
+    def test_refusal_offers_up_to_three_titles_before_done(self, _embed):
+        with mock.patch.object(retrieval, '_search_chunks', return_value=self.near_misses()), \
+                mock.patch.object(views, 'get_chat_provider') as get_provider:
+            parsed = events(post(self.client, 'is my reg covered'))
+        get_provider.assert_not_called()
+        self.assertEqual([e for e, _ in parsed], ['sources', 'token', 'suggestions', 'done'])
+        self.assertEqual(parsed[0], ('sources', {'sources': []}))
+        self.assertEqual(parsed[1], ('token', {'text': views.REFUSAL}))
+        self.assertEqual(parsed[2][1], {'suggestions': [
+            {'title': 'Warranty coverage', 'question': 'Tell me about Warranty coverage'},
+            {'title': 'Gear servicing basics', 'question': 'Tell me about Gear servicing basics'},
+            {'title': 'Product care', 'question': 'Tell me about Product care'},
+        ]})
+        self.assertEqual(parsed[3], ('done', {'refused': True}))
+        # titles only: no excerpt text and no file paths reach the client
+        body = json.dumps(parsed)
+        self.assertNotIn('Items can be returned within 30 days.', body)
+        self.assertNotIn('rag/documents', body)
+
+    def test_nothing_near_the_threshold_means_no_suggestions(self, _embed):
+        far = [chunk(similarity=0.2), chunk(similarity=0.1)]
+        with mock.patch.object(retrieval, '_search_chunks', return_value=far):
+            parsed = events(post(self.client, 'What is the capital of France?'))
+        self.assertEqual([e for e, _ in parsed], ['sources', 'token', 'done'])
+
+    def test_customer_suggestions_never_name_support_documents(self, _embed):
+        leaked = [chunk(SUPPORT + 'staff-refund-procedure-and-risk.md', 0.39, 'Staff refund procedure')]
+        with mock.patch.object(retrieval, '_search_chunks', return_value=leaked):
+            parsed = events(post(self.client, 'how is risk scored'))
+        self.assertNotIn('Staff refund procedure', json.dumps(parsed))
+
+    def test_suggestions_go_with_a_refusal_only(self, _embed):
+        mixed = [chunk(similarity=0.7)] + self.near_misses()
+        provider = FakeChatProvider(['ok'])
+        with mock.patch.object(retrieval, '_search_chunks', return_value=mixed), \
+                mock.patch.object(views, 'get_chat_provider', return_value=provider):
+            parsed = events(post(self.client))
+        self.assertNotIn('suggestions', [e for e, _ in parsed])
+        self.assertNotIn('Gear servicing basics', provider.calls[0]['system'][1])  # below threshold: not used

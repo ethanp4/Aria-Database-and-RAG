@@ -4,7 +4,7 @@ from django.conf import settings
 from django.test import SimpleTestCase
 
 from chatbot import rag_eval
-from chatbot.views import Retrieval
+from chatbot.retrieval import Retrieval
 
 DOCS = 'rag/documents/'
 

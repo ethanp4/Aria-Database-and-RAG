@@ -126,9 +126,12 @@ OLLAMA_BASE_URL = env('OLLAMA_BASE_URL', default='http://ollama:11434').rstrip('
 OLLAMA_CHAT_MODEL = env('OLLAMA_CHAT_MODEL', default='qwen3:4b-instruct')
 OLLAMA_EMBED_MODEL = env('OLLAMA_EMBED_MODEL', default='all-minilm:l6-v2')
 ARIA_RAG_TOP_K = env.int('ARIA_RAG_TOP_K', default=5)
-# chunks below this cosine similarity are dropped; if none remain the chatbot refuses (invariant 6).
-# Calibrated on all-minilm:l6-v2: in-scope questions scored >= 0.40, off-topic ones <= 0.32.
-ARIA_RAG_MIN_SIMILARITY = env.float('ARIA_RAG_MIN_SIMILARITY', default=0.35)
+# chunks whose hybrid score (cosine + full-text, chatbot/retrieval.py) is below this are dropped; if
+# none remain the chatbot refuses (invariant 6). Calibrated 2026-12-06 with `manage.py rag_eval`
+# on all-minilm:l6-v2 and the 32 documents: in-scope questions scored >= 0.435, off-topic <= 0.377.
+ARIA_RAG_MIN_SIMILARITY = env.float('ARIA_RAG_MIN_SIMILARITY', default=0.41)
+# a refusal may offer "Did you mean" document titles scoring at least this (never answers from them)
+ARIA_RAG_SUGGEST_FLOOR = env.float('ARIA_RAG_SUGGEST_FLOOR', default=0.30)
 
 # Chatbot providers (chatbot/providers.py). Local default is the Ollama compose service for both.
 # Production (no model server): ARIA_LLM_PROVIDER=claude, ARIA_EMBED_PROVIDER=fastembed.

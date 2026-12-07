@@ -15,7 +15,7 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import DatabaseError, connection
 
 from accounts.models import ROLE_CUSTOMER, ROLE_STAFF, Account
-from chatbot import rag_eval, views
+from chatbot import rag_eval, retrieval, views
 from chatbot.providers import ProviderUnavailable
 
 DEFAULT_QUESTIONS = Path(settings.BASE_DIR).parent / 'rag' / 'eval' / 'questions.yaml'
@@ -47,16 +47,19 @@ class Command(BaseCommand):
         results = {}
         try:
             for q in questions:
-                results[q['id']] = views.retrieve(q['question'], accounts[q['role']])
+                results[q['id']] = retrieval.retrieve(q['question'], accounts[q['role']])
             available = self._indexed_documents()
+            suggestion_check = self._check_suggestion_questions(accounts['staff'])
         except (ProviderUnavailable, DatabaseError) as exc:
             raise CommandError(f'retrieval failed: {exc}')
 
         rows = [rag_eval.score_question(q, results[q['id']]) for q in questions]
         if options['verbose']:
-            for q, row in zip(questions, rows):
+            for q, row in zip(questions, rows, strict=True):
                 self._print_row(q, row, results[q['id']])
         self._print_summary(f'threshold {settings.ARIA_RAG_MIN_SIMILARITY}', rag_eval.summarise(rows, available))
+        self.stdout.write(f'"Did you mean" questions that answer from their own document: '
+                          f'{rag_eval.percent(suggestion_check)}')
 
         if options['sweep']:
             self.stdout.write('\nthreshold  hit@3          refused(oos)   false refusals  decisions')
@@ -73,6 +76,20 @@ class Command(BaseCommand):
         with connection.cursor() as cursor:
             cursor.execute('SELECT DISTINCT source_path FROM rag_document_chunks')
             return {row[0].removeprefix(rag_eval.DOCS_PREFIX) for row in cursor.fetchall()}
+
+    def _check_suggestion_questions(self, account):
+        """A "Did you mean" button re-asks SUGGESTION_QUESTION: it must pass and hit its own document."""
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT DISTINCT source_path, title FROM rag_document_chunks')
+            documents = cursor.fetchall()
+        ok = 0
+        for path, title in documents:
+            result = retrieval.retrieve(retrieval.SUGGESTION_QUESTION.format(title=title), account)
+            if path in [source['source_path'] for source in result.sources][:3]:
+                ok += 1
+            else:
+                self.stdout.write(f'  suggestion question misses its document: {title!r}')
+        return ok, len(documents)
 
     def _print_row(self, q, row, result):
         if row['expect'] == 'refuse':

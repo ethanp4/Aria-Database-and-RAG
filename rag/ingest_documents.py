@@ -21,6 +21,18 @@ FASTEMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 CANONICAL_EMBED_MODEL = {"ollama": "all-MiniLM-L6-v2", "fastembed": "all-MiniLM-L6-v2"}
 EMBEDDING_DIMENSIONS = 384
 MAX_CHUNK_WORDS = 150
+# Keep in step with rag/README.md "Index tables (DDL)" (a Django migration will match it).
+SEARCH_VECTOR_DDL = """
+  ALTER TABLE rag_document_chunks ADD COLUMN IF NOT EXISTS search_vector TSVECTOR
+    GENERATED ALWAYS AS (
+      setweight(to_tsvector('english', title), 'A') ||
+      setweight(to_tsvector('english', heading), 'B') ||
+      setweight(to_tsvector('english', content), 'C')
+    ) STORED
+"""
+SEARCH_INDEX_DDL = """
+  CREATE INDEX IF NOT EXISTS idx_rag_chunks_search ON rag_document_chunks USING GIN (search_vector)
+"""
 
 
 def split_document(text):
@@ -157,6 +169,10 @@ def main():
             PRIMARY KEY (source_path, chunk_index)
           )
         """)
+        # full-text side of hybrid search (chatbot/retrieval.py). Generated, so the indexer
+        # never writes it; ADD ... IF NOT EXISTS upgrades a table created before it existed.
+        cursor.execute(SEARCH_VECTOR_DDL)
+        cursor.execute(SEARCH_INDEX_DDL)
         # one row: which embedding space every vector in rag_document_chunks belongs to
         cursor.execute("""
           CREATE TABLE IF NOT EXISTS rag_index_meta (

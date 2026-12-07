@@ -1,0 +1,80 @@
+# Held-out questions: written after tuning on questions.yaml and never used to tune retrieval,
+# documents, or thresholds. Run: python manage.py rag_eval --questions /rag/eval/holdout.yaml
+# Same format as questions.yaml.
+
+- id: ho-01
+  question: Do I get the tax back when you refund me?
+  category: paraphrase
+  expect: answer
+  docs: [shared/sales-tax.md, customer/how-to-request-a-refund.md, shared/returns-and-refunds.md]
+- id: ho-02
+  question: Which fins should I buy if I dive in cold water with boots?
+  category: paraphrase
+  expect: answer
+  docs: [shared/fins-masks-and-bcd-fit-guide.md]
+- id: ho-03
+  question: does a yoke reg fit a din valve
+  category: misspelled
+  expect: answer
+  docs: [shared/gear-compatibility.md]
+- id: ho-04
+  question: how often do tanks need a hydro test
+  category: paraphrase
+  expect: answer
+  docs: [shared/gear-servicing-basics.md]
+- id: ho-05
+  question: I pressed place order twice, did you charge me two times?
+  category: paraphrase
+  expect: answer
+  docs: [shared/payment-methods-and-declines.md]
+- id: ho-06
+  question: can my guest order be added to my new acount
+  category: misspelled
+  expect: answer
+  docs: [shared/guest-checkout-and-order-lookup.md]
+- id: ho-07
+  question: Do you have coupon codes?
+  category: exact
+  expect: answer
+  docs: [shared/prices-sales-and-price-adjustments.md]
+- id: ho-08
+  question: is express shiping taxed in BC
+  category: misspelled
+  expect: answer
+  docs: [shared/sales-tax.md, shared/shipping-destinations-and-rates.md]
+- id: ho-09
+  question: Can I talk to a human?
+  category: vague
+  expect: answer
+  docs: [shared/accessibility-and-contact-options.md, shared/ask-aria-limitations.md]
+- id: ho-10
+  question: What does a declined refund mean for me?
+  category: paraphrase
+  expect: answer
+  docs: [customer/how-to-request-a-refund.md, shared/returns-and-refunds.md]
+- id: ho-11
+  question: What is the best dive site in Belize?
+  category: out_of_scope
+  expect: refuse
+- id: ho-12
+  question: Can you book me a flight to Cozumel?
+  category: out_of_scope
+  expect: refuse
+- id: ho-13
+  question: How do I bake sourdough bread?
+  category: out_of_scope
+  expect: refuse
+- id: ho-14
+  question: What's the score of the hockey game tonight?
+  category: out_of_scope
+  expect: refuse
+- id: ho-15
+  question: Explain how a car engine works
+  category: out_of_scope
+  expect: refuse
+- id: ho-16
+  question: How do staff decide whether to approve a refund?
+  category: role_scoped
+  role: staff
+  expect: answer
+  docs: [support/staff-refund-procedure-and-risk.md, support/refund-decision-guide.md]
