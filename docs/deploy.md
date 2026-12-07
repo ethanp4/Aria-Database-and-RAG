@@ -193,8 +193,12 @@ Optional, **demo/staging branch only** (never a database with real customers; th
 refuses to run on a database that already has orders or products):
 
 ```bash
-python manage.py seed_business --password '<demo password>' --scale 1   # ~120k orders, a few minutes
+python manage.py seed_business --password '<customer demo password>'     --staff-password '<different staff/admin password>' --scale 1   # ~120k orders, a few minutes
 ```
+
+Staff and admin accounts get `--staff-password` (required, must differ from the customers' password
+and pass the validators). The seed is random unless `--seed` is given; note the printed seed if you
+need to rebuild the same data set.
 
 Use `--scale 0.1` for a lighter demo. Seeding runs one long transaction, so use the direct host.
 

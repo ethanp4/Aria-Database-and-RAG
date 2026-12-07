@@ -30,16 +30,18 @@ Inside Docker (repo root, Git Bash), with the compose database up (`docker compo
 
 ```bash
 MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps -v "$(pwd -W)/aria_project:/app" django \
-    python manage.py seed_business --password <dev password>
+    python manage.py seed_business --password <customer password> --staff-password <staff password>
 ```
 
-Locally (from `aria_project/`): `python manage.py seed_business --password <dev password>`.
+Locally (from `aria_project/`):
+`python manage.py seed_business --password <customer password> --staff-password <staff password>`.
 
 | Option | Meaning |
 |---|---|
-| `--password` | password for every seeded account (default `SAMPLE_ACCOUNT_PASSWORD`). Hashed once; never printed |
+| `--password` | password for every seeded **customer** (default `SAMPLE_ACCOUNT_PASSWORD`). Hashed once; never printed |
+| `--staff-password` | **required**: password for every seeded staff and admin account. Must differ from `--password` and pass the password validators (8+ characters, not common, not all digits), so a leaked customer password never opens the back office. Never printed |
 | `--scale 0.01` | a fraction of the scenario (1.0 = 60k customers / 120k orders). Products stay ~150 |
-| `--seed 2026` | random seed: the same seed and `--now` give the same data |
+| `--seed 2026` | random seed: the same seed and `--now` give the same data. Without it a random seed is used and printed (`seed: N`), so usernames are not the same on every deployment; tests use 2026 |
 | `--now 2026-12-06T15:00:00+00:00` | end of the 12-month window (default: now) |
 | `--reset` | **empties every account, product, order, payment, refund and support message** first, then signs everyone out (clears sessions) and re-creates the `.env` default admin/staff logins (`create_default_accounts`). Always needs `--i-know-this-is-dev` (DEBUG is on by default, so it is not a guard); prints the target database name and host first |
 | `--verify-only` | only run the invariant checks (see below) |
@@ -54,7 +56,7 @@ Safety rails:
 - In tests it refuses any `--scale` above 0.01.
 
 At the end it prints row counts, orders and refunds by status, and one username per role to sign
-in with (the password is the one you passed).
+in with (customers use `--password`, staff and admins `--staff-password`).
 
 ## Invariant checks (`--verify-only`)
 

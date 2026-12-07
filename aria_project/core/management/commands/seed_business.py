@@ -1,11 +1,16 @@
 """Seed 12 months of synthetic Aria business data (Task 9). See docs/seed-data.md.
 
-    python manage.py seed_business --password <dev pw>            # full scale (~120k orders)
-    python manage.py seed_business --scale 0.01 --password <pw>   # quick demo
-    python manage.py seed_business --reset --i-know-this-is-dev --password <pw>  # wipe first (dev only)
+    python manage.py seed_business --password <customer pw> --staff-password <staff pw>   # full scale
+    python manage.py seed_business --scale 0.01 --password <pw> --staff-password <pw>     # quick demo
+    python manage.py seed_business --reset --i-know-this-is-dev --password <pw> --staff-password <pw>
     python manage.py seed_business --verify-only                  # re-check the invariants
+
+Customers get --password; staff and admins get --staff-password, which must differ and pass
+AUTH_PASSWORD_VALIDATORS. Without --seed a random seed is used (printed, so a run can be
+repeated): the default data set's usernames are then not the same for every deployment.
 """
 import os
+import secrets
 import sys
 import time
 from datetime import datetime
@@ -13,6 +18,8 @@ from datetime import datetime
 from django.apps import apps
 from django.contrib.sessions.models import Session
 from django.contrib.auth.hashers import make_password
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection, transaction
@@ -45,9 +52,14 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument('--scale', type=float, default=1.0,
                             help='Fraction of the full scenario (1.0 = 60k customers, 120k orders).')
-        parser.add_argument('--seed', type=int, default=2026, help='Random seed (same seed, same data).')
+        parser.add_argument('--seed', type=int, default=None,
+                            help='Random seed (same seed, same data). Default: a random seed, printed '
+                                 '(tests use 2026).')
         parser.add_argument('--password', default=os.environ.get('SAMPLE_ACCOUNT_PASSWORD', ''),
-                            help='Password for every seeded account (default: SAMPLE_ACCOUNT_PASSWORD).')
+                            help='Password for every seeded customer (default: SAMPLE_ACCOUNT_PASSWORD).')
+        parser.add_argument('--staff-password', default='',
+                            help='Required: password for every seeded staff and admin account. Must differ '
+                                 'from --password and pass the password validators.')
         parser.add_argument('--now', default=None,
                             help='End of the 12-month window, ISO 8601 (default: now). For repeatable runs.')
         parser.add_argument('--reset', action='store_true',
@@ -68,6 +80,19 @@ class Command(BaseCommand):
             raise CommandError(f'Refusing --scale {scale} in tests; use {TEST_MAX_SCALE} or less.')
         if not opts['password']:
             raise CommandError('Set --password or SAMPLE_ACCOUNT_PASSWORD (development password).')
+        if not opts['staff_password']:
+            raise CommandError('Set --staff-password: staff and admin accounts never share the '
+                               "customers' password.")
+        if opts['staff_password'] == opts['password']:
+            raise CommandError('--staff-password must differ from --password.')
+        try:
+            validate_password(opts['staff_password'])
+        except ValidationError as error:
+            raise CommandError('--staff-password is too weak: ' + ' '.join(error.messages))
+        seed = opts['seed']
+        if seed is None:
+            seed = 2026 if _running_tests() else secrets.randbelow(2**31)
+        self.stdout.write(f'seed: {seed} (pass --seed {seed} to repeat this data set)')
         now = timezone.now()
         if opts['now']:
             now = datetime.fromisoformat(opts['now'])
@@ -82,8 +107,9 @@ class Command(BaseCommand):
         started = time.monotonic()
         # hashing is slow on purpose: hash once, every seeded account shares the hash
         password_hash = make_password(opts['password'])
-        seeder = Seeder(scale=scale, seed=opts['seed'], password_hash=password_hash, now=now,
-                        log=self.stdout.write)
+        staff_password_hash = make_password(opts['staff_password'])
+        seeder = Seeder(scale=scale, seed=seed, password_hash=password_hash,
+                        staff_password_hash=staff_password_hash, now=now, log=self.stdout.write)
         # reset, seed and verify are one transaction (Postgres TRUNCATE is transactional): a
         # failure anywhere, including a failed check, leaves the database exactly as it was
         with transaction.atomic():
@@ -122,7 +148,7 @@ class Command(BaseCommand):
         w('  orders by status: ' + ', '.join(f'{k} {v:,}' for k, v in summary['orders_by_status'].items()))
         w('  refunds by status: ' + ', '.join(f'{k} {v:,}' for k, v in summary['refunds_by_status'].items()))
         w(f'  accounts in database: {Account.objects.count():,}')
-        w('  sign in as (password from --password / SAMPLE_ACCOUNT_PASSWORD):')
+        w('  sign in as (customers: --password / SAMPLE_ACCOUNT_PASSWORD; staff and admins: --staff-password):')
         for role, username in sorted(summary['sample_logins'].items()):
             w(f'    {role:<26} {username}')
 

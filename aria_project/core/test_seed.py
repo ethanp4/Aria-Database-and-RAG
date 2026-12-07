@@ -5,6 +5,7 @@ from decimal import Decimal
 from io import StringIO
 from unittest import mock
 
+from django.contrib.auth.hashers import check_password
 from django.contrib.sessions.models import Session
 from django.core.management import CommandError, call_command
 from django.db import connection
@@ -21,13 +22,14 @@ from products.models import InventoryMovement, Product, Promotion
 from refunds.models import DuplicateRefundFlag, Refund, RefundEvent
 
 SCALE = '0.002'
+STAFF_PW = 'Staff-Only-Key-2026'
 NOW = '2026-12-06T15:00:00+00:00'
 
 
 def seed(*extra, **kwargs):
     out = StringIO()
     call_command('seed_business', '--scale', SCALE, '--seed', '7', '--password', 'dev-only-pw',
-                 '--now', NOW, *extra, stdout=out, **kwargs)
+                 '--staff-password', STAFF_PW, '--now', NOW, *extra, stdout=out, **kwargs)
     return out.getvalue()
 
 
@@ -164,6 +166,34 @@ class SeedBusinessTests(TransactionTestCase):
         refund = Refund.objects.create(order=order, account=order.account, payment=order.confirmed_payment,
                                        amount=Decimal('1.00'), reason='other', idempotency_key=uuid.uuid4())
         self.assertGreater(refund.pk, Refund.objects.exclude(pk=refund.pk).order_by('-pk').first().pk)
+
+    def test_staff_and_admins_get_their_own_password(self):
+        # M3: a leaked customer password must not open the back office
+        seed()
+        for account in Account.objects.filter(account_type__in=[ROLE_STAFF, ROLE_ADMIN]):
+            self.assertTrue(check_password(STAFF_PW, account.password_hash), account.username)
+            self.assertFalse(check_password('dev-only-pw', account.password_hash), account.username)
+        customer = Account.objects.filter(account_type=ROLE_CUSTOMER).first()
+        self.assertTrue(check_password('dev-only-pw', customer.password_hash))
+        self.assertFalse(check_password(STAFF_PW, customer.password_hash))
+
+    def test_staff_password_is_required_distinct_and_strong(self):
+        base = ['seed_business', '--scale', SCALE, '--password', 'dev-only-pw', '--now', NOW]
+        for extra, message in (([], '--staff-password'),
+                               (['--staff-password', 'dev-only-pw'], 'must differ'),
+                               (['--staff-password', 'aaaa'], 'too weak')):
+            with self.subTest(extra=extra), self.assertRaisesMessage(CommandError, message):
+                call_command(*base, *extra, stdout=StringIO())
+        self.assertFalse(Account.objects.exists())
+
+    def test_default_seed_is_random_outside_tests_and_printed(self):
+        command = 'core.management.commands.seed_business'
+        with (mock.patch(f'{command}._running_tests', return_value=False),
+              mock.patch(f'{command}.secrets.randbelow', return_value=4242)):
+            output = StringIO()
+            call_command('seed_business', '--scale', SCALE, '--password', 'dev-only-pw',
+                         '--staff-password', STAFF_PW, '--now', NOW, stdout=output)
+        self.assertIn('seed: 4242', output.getvalue())
 
     def test_refuses_a_large_scale_in_tests(self):
         with self.assertRaisesMessage(CommandError, 'scale'):

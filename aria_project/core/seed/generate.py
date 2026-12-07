@@ -104,10 +104,11 @@ SUPPORT_BODIES = {
 
 
 class Seeder(RefundsMixin):
-    def __init__(self, *, scale, seed, password_hash, now, log):
+    def __init__(self, *, scale, seed, password_hash, staff_password_hash, now, log):
         self.scale = scale
         self.rng = random.Random(seed)
-        self.password_hash = password_hash
+        self.password_hash = password_hash  # customers
+        self.staff_password_hash = staff_password_hash  # staff and admins: never the customers' password
         self.now = now.replace(microsecond=0)
         self.start = self.now - timedelta(days=365)
         self.log = log
@@ -241,7 +242,8 @@ class Seeder(RefundsMixin):
             emails.add(email)
             account_id = next_account
             next_account += 1
-            accounts.append(Account(account_id=account_id, username=username, password_hash=self.password_hash,
+            password_hash = self.password_hash if role == ROLE_CUSTOMER else self.staff_password_hash
+            accounts.append(Account(account_id=account_id, username=username, password_hash=password_hash,
                                     account_type=role, created_at=created))
             country, region = (country, region) if country else self._location()
             profiles.append(Profile(
