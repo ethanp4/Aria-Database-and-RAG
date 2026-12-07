@@ -130,6 +130,18 @@ ARIA_RAG_TOP_K = env.int('ARIA_RAG_TOP_K', default=5)
 # Calibrated on all-minilm:l6-v2: in-scope questions scored >= 0.40, off-topic ones <= 0.32.
 ARIA_RAG_MIN_SIMILARITY = env.float('ARIA_RAG_MIN_SIMILARITY', default=0.35)
 
+# Chatbot providers (chatbot/providers.py). Local default is the Ollama compose service for both.
+# Production (no model server): ARIA_LLM_PROVIDER=claude, ARIA_EMBED_PROVIDER=fastembed.
+# The Claude key is read from the ANTHROPIC_API_KEY environment variable only, never stored here.
+ARIA_LLM_PROVIDER = env('ARIA_LLM_PROVIDER', default='ollama')            # ollama | claude
+ARIA_EMBED_PROVIDER = env('ARIA_EMBED_PROVIDER', default='ollama')        # ollama | fastembed
+ARIA_LLM_MAX_TOKENS = env.int('ARIA_LLM_MAX_TOKENS', default=1024)        # hard cap per answer
+ARIA_CLAUDE_MODEL = env('ARIA_CLAUDE_MODEL', default='claude-haiku-5-5')  # small, cheap current model
+ARIA_CLAUDE_TIMEOUT = env.float('ARIA_CLAUDE_TIMEOUT', default=60.0)      # seconds per attempt
+# same model as Ollama's all-minilm:l6-v2 (384 dims); vectors match, see rag/README.md
+ARIA_FASTEMBED_MODEL = env('ARIA_FASTEMBED_MODEL', default='sentence-transformers/all-MiniLM-L6-v2')
+ARIA_FASTEMBED_CACHE_DIR = env('ARIA_FASTEMBED_CACHE_DIR', default='')    # '' = fastembed's default
+
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
