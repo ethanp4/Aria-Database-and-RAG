@@ -191,6 +191,17 @@ replicas. Production uses Django's `DatabaseCache` (table `aria_cache`, created 
 so there is no Redis to run. Increments are read-then-write, so two simultaneous requests can both count
 as one. That is acceptable for abuse limits. Revisit with Redis if the limits must be exact.
 
+The sign-in "generation" keys written by `clear_login_limits` (`rl:login:gen:*`) are stored with no
+timeout, so they only disappear if `DatabaseCache` culls them. It does that when the table passes
+`MAX_ENTRIES` (set to 20000 in `aria/settings.py`; Django deletes a third of the rows once exceeded),
+and a culled key silently re-locks a cleared username or IP. Keep `MAX_ENTRIES` well above the number of
+live rate-limit and analytics keys (for example `OPTIONS: {'MAX_ENTRIES': 100000}` in the production
+`CACHES`) and re-run `clear_login_limits` if a cleared account is locked again.
+
+In development the cache is per-process local memory, so running `clear_login_limits` in another
+process (or a `docker compose exec`) does not affect a running dev server: restart the server to
+clear its limits.
+
 ## 4. Release steps (every deploy, before the new revision takes traffic)
 
 Run them from the **new image** with the **direct** Neon connection string:
