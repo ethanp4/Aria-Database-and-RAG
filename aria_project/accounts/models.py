@@ -26,17 +26,35 @@ class Account(models.Model):
 
 #this stores profile information separately from the login
 class Profile(models.Model):
+    # staff/admin only; blank for customers. The role (permissions) is Account.account_type,
+    # never the department.
+    class Department(models.TextChoices):
+        FULFILMENT = 'fulfilment', 'Order fulfilment'
+        CUSTOMER_SERVICE = 'customer_service', 'Customer service'
+        FINANCE = 'finance', 'Finance'
+        DELIVERY = 'delivery', 'Delivery'
+        MANAGEMENT = 'management', 'Management'
+
     profile_id = models.BigAutoField(primary_key=True)
     account = models.OneToOneField(Account, on_delete=models.CASCADE, related_name='profile')
     first_name = models.CharField(max_length=100, blank=True, null=True)
     last_name = models.CharField(max_length=100, blank=True, null=True)
     phone = models.CharField(max_length=20, blank=True, null=True)
     email = models.EmailField(unique=True)
+    department = models.CharField(max_length=20, choices=Department.choices, blank=True, default='')
+    job_title = models.CharField(max_length=100, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         db_table = 'profiles'
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(department__in=['', 'fulfilment', 'customer_service', 'finance',
+                                                   'delivery', 'management']),
+                name='profile_department_valid',
+            ),
+        ]
 
     def __str__(self):
         return f"{self.first_name} {self.last_name} ({self.email})"
