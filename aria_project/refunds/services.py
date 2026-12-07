@@ -348,6 +348,14 @@ def _request_locked(account, order_id, wanted, reason, note, key):
         matched = (Refund.objects.filter(order=order, status__in=Refund.OPEN_OR_DONE,
                                          items__order_item__in=overlapping)
                    .order_by('-created_at', '-refund_id').first())
+        # one unreviewed flag per (order, matched refund): repeats are counted on it, so a customer
+        # retrying can't fill the admin queue (the order lock above serialises this check)
+        flag = (DuplicateRefundFlag.objects
+                .filter(order=order, matched_refund=matched, reviewed=False).order_by('pk').first())
+        if flag is not None:
+            flag.attempt = {**flag.attempt, 'repeats': int(flag.attempt.get('repeats', 0)) + 1}
+            flag.save(update_fields=['attempt'])
+            return None, flag
         flag = DuplicateRefundFlag.objects.create(
             order=order, account=account, matched_refund=matched,
             reason=DuplicateRefundFlag.Reason.ITEMS_ALREADY_REFUNDED,

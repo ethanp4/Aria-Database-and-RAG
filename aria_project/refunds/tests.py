@@ -156,6 +156,24 @@ class RefundRequestFlowTests(RefundFlowBase):
         self.assertEqual(DuplicateRefundFlag.objects.count(), 1)
         self.assertIn(MSG_DUPLICATE, [m.message for m in get_messages(r.wsgi_request)])
 
+    def test_confirm_posts_are_rate_limited_per_account(self):
+        # A-M8: each refused duplicate still costs a database write; cap the confirms per account
+        from django.core.cache import cache
+        from django.test import override_settings
+        cache.clear()
+        page = self.start(items={f'item_{self.mask.pk}': 'on', f'qty_{self.mask.pk}': '2'})
+        with override_settings(ARIA_RATE_LIMITS={'refund_request': (2, 3600)}):
+            self.client.post(request_url(self.order, 'confirm'), self.confirm_data(page))
+            data = self.confirm_data(page)
+            for _ in range(2):
+                data['idempotency_key'] = str(uuid.uuid4())
+                r = self.client.post(request_url(self.order, 'confirm'), data)
+        self.assertEqual(r.status_code, 429)
+        self.assertContains(r, 'Too many refund requests', status_code=429)
+        self.assertEqual(Refund.objects.count(), 1)
+        self.assertEqual(DuplicateRefundFlag.objects.count(), 1)
+        cache.clear()
+
     def test_reason_is_required_and_note_is_capped(self):
         login(self.client, self.alice)
         r = self.client.post(request_url(self.order, 'reason'), {'reason': 'bogus'})

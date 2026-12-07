@@ -151,7 +151,22 @@ class RequestRefundTests(RefundTestBase):
         services.complete(r, self.staff, gateway=self.gw)
         with self.assertRaises(DuplicateRefund):
             request(self.alice, self.order, [(self.fins.pk, 1)])
-        self.assertEqual(DuplicateRefundFlag.objects.filter(matched_refund=r).count(), 2)
+        # A-M8: one unreviewed flag per (order, matched refund); repeats are counted on it
+        flag = DuplicateRefundFlag.objects.get(matched_refund=r)
+        self.assertEqual(flag.attempt['repeats'], 1)
+
+    def test_repeated_duplicates_reuse_the_unreviewed_flag_until_it_is_reviewed(self):
+        request(self.alice, self.order, [(self.fins.pk, 1)])
+        for _ in range(5):
+            with self.assertRaises(DuplicateRefund) as ctx:
+                request(self.alice, self.order, [(self.fins.pk, 1)])
+        flag = DuplicateRefundFlag.objects.get()
+        self.assertEqual(ctx.exception.flag, flag)
+        self.assertEqual(flag.attempt['repeats'], 4)
+        services.review_duplicate_flag(flag, self.admin)
+        with self.assertRaises(DuplicateRefund):
+            request(self.alice, self.order, [(self.fins.pk, 1)])
+        self.assertEqual(DuplicateRefundFlag.objects.count(), 2)
 
     def test_remaining_quantity_can_still_be_requested(self):
         request(self.alice, self.order, [(self.mask.pk, 1)])

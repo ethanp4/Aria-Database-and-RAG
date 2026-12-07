@@ -39,6 +39,8 @@ DEFAULT_LIMITS = {
     'login_user': (100, 15 * 60),
     # registration attempts per IP
     'register': (10, 60 * 60),
+    # customer refund confirmations (incl. refused duplicates), per account
+    'refund_request': (20, 60 * 60),
     # policy chatbot questions, per account and per IP
     'chat': (20, 10 * 60),
     # policy chatbot questions per account per (UTC) day; the cap is settings.ARIA_CHAT_DAILY_LIMIT

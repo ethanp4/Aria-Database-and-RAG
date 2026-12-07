@@ -179,7 +179,7 @@ Automated tests with real threads and real transactions (TransactionTestCase):
 | Scenario | Result |
 |---|---|
 | 50 parallel checkouts for a product with 5 units (`orders/tests/test_place_order.py`) | exactly 5 confirmed, 45 clean out-of-stock, stock 0, 5 SALE inventory movements, 5 captures; no charge for the 45 |
-| 20 parallel duplicate refund requests, different idempotency keys, same items (`refunds/test_concurrency.py`) | 1 refund + 19 duplicate-refund flags |
+| 20 parallel duplicate refund requests, different idempotency keys, same items (`refunds/test_concurrency.py`) | 1 refund + 1 duplicate-refund flag recording 19 attempts (one unreviewed flag per order and matched refund) |
 | 10 parallel approvals of the same refund version | 1 succeeds, 9 get the stale-version error |
 
 In the load test itself, ~4 checkouts/s against products with stock never produced a double order, a

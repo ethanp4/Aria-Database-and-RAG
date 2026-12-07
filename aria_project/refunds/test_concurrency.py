@@ -95,14 +95,15 @@ class RefundConcurrencyTests(RaceTestBase):
 class RefundStressTests(RaceTestBase):
     """Stress scale of the races above (Task 12 performance brief)."""
 
-    def test_twenty_parallel_duplicate_requests_make_one_refund_and_nineteen_flags(self):
+    def test_twenty_parallel_duplicate_requests_make_one_refund_and_one_flag(self):
         results = self.race(*[self.new_request for _ in range(20)])
         wins = [r for r in results if isinstance(r, Refund)]
         dups = [r for r in results if isinstance(r, DuplicateRefund)]
         self.assertEqual((len(wins), len(dups)), (1, 19), results)
         self.assertEqual(Refund.objects.count(), 1)
-        self.assertEqual(DuplicateRefundFlag.objects.count(), 19)
-        self.assertEqual(set(DuplicateRefundFlag.objects.values_list('matched_refund_id', flat=True)), {wins[0].pk})
+        # every refused attempt is recorded on one unreviewed flag (A-M8), not 19 rows
+        flag = DuplicateRefundFlag.objects.get()
+        self.assertEqual((flag.matched_refund_id, flag.attempt['repeats']), (wins[0].pk, 18))
 
     def test_ten_parallel_approvals_of_the_same_version_one_wins(self):
         refund = self.new_request()

@@ -20,6 +20,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from accounts.models import ROLE_CUSTOMER
 from accounts.permissions import current_account, role_required
+from core.ratelimit import hit as rate_limit_hit
 from orders.models import Order
 from payments.masking import mask_payment
 
@@ -30,6 +31,8 @@ from .models import Refund
 STEPS = ('reason', 'items', 'confirm')
 MSG_DUPLICATE = ('A refund has already been requested for these items. '
                  "We've passed this to our team to check, so there is nothing more you need to do.")
+MSG_RATE_LIMITED = ('Too many refund requests from your account in the last hour. Please wait a while, '
+                    'or contact our staff if you need help now.')
 MSG_REQUESTED = 'Your refund request {ref} for {order} has been submitted. This is not a refund approval.'
 
 
@@ -167,6 +170,10 @@ def _confirm_post(request, account, order):
     items = _posted_items(request)
     draft = {'reason': request.POST.get('reason', ''), 'note': request.POST.get('note', ''),
              'items': {str(k): v for k, v in (items or {}).items()}}
+    # per account, whatever the session or IP; a replayed confirm (above) doesn't count
+    if not rate_limit_hit(request, 'refund_request', [('a', account.pk)], client=False):
+        return render(request, 'refunds/request.html', _context(
+            order, 'confirm', draft, error=MSG_RATE_LIMITED, idempotency_key=uuid.uuid4()), status=429)
     try:
         if not items:
             raise services.InvalidRefund('Please choose at least one item to return.')
