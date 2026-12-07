@@ -56,7 +56,9 @@ The locustfile reads usernames and product ids from files/env (see its docstring
 docker exec django-db psql -U aria -d aria_load -Atc "select username from accounts a where account_type='user' and exists (select 1 from orders o where o.account_id=a.account_id) limit 400" > customers.txt
 docker exec django-db psql -U aria -d aria_load -Atc "select username from accounts where account_type='staff' limit 60" > staff.txt
 docker exec django-db psql -U aria -d aria_load -Atc "select username from accounts where account_type='admin'" > admins.txt
-export ARIA_LOAD_PASSWORD=<seed password> ARIA_LOAD_CUSTOMERS=customers.txt ARIA_LOAD_STAFF=staff.txt ARIA_LOAD_ADMINS=admins.txt
+# customers use seed_business --password, staff and admins --staff-password
+export ARIA_LOAD_PASSWORD=<customer seed password> ARIA_LOAD_STAFF_PASSWORD=<staff seed password>
+export ARIA_LOAD_CUSTOMERS=customers.txt ARIA_LOAD_STAFF=staff.txt ARIA_LOAD_ADMINS=admins.txt
 export ARIA_LOAD_PRODUCTS=$(docker exec django-db psql -U aria -d aria_load -Atc "select string_agg(product_id::text, ',') from products where is_active and stock_quantity >= 80")
 
 # (a) baseline at peak: 140 users = ~4 checkouts/s + ~80 storefront pages/s, 5 minutes

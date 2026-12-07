@@ -15,7 +15,9 @@ about N/35 checkouts per second, plus ~20x that in storefront browsing:
   Admin     weight  2  1 page / 10 s      sign in once, analytics tabs (mostly cached periods)
 
 Configuration (environment variables):
-  ARIA_LOAD_PASSWORD   password of the seeded accounts (required for Customer/Staff/Admin)
+  ARIA_LOAD_PASSWORD   password of the seeded customers (seed_business --password; required for Customer)
+  ARIA_LOAD_STAFF_PASSWORD  password of the seeded staff and admins (seed_business --staff-password;
+                       required for Staff/Admin)
   ARIA_LOAD_CUSTOMERS  file with one customer username per line
   ARIA_LOAD_STAFF      file with one staff username per line
   ARIA_LOAD_ADMINS     file with one admin username per line
@@ -34,6 +36,8 @@ from collections import Counter
 from locust import HttpUser, constant_throughput, events, task
 
 PASSWORD = os.environ.get('ARIA_LOAD_PASSWORD', '')
+# seed_business gives staff and admins their own password (--staff-password)
+STAFF_PASSWORD = os.environ.get('ARIA_LOAD_STAFF_PASSWORD', '')
 SEARCHES = ['mask', 'fins', 'wetsuit', 'regulator', 'bcd', 'snorkel', 'dive computer', 'boots',
             'gloves', 'torch', 'hood', 'zzqqx']
 STAFF_SEARCHES = ['nguyen', 'smith', 'roy', 'example.test', 'tremblay', 'garcia']
@@ -152,12 +156,13 @@ class Buyer(HttpUser):
 class _SignedIn(HttpUser):
     abstract = True
     usernames = []
+    password = PASSWORD
 
     def on_start(self):
         self.client.get('/login/', name='/login/ GET')
         username = random.choice(self.usernames)
         with self.client.post('/login/', name='/login/ POST', catch_response=True, data={
-                'csrfmiddlewaretoken': _csrf(self.client), 'username': username, 'password': PASSWORD}) as r:
+                'csrfmiddlewaretoken': _csrf(self.client), 'username': username, 'password': self.password}) as r:
             if '/login/' in r.url:
                 r.failure(f'sign-in failed for {username}')
 
@@ -183,6 +188,7 @@ class Staff(_SignedIn):
     weight = 8
     wait_time = constant_throughput(1 / 3)
     usernames = STAFF
+    password = STAFF_PASSWORD
 
     @task(5)
     def refund_queue(self):
@@ -210,6 +216,7 @@ class Admin(_SignedIn):
     weight = 2
     wait_time = constant_throughput(0.1)
     usernames = ADMINS
+    password = STAFF_PASSWORD
 
     @task
     def analytics(self):
