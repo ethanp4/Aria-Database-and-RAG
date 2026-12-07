@@ -8,6 +8,7 @@ Tables (analytics/models.py):
   analytics_daily_shipping  day x ship country x carrier x whole hours: orders shipped that day
                             by payment-to-shipping time, orders delivered that day by transit time
   analytics_daily_customers day x ship country x signed-in customer: paid orders, sign-up time
+  analytics_daily_status    day created x ship country x status: orders, as of the last refresh
   analytics_rollup_state    the contiguous range of days the rollup rows cover
 
 `manage.py refresh_analytics_rollups` builds them (docs/performance-and-scale.md, "Scheduling").
@@ -18,6 +19,15 @@ a missed refresh makes the tabs slower, never wrong. Orders only change between 
 the refresh still recomputes the last few days to absorb late writes. Shipping rows are keyed by
 the day the order shipped (or was delivered), which is also final once that day is over: an order
 is shipped once and delivered once.
+
+Order statuses are the exception: an order keeps moving (confirmed -> shipped -> refunded) for
+weeks after the day it was placed, and in production shipped orders stay SHIPPED. So the status
+rollup is a snapshot: every refresh re-counts the last STATUS_RECHECK_DAYS days (refunds come
+within the 30-day return window after delivery, well inside 90 days), and the Operations pipeline
+reads the last STATUS_LIVE_DAYS days (where most changes happen) live from orders. Staleness
+bound: orders placed in the last STATUS_LIVE_DAYS days are exact; older ones are as of the last
+refresh (at most a day old with the daily job); a change to an order older than
+STATUS_RECHECK_DAYS shows only after `--rebuild`.
 """
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -31,10 +41,13 @@ from django.utils import timezone
 from orders.models import Order, OrderItem
 
 from .common import PAID_STATUSES
-from .models import DailyCustomerRollup, DailyOrderRollup, DailyProductRollup, DailyShippingRollup, RollupState
+from .models import (DailyCustomerRollup, DailyOrderRollup, DailyProductRollup, DailyShippingRollup,
+                     DailyStatusRollup, RollupState)
 
 STATE_KEY = 'daily'
 BATCH = 2000
+STATUS_RECHECK_DAYS = 90
+STATUS_LIVE_DAYS = 3
 
 
 def day_start(day):
@@ -184,6 +197,13 @@ def _shipping_rows(first, last):
     return iter(rows.values())
 
 
+def _status_rows(first, last):
+    qs = (Order.objects.filter(created_at__gte=day_start(first), created_at__lt=day_start(last + timedelta(days=1)))
+          .annotate(day=TruncDate('created_at')).values('day', 'ship_country', 'status')
+          .annotate(orders=Count('pk')).order_by())
+    return (DailyStatusRollup(**r) for r in qs.iterator(chunk_size=BATCH))
+
+
 def _insert_customers(first, last):
     """INSERT ... SELECT: one row per customer per day can run to millions on a rebuild, so the
     rows never pass through Python. Returns the row count."""
@@ -218,8 +238,9 @@ def refresh(days=3, rebuild=False, today=None):
     """Recompute the rollup rows for the last `days` complete days (and any gap since the last
     run), or every day with orders when `rebuild` or never built. Idempotent: the days are
     deleted and re-inserted in one transaction, under a row lock so two runs can't interleave.
-    Returns (first_day, last_day, order_rows, product_rows, shipping_rows, customer_rows) or None
-    when there is nothing to do."""
+    The status rollup is re-counted further back, the last STATUS_RECHECK_DAYS days (module doc).
+    Returns (first_day, last_day, order_rows, product_rows, shipping_rows, customer_rows,
+    status_rows) or None when there is nothing to do."""
     today = today or timezone.localdate()
     last = today - timedelta(days=1)
     with transaction.atomic():
@@ -238,17 +259,21 @@ def refresh(days=3, rebuild=False, today=None):
             return None
         tables = (DailyOrderRollup, DailyProductRollup, DailyShippingRollup, DailyCustomerRollup)
         if full:
-            for model in tables:
+            for model in tables + (DailyStatusRollup,):
                 model.objects.all().delete()
             state.first_day = first
+            status_first = first
         else:
             for model in tables:
                 model.objects.filter(day__gte=first).delete()
+            status_first = max(state.first_day, min(first, last - timedelta(days=STATUS_RECHECK_DAYS - 1)))
+            DailyStatusRollup.objects.filter(day__gte=status_first).delete()
         orders = _bulk(DailyOrderRollup, _order_rows(first, last))
         products = _bulk(DailyProductRollup, _product_rows(first, last))
         shipping = _bulk(DailyShippingRollup, _shipping_rows(first, last))
         customers = _insert_customers(first, last)
+        statuses = _bulk(DailyStatusRollup, _status_rows(status_first, last))
         state.last_day = last
         state.refreshed_at = timezone.now()
         state.save()
-    return first, last, orders, products, shipping, customers
+    return first, last, orders, products, shipping, customers, statuses

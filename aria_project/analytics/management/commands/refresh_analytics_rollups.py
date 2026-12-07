@@ -49,7 +49,8 @@ class Command(BaseCommand):
         if result is None:
             self.stdout.write('Nothing to roll up (no orders, or no complete day yet).')
             return
-        first, last, orders, products, shipping, customers = result
+        first, last, orders, products, shipping, customers, statuses = result
         self.stdout.write(self.style.SUCCESS(
             f'Rolled up {first} to {last}: {orders} order rows, {products} product rows, '
-            f'{shipping} shipping rows, {customers} customer rows.'))
+            f'{shipping} shipping rows, {customers} customer rows, {statuses} status rows '
+            f'(statuses re-counted for the last {rollups.STATUS_RECHECK_DAYS} days).'))

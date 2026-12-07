@@ -8,7 +8,7 @@
 
 <section class="console-card" aria-labelledby="pipe-heading">
     <h2 class="h3" id="pipe-heading">Where are this period’s orders now?</h2>
-    <p class="console-muted">Orders placed {{ filters.period_label }}, by current status · each order is in exactly one stage</p>
+    <p class="console-muted">Orders placed {{ filters.period_label }}, by current status · each order is in exactly one stage · orders placed over 3 days ago as of the nightly refresh</p>
     <ol class="analytics-pipeline">
         {% for p in pipeline %}
         <li><a href="{% url 'orders:staff_list' %}?status={{ p.status }}"><span>{{ p.label }}</span><strong>{{ p.n|intcomma }}</strong><span class="console-muted">{{ p.detail }}</span></a></li>

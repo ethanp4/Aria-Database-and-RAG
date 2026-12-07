@@ -33,14 +33,11 @@ REGION_ROWS = 4
 LOW_STOCK_CAP = 60
 
 
-def _sum_days(by_day, window, key):
-    if window is None:
+def _sum_days(by_day, key):
+    """Total of `key` over one window's days (orders_by_day gives each window its own days)."""
+    if by_day is None:
         return None
-    total = 0
-    for day, row in by_day.items():
-        if window.first_day <= day <= window.last_day:
-            total += row.get(key) or 0
-    return total
+    return sum((row.get(key) or 0 for row in by_day.values()), 0)
 
 
 def _money_rows(items, suffix):
@@ -123,7 +120,7 @@ def apply_comparison_coverage(f):
 def overview(f):
     now = f.now
     cur, cmp, ly = f.current, f.comparison, f.last_year
-    by_day = q.orders_by_day(f, [cur, cmp, ly])                 # 1
+    by_day, by_cmp, by_ly = q.orders_by_day(f, [cur, cmp, ly])  # 1
     items = q.items_by_product(f)                               # 2
     refunds = q.refund_money_and_open(f, now)                   # 3
     stock = q.stock_summary(cur.start)                          # 4
@@ -132,13 +129,13 @@ def overview(f):
     flags = q.open_flags()                                      # 7
 
     rev_c, cogs_c = _money_rows(items, 'cur')
-    p = _pnl(_sum_days(by_day, cur, 'revenue'), _sum_days(by_day, cur, 'paid'),
-             _sum_days(by_day, cur, 'collected'), cogs_c, refunds['refunded_cur'])
+    p = _pnl(_sum_days(by_day, 'revenue'), _sum_days(by_day, 'paid'),
+             _sum_days(by_day, 'collected'), cogs_c, refunds['refunded_cur'])
     pc = None
     if cmp is not None:
         _, cogs_p = _money_rows(items, 'cmp')
-        pc = _pnl(_sum_days(by_day, cmp, 'revenue'), _sum_days(by_day, cmp, 'paid'),
-                  _sum_days(by_day, cmp, 'collected'), cogs_p, refunds.get('refunded_cmp'))
+        pc = _pnl(_sum_days(by_cmp, 'revenue'), _sum_days(by_cmp, 'paid'),
+                  _sum_days(by_cmp, 'collected'), cogs_p, refunds.get('refunded_cmp'))
     cmp_of = (lambda k: pc[k]) if pc else (lambda k: None)
     kpis = [
         _kpi('Net revenue', p['revenue'], 'money', delta(p['revenue'], cmp_of('revenue'))),
@@ -155,12 +152,11 @@ def overview(f):
     this_year = {m: Decimal(0) for m in months}
     last_year = {m: Decimal(0) for m in months}
     for day, row in by_day.items():
-        if cur.first_day <= day <= cur.last_day:
-            this_year[_month_key(day)] += dec(row['revenue'])
-        elif ly.first_day <= day <= ly.last_day:
-            key = (day.year + 1, day.month)
-            if key in last_year:
-                last_year[key] += dec(row['revenue'])
+        this_year[_month_key(day)] += dec(row['revenue'])
+    for day, row in by_ly.items():
+        key = (day.year + 1, day.month)
+        if key in last_year:
+            last_year[key] += dec(row['revenue'])
     multi_year = len({m[0] for m in months}) > 1
     labels = [_month_label(m, multi_year) for m in months]
     best = max(months, key=lambda m: this_year[m]) if any(this_year.values()) else None
@@ -299,8 +295,8 @@ def _attention(flags, refunds, stock, by_day, cur, now):
         items.append({'title': f"{stock['low']} product{'s' if stock['low'] != 1 else ''} below reorder point",
                       'detail': 'See the restock list', 'tag': 'Stock',
                       'url': reverse('analytics:products')})
-    paid = _sum_days(by_day, cur, 'paid')
-    declined = _sum_days(by_day, cur, 'declined')
+    paid = _sum_days(by_day, 'paid')
+    declined = _sum_days(by_day, 'declined')
     rate = pct(declined, paid + declined)
     if rate is not None and rate >= settings.ANALYTICS_DECLINE_ALERT_PCT:
         items.append({'title': f'Card declines at {rate}%',
@@ -317,22 +313,22 @@ def _attention(flags, refunds, stock, by_day, cur, now):
 
 def sales(f):
     cur, cmp = f.current, f.comparison
-    by_day = q.orders_by_day(f, [cur, cmp])                     # 1
+    by_day, by_cmp = q.orders_by_day(f, [cur, cmp])             # 1
     items = q.items_by_product(f)                               # 2
     region_rows = q.regions(f)                                  # 3
     buyers = q.customers(f)                                     # 4
 
-    def totals(w):
-        if w is None:
+    def totals(days):
+        if days is None:
             return None
-        paid = _sum_days(by_day, w, 'paid')
-        declined = _sum_days(by_day, w, 'declined')
-        oos = _sum_days(by_day, w, 'oos')
-        revenue = dec(_sum_days(by_day, w, 'revenue'))
+        paid = _sum_days(days, 'paid')
+        declined = _sum_days(days, 'declined')
+        oos = _sum_days(days, 'oos')
+        revenue = dec(_sum_days(days, 'revenue'))
         return {'paid': paid, 'declined': declined, 'oos': oos, 'revenue': revenue,
                 'attempts': paid + declined + oos, 'aov': revenue / paid if paid else None,
                 'success': pct(paid, paid + declined + oos)}
-    t, tc = totals(cur), totals(cmp)
+    t, tc = totals(by_day), totals(by_cmp)
     g = (lambda k: tc[k]) if tc else (lambda k: None)
     returning = pct(buyers['repeat'] or 0, buyers['active'] or 0)
     kpis = [

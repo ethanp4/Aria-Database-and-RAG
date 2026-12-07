@@ -13,6 +13,7 @@ from django.conf import settings
 from django.db import connection
 from django.db.models import Count, F, Min, OuterRef, Q, Subquery, Sum, Window
 from django.db.models.functions import TruncDate
+from django.utils import timezone
 
 from orders.models import Order, OrderItem
 from products.models import Product
@@ -20,7 +21,8 @@ from refunds.models import DuplicateRefundFlag, Refund
 
 from . import rollups
 from .common import PAID_STATUSES
-from .models import DailyCustomerRollup, DailyOrderRollup, DailyProductRollup, DailyShippingRollup
+from .models import (DailyCustomerRollup, DailyOrderRollup, DailyProductRollup, DailyShippingRollup,
+                     DailyStatusRollup)
 
 SLOW_DAYS = 60
 
@@ -38,43 +40,56 @@ def _either(windows, field_name):
     return q
 
 
+_DAY_KEYS = ('paid', 'revenue', 'collected', 'declined', 'oos')
+
+
 def orders_by_day(f, windows):
-    """{date: {...}} for every order created in the given windows: paid count, revenue (items +
-    shipping charged, excl. tax), collected (incl. tax), declined / out-of-stock attempts.
-    Whole covered days come from the daily rollup, the rest (today, partial days) from orders.
-    Only the part of a day inside a window counts: a comparison window that ends at the current
-    time of day (filters.Filters, B-M1) contributes its last day up to that time only, so summing
-    a window's days gives the window's totals. The windows must not overlap."""
+    """[{date: {...}} per window, in the order given (None for a None window)] for the orders created
+    in each window: paid count, revenue (items + shipping charged, excl. tax), collected (incl. tax),
+    declined / out-of-stock attempts. Whole covered days come from the daily rollup, the rest
+    (today, partial days) from orders. Each window is aggregated on its own (filtered sums, one
+    query per source for all windows), so windows may overlap: a comparison that ends at the
+    current time of day (filters.Filters, B-M1) counts its last day up to that time only, while the
+    same day can be whole in another window (YTD from mid-year, 12 months across a Feb 29)."""
     covered = rollups.coverage(f)
-    windows = {(w.start, w.end): w for w in windows if w is not None}.values()  # "yoy" is also last_year
-    parts = [rollups.split(w.start, w.end, covered) for w in windows]
-    rolled, raw = Q(), Q()
-    for p in parts:
+    unique = {(w.start, w.end): w for w in windows if w is not None}   # "yoy" is also last_year
+    keys = list(unique)
+    parts = [rollups.split(w.start, w.end, covered) for w in unique.values()]
+    per = [{} for _ in keys]
+    rolled, aggs = Q(), {}
+    for i, p in enumerate(parts):
         if p.has_days:
-            rolled |= rollups.day_q(p)
-        raw |= rollups.raw_q(p, 'created_at')
-    result = {}
-    if rolled:
-        rows = (_country(DailyOrderRollup.objects.filter(rolled), f).values('day')
-                .annotate(paid=Sum('paid'), revenue=Sum('revenue'), collected=Sum('collected'),
-                          declined=Sum('declined'), oos=Sum('oos'))
-                .order_by())
-        for r in rows:
-            if not r['paid']:  # same as the raw query: no paid order, no money figures
-                r['revenue'] = r['collected'] = None
-            result[r['day']] = r
-    if raw:
-        paid = Q(status__in=PAID_STATUSES)
-        qs = _country(Order.objects.filter(raw), f)
-        rows = (qs.annotate(day=TruncDate('created_at')).values('day')
-                .annotate(paid=Count('pk', filter=paid),
-                          revenue=Sum(F('subtotal') + F('shipping_cost'), filter=paid),
-                          collected=Sum('total_amount', filter=paid),
-                          declined=Count('pk', filter=Q(status=Order.Status.PAYMENT_FAILED)),
-                          oos=Count('pk', filter=Q(status=Order.Status.OUT_OF_STOCK)))
-                .order_by())
-        result.update({r['day']: r for r in rows})
-    return result
+            q = rollups.day_q(p)
+            rolled |= q
+            for k in _DAY_KEYS:
+                aggs[f'{k}_{i}'] = Sum(k, filter=q)
+    if aggs:
+        for r in _country(DailyOrderRollup.objects.filter(rolled), f).values('day').annotate(**aggs).order_by():
+            for i in range(len(parts)):
+                if r.get(f'paid_{i}') is None:  # no rollup row of this window on that day
+                    continue
+                row = {'day': r['day'], **{k: r[f'{k}_{i}'] for k in _DAY_KEYS}}
+                if not row['paid']:  # same as the raw query: no paid order, no money figures
+                    row['revenue'] = row['collected'] = None
+                per[i][r['day']] = row
+    paid, raw, aggs = Q(status__in=PAID_STATUSES), Q(), {}
+    for i, p in enumerate(parts):
+        q = rollups.raw_q(p, 'created_at')
+        if q:
+            raw |= q
+            aggs.update({f'n_{i}': Count('pk', filter=q), f'paid_{i}': Count('pk', filter=q & paid),
+                         f'revenue_{i}': Sum(F('subtotal') + F('shipping_cost'), filter=q & paid),
+                         f'collected_{i}': Sum('total_amount', filter=q & paid),
+                         f'declined_{i}': Count('pk', filter=q & Q(status=Order.Status.PAYMENT_FAILED)),
+                         f'oos_{i}': Count('pk', filter=q & Q(status=Order.Status.OUT_OF_STOCK))})
+    if aggs:
+        qs = _country(Order.objects.filter(raw), f).annotate(day=TruncDate('created_at'))
+        for r in qs.values('day').annotate(**aggs).order_by():
+            for i in range(len(parts)):
+                if r.get(f'n_{i}'):  # this window has orders on that day
+                    per[i][r['day']] = {'day': r['day'], **{k: r[f'{k}_{i}'] for k in _DAY_KEYS}}
+    by_key = dict(zip(keys, per, strict=True))
+    return [None if w is None else by_key[(w.start, w.end)] for w in windows]
 
 
 def days_with_orders(f, windows):
@@ -257,6 +272,8 @@ def customers(f):
                                  .filter(rollups.raw_q(parts, 'created_at')), f)
                         .values('account_id').annotate(n=Count('pk'), joined=Min('account__created_at'))
                         .order_by())
+    if not branches:  # an empty window
+        return {'active': 0, 'repeat': 0, 'new': 0}
     sqls, params = [], []
     for qs in branches:  # each selects (account_id, n, joined) in that order
         sql, p = qs.query.sql_with_params()
@@ -272,39 +289,28 @@ def customers(f):
     return {'active': active, 'repeat': repeat, 'new': new}
 
 
-# statuses an order can still leave (or that the order rollup doesn't count): counted live
-# through idx_orders_status_created. Delivered orders, the bulk, are the paid orders of those
-# days less the paid ones still confirmed / shipped / refunded (a paid order stays paid).
-_LIVE_STATUSES = (Order.Status.PENDING_PAYMENT, Order.Status.CONFIRMED, Order.Status.SHIPPED,
-                  Order.Status.CANCELLED, Order.Status.REFUNDED)
-
-
 def orders_by_status(f):
     """{status: n} for orders created in the current window, by their status now. Whole covered
-    days: paid / declined / out-of-stock totals from the order rollup plus the few orders in a
-    still-moving status (index scan per status); the raw rest (today) grouped by status."""
+    days older than the last STATUS_LIVE_DAYS come from the daily status rollup (as of the last
+    refresh, rollups.py); those recent days, today and uncovered days are counted from orders.
+    Two queries; neither grows with the period's order volume beyond the live days."""
     cur = f.current
-    parts = rollups.split(cur.start, cur.end, rollups.coverage(f))
+    covered = rollups.coverage(f)
+    if covered is not None:
+        live_from = timezone.localdate(f.now) - timedelta(days=rollups.STATUS_LIVE_DAYS)
+        covered = (covered[0], min(covered[1], live_from - timedelta(days=1)))
+        if covered[0] > covered[1]:
+            covered = None
+    parts = rollups.split(cur.start, cur.end, covered)
     result = {}
-    cond = Q()
     if parts.has_days:
-        days = Q(created_at__gte=rollups.day_start(parts.first),
-                 created_at__lt=rollups.day_start(parts.last + timedelta(days=1)))
-        cond |= days & Q(status__in=_LIVE_STATUSES)
-        totals = _country(DailyOrderRollup.objects.filter(rollups.day_q(parts)), f).aggregate(
-            paid=Sum('paid', default=0), declined=Sum('declined', default=0), oos=Sum('oos', default=0))
-        result = {Order.Status.DELIVERED: totals['paid'], Order.Status.PAYMENT_FAILED: totals['declined'],
-                  Order.Status.OUT_OF_STOCK: totals['oos']}
-    raw = rollups.raw_q(parts, 'created_at')
-    aggs = {'n': Count('pk')}
-    if raw:
-        cond |= raw
-        aggs['raw'] = Count('pk', filter=raw)
-    for r in _country(Order.objects.filter(cond), f).values('status').annotate(**aggs).order_by():
-        status, live = r['status'], r['n'] - r.get('raw', 0)
-        if live and status in PAID_STATUSES:
-            result[Order.Status.DELIVERED] -= live  # rollup days: paid but not delivered (yet)
-        result[status] = result.get(status, 0) + r['n']
+        for r in (_country(DailyStatusRollup.objects.filter(rollups.day_q(parts)), f)
+                  .values('status').annotate(n=Sum('orders')).order_by()):
+            result[r['status']] = result.get(r['status'], 0) + r['n']
+    if parts.raw:
+        for r in (_country(Order.objects.filter(rollups.raw_q(parts, 'created_at')), f)
+                  .values('status').annotate(n=Count('pk')).order_by()):
+            result[r['status']] = result.get(r['status'], 0) + r['n']
     return {status: n for status, n in result.items() if n}
 
 

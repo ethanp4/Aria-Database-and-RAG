@@ -19,7 +19,7 @@ from . import business, pricing, queries as q, rollups
 from .common import PAID_STATUSES
 from .filters import Filters
 from .models import (DailyCustomerRollup, DailyOrderRollup, DailyProductRollup, DailyShippingRollup,
-                     RollupState)
+                     DailyStatusRollup, RollupState)
 
 ADDRESSES = {'CA': ('BC', 'ON'), 'US': ('WA', 'CA')}
 # Frozen clock for the fixture tests: data, refresh ("never today") and the assertions all agree on
@@ -154,7 +154,8 @@ class RollupEqualsRawTests(RollupFixture):
         state = RollupState.objects.get()
         self.assertEqual(state.last_day, timezone.localdate() - timedelta(days=1))
         self.assertEqual(state.first_day, timezone.localdate() - timedelta(days=78))
-        for model in (DailyOrderRollup, DailyProductRollup, DailyShippingRollup, DailyCustomerRollup):
+        for model in (DailyOrderRollup, DailyProductRollup, DailyShippingRollup, DailyCustomerRollup,
+                      DailyStatusRollup):
             self.assertFalse(model.objects.filter(day__gte=timezone.localdate()).exists(), model)
             self.assertTrue(model.objects.exists(), model)
 
@@ -239,6 +240,57 @@ class RollupEqualsRawTests(RollupFixture):
                 with self.subTest(params=params, tab=build.__name__):
                     raw, rolled = self.both(lambda f, build=build: build(business.apply_comparison_coverage(f)), params)
                     self.assertEqual(raw, rolled)
+
+    def test_pipeline_counts_read_old_days_from_the_status_rollup(self):
+        """Review fix 2: in production shipped orders stay SHIPPED (nothing records delivery), so the
+        pipeline can't count "moving" statuses live over the period. Days before the last
+        STATUS_LIVE_DAYS come from the status rollup; only those recent days read orders."""
+        Order.objects.filter(status=Order.Status.DELIVERED).update(status=Order.Status.SHIPPED)  # SHIPPED-dominant
+        call_command('refresh_analytics_rollups', verbosity=0)   # the last 90 days are re-checked
+        cutoff = rollups.day_start(timezone.localdate() - timedelta(days=rollups.STATUS_LIVE_DAYS))
+        for params in self.cases():
+            with self.subTest(params=params):
+                raw, rolled = self.both(q.orders_by_status, params)
+                self.assertEqual(raw, rolled)
+                self.assertNotIn(Order.Status.DELIVERED, rolled)
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as ctx:
+            q.orders_by_status(self.filters(period='12m'))
+        on_orders = [x['sql'] for x in ctx.captured_queries if 'FROM "orders"' in x['sql']]
+        self.assertEqual(len(on_orders), 1)
+        self.assertIn(f'"orders"."created_at" >= \'{cutoff.isoformat()}\'', on_orders[0])
+
+    def test_pipeline_staleness_bound(self):
+        """Status changes: within STATUS_LIVE_DAYS exact at once; older, within STATUS_RECHECK_DAYS,
+        exact after the next daily refresh; older than that, only after --rebuild."""
+        def counts():
+            return self.both(q.orders_by_status, {'period': '12m'})
+
+        def move(days_ago):
+            order = (Order.objects.filter(status=Order.Status.CONFIRMED,
+                                          created_at__lt=rollups.day_start(timezone.localdate() - timedelta(days=days_ago - 1)),
+                                          created_at__gte=rollups.day_start(timezone.localdate() - timedelta(days=days_ago)))
+                     .first())
+            self.assertIsNotNone(order, days_ago)
+            Order.objects.filter(pk=order.pk).update(status=Order.Status.SHIPPED)
+        move(3)
+        raw, rolled = counts()
+        self.assertEqual(raw, rolled)
+        move(9)
+        raw, rolled = counts()
+        self.assertEqual(rolled[Order.Status.SHIPPED] + 1, raw[Order.Status.SHIPPED])
+        call_command('refresh_analytics_rollups', verbosity=0)
+        raw, rolled = counts()
+        self.assertEqual(raw, rolled)
+        with mock.patch.object(rollups, 'STATUS_RECHECK_DAYS', 5):
+            move(9)
+            call_command('refresh_analytics_rollups', verbosity=0)
+            raw, rolled = counts()
+            self.assertEqual(rolled[Order.Status.SHIPPED] + 1, raw[Order.Status.SHIPPED])
+        call_command('refresh_analytics_rollups', '--rebuild', verbosity=0)
+        raw, rolled = counts()
+        self.assertEqual(raw, rolled)
 
     def test_operations_and_overview_query_counts_are_fixed(self):
         # operations: coverage, status (rollup + live/raw), shipping (2 rollup + 3 raw), waiting queue;
@@ -464,6 +516,80 @@ class ComparisonWindowTests(TestCase):
                 self.assertEqual((orders['value'], orders['delta']['dir']), (1, 'flat'))
                 net = next(k for k in business.overview(f)['kpis'] if k['label'] == 'Net revenue')
                 self.assertEqual(net['delta']['dir'], 'flat')
+
+
+class PeriodStartsAtMidnightTests(TestCase):
+    """Review fix 6: at exactly 00:00 on a period's first day the current window is empty; every tab
+    still builds, from the rollups and raw."""
+
+    def test_every_tab_builds_at_midnight_on_new_years_day(self):
+        now = timezone.make_aware(datetime(2027, 1, 1))
+        category = Category.objects.create(name='M fins')
+        fins = Product.objects.create(sku='M-FIN', name='M fins', category=category, unit_price=Decimal('100.00'),
+                                      cost=Decimal('60.00'), stock_quantity=9)
+        buyer = Account.objects.create(username='midnight', password_hash='x')
+        make_order(1, [(fins, 1)], 'CA', 'BC', Order.Status.CONFIRMED, now - timedelta(days=3), buyer)
+        with mock.patch('django.utils.timezone.now', return_value=now):
+            call_command('refresh_analytics_rollups', '--rebuild', '--no-warm', verbosity=0)
+            for flag in (True, False):
+                for period in ('ytd', 'qtd', '30d', '12m'):
+                    with self.subTest(rollups=flag, period=period), override_settings(ARIA_ANALYTICS_ROLLUPS=flag):
+                        f = Filters.from_query({'period': period}, now=now)
+                        if period in ('ytd', 'qtd'):
+                            self.assertEqual(q.customers(f), {'active': 0, 'repeat': 0, 'new': 0})
+                        for build in (business.overview, business.sales, business.refunds, business.products,
+                                      business.operations, pricing.pricing):
+                            build(business.apply_comparison_coverage(Filters.from_query({'period': period}, now=now)))
+
+
+class OverlappingWindowTests(TestCase):
+    """Review fix 1: with compare=prev the comparison and the last-year window can overlap (YTD from
+    mid-year; 12 months when a Feb 29 is within two years, where "365 days back" and "a year back"
+    differ by a day). Each window's per-day figures are computed on their own: a day that is whole
+    in one window and partial in another counts fully in the first and only up to the end in the
+    second, from the rollups and raw alike."""
+
+    CASES = [('ytd', datetime(2026, 9, 20, 15, 30)), ('12m', datetime(2028, 3, 10, 15, 30))]
+
+    def check(self, period, naive_now):
+        now = timezone.make_aware(naive_now)
+        category = Category.objects.create(name=f'O {period}')
+        fins = Product.objects.create(sku=f'O-{period}', name='O fins', category=category,
+                                      unit_price=Decimal('100.00'), cost=Decimal('60.00'), stock_quantity=99)
+        f = Filters.from_query({'period': period, 'compare': 'prev'}, now=now)
+        windows = [f.current, f.requested_comparison, f.last_year]
+        cmp, ly = windows[1], windows[2]
+        self.assertLess(max(cmp.start, ly.start), min(cmp.end, ly.end))   # they do overlap
+        n = 0
+        for w in windows:
+            for edge in (w.start, w.end - timedelta(microseconds=1)):
+                day = timezone.localtime(edge).replace(hour=0, minute=0, second=0, microsecond=0)
+                for hour in (1, 10, 18, 23):
+                    created = day + timedelta(hours=hour)
+                    if created < now:
+                        n += 1
+                        make_order(1000 + n, [(fins, 1)], 'CA', 'BC', Order.Status.CONFIRMED, created)
+        with mock.patch('django.utils.timezone.now', return_value=now):
+            call_command('refresh_analytics_rollups', '--rebuild', '--no-warm', verbosity=0)
+        self.assertEqual(RollupState.objects.get().last_day, timezone.localdate(now) - timedelta(days=1))
+        results = {}
+        for flag in (True, False):
+            with override_settings(ARIA_ANALYTICS_ROLLUPS=flag):
+                f = Filters.from_query({'period': period, 'compare': 'prev'}, now=now)
+                per_window = q.orders_by_day(f, windows)
+                for w, by_day in zip(windows, per_window, strict=True):
+                    expected = Order.objects.filter(created_at__gte=w.start, created_at__lt=w.end).count()
+                    self.assertEqual(sum(r['paid'] for r in by_day.values()), expected, (flag, w))
+                with mock.patch('django.utils.timezone.now', return_value=now):
+                    results[flag] = (business.overview(business.apply_comparison_coverage(f)),
+                                     business.sales(business.apply_comparison_coverage(f)))
+        self.assertEqual(results[True], results[False])
+
+    def test_ytd_in_september(self):
+        self.check(*self.CASES[0])
+
+    def test_twelve_months_across_a_leap_day(self):
+        self.check(*self.CASES[1])
 
 
 class HistogramMedianTests(TestCase):

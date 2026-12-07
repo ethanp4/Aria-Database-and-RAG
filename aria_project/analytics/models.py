@@ -57,7 +57,9 @@ class DailyShippingRollup(models.Model):
     class Meta:
         db_table = 'analytics_daily_shipping'
         # no unique key: a deleted carrier turns its rows into "no carrier" rows (as on the orders)
-        indexes = [models.Index(fields=['day'], name='analytics_daily_shipping_day')]
+        indexes = [models.Index(fields=['day'], name='analytics_daily_shipping_day'),
+                   # deleting a carrier sets its rows to NULL: find them without a scan
+                   models.Index(fields=['carrier'], name='analytics_daily_shipping_carr')]
 
 
 class DailyCustomerRollup(models.Model):
@@ -74,6 +76,25 @@ class DailyCustomerRollup(models.Model):
         db_table = 'analytics_daily_customers'
         constraints = [
             models.UniqueConstraint(fields=['day', 'ship_country', 'account'], name='analytics_daily_customers_key'),
+        ]
+        # deleting an account cascades to its rows: find them without a scan
+        indexes = [models.Index(fields=['account'], name='analytics_daily_customers_acct')]
+
+
+class DailyStatusRollup(models.Model):
+    """Orders created per day x ship country x status, as of the last refresh. Statuses keep moving
+    after the day is over (confirmed -> shipped -> refunded), so the refresh re-counts the last
+    STATUS_RECHECK_DAYS days every run and the tabs read the last STATUS_LIVE_DAYS days live
+    (analytics/rollups.py)."""
+    day = models.DateField()
+    ship_country = models.CharField(max_length=2)
+    status = models.CharField(max_length=20)
+    orders = models.IntegerField(default=0)
+
+    class Meta:
+        db_table = 'analytics_daily_status'
+        constraints = [
+            models.UniqueConstraint(fields=['day', 'ship_country', 'status'], name='analytics_daily_status_key'),
         ]
 
 
