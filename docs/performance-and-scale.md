@@ -1,0 +1,337 @@
+# Performance and scale
+
+How Aria was load and stress tested against the target of **1,000,000 transactions per month**, what
+was slow, what was changed, and how to size production. All measurements were taken on one laptop
+(below) against the full synthetic seed (`seed_business`, docs/seed-data.md). ALL DATA IS SYNTHETIC.
+
+**Short version.** One 2-vCPU app container with the default 2 gunicorn processes x 4 threads served
+the expected peak (about 4 checkouts/s plus 20x that in browsing, ~113 requests/s) for 5 minutes at
+p50 190 ms / p95 480 ms with no errors, using about 0.2 of a CPU core on Postgres. Before this work
+the same container could not keep up (88 req/s served, p50 1.4 s, p95 2.4 s). The app tier, not the
+database, is the limit: it is CPU bound on Django template rendering. For production: 2 replicas of
+2 vCPU (autoscale to 4) and Neon autoscaling 1-4 CU, with the daily analytics rollup job scheduled.
+The step-up stress and 10-minute soak runs did not complete in this round (section 6). Details and
+caveats below.
+
+## 1. Target in numbers
+
+| | Average | Peak (x10) |
+|---|---|---|
+| Transactions (checkouts) | 1,000,000 / month = 0.39/s | ~4/s sustained |
+| Storefront pages (~20x checkouts) | ~8/s | ~80/s |
+| All requests in the load mix | ~10/s | ~106-113/s |
+| Orders stored | 12M / year | |
+
+Today the business does ~10,000 orders/month, so the target is 100x current volume.
+
+## 2. Environment and method
+
+**Hardware (one laptop; everything ran on it at once).** Intel Core i7-12700H (14 cores: 6 performance +
+8 efficiency, 20 threads), 15.7 GB RAM, NVMe SSD (Micron 2450), Windows 11 with Docker Desktop on WSL2
+(Docker sees 20 CPUs and 7.6 GB). Postgres 18 + pgvector (`pgvector/pgvector:pg18-trixie`) with stock
+settings: `shared_buffers` 128 MB, `work_mem` 4 MB, `max_connections` 100.
+
+**Data.** A copy of the seed database (`CREATE DATABASE aria_load TEMPLATE aria_seed`), reset between
+the main runs: 60k customers, 350 staff, 149 products, 120k orders over 12 months (211k order lines,
+120k payments, 210k inventory movements), 4.9k refunds. 257 MB on disk. The test writes real orders
+into the copy, never into the demo dataset.
+
+**System under test.** The production image and settings: gunicorn (`gunicorn.conf.py`, gthread),
+`DJANGO_DEBUG=false`, `DatabaseCache`, WhiteNoise static files, `ARIA_ALLOW_FAKE_GATEWAY=true` (test
+cards), `ARIA_HTTPS=false` because the test speaks plain HTTP on localhost. The container is capped at
+**2 CPUs and 3 GB** (`docker run --cpus 2`) to model one production replica. Database on the same
+Docker network. How to reproduce: `loadtest/README.md`.
+
+**Load generator.** Locust 2.46 on the host (not in the app image), `loadtest/locustfile.py`.
+User classes and their pace (constant throughput, so N users give a fixed request rate):
+
+| Class | Weight | Pace | Does |
+|---|---|---|---|
+| Browser | 80 | 1 page/s | home, category, search (incl. a no-match search), product |
+| Buyer | 40 | 1 checkout / 10 s | product, add to cart, checkout page, review (`action=update`), place order with the approving test card |
+| Customer | 10 | 1 page / 2 s | sign in once, order history, order detail, browse |
+| Staff | 8 | 1 page / 3 s | sign in once, refund queue (filters, risk sort, search, page 2), refund detail, staff order list + search + detail, console |
+| Admin | 2 | 1 page / 10 s | sign in once, analytics tabs and periods (mostly the cached default) |
+
+140 users = ~4 checkouts/s + ~80 storefront pages/s = the peak above. Rate limits stay at their
+production values: only failed sign-ins count, and the test signs in correctly.
+
+**Monitoring.** `docker stats` for the app and database containers and `pg_stat_activity` (connections,
+active queries), sampled every 2 s. EXPLAIN (ANALYZE, BUFFERS) for queries, cProfile for the app tier.
+
+**Runs.** (a) baseline: 140 users for 5 minutes; (b) step-up stress: `loadtest/stepload.py` starts at 70
+users and adds 35 users (~1 checkout/s) every 60 s until the rolling p95 passes 2 s or a step's error
+rate passes 1 %; (c) soak: 140 users for 10 minutes ((b) and (c) did not complete, section 6). Tuning
+comparisons ran 2 minutes each.
+
+## 3. Database: query plans and indexes
+
+EXPLAIN (ANALYZE, BUFFERS) of every query each hot page runs, on the 120k-order copy, warm cache. Times
+are the sum over the page's queries.
+
+| Page | Before | After | Change |
+|---|---|---|---|
+| Home, browse (category / search), product, cart | 0.2-25 ms | same | already indexed; the home page's 25 ms is the popular-products query, cached 30 min |
+| Customer order history / detail | 1.4 / 0.5 ms | same | |
+| Staff order list (page 1 / page 10) | 2.8 / 7.0 ms | same | |
+| Staff order search by customer name | 290 ms | 15 ms | trigram indexes, conditions on `orders` itself (below) |
+| Staff order search by email | 632 ms | 0.9 ms | |
+| Staff order search, no match | 609 ms | 0.7 ms | |
+| Refund queue (page 1 / page 5) | 3.2 / 4.5 ms | same | |
+| Refund queue sorted by risk | 40-375 ms (parallel seq scan of orders) | 0.5 ms | sort indexes |
+| Refund queue search / no match | 97 / 94 ms | 13 / 4 ms | indexed subqueries instead of joins |
+| Admin dashboard | 172 ms | 117 ms | inventory movements newest-first index |
+| Analytics overview, cold (QTD / YTD / 12 months) | 1,049 / 1,439 / 1,732 ms | 57 / 195 / 221 ms | daily rollups (section 4) |
+| Analytics sales, cold (YTD / 12 months) | 2,099 / 1,835 ms | 146 / 135 ms | rollups; the 12-month product query spilled a 25 MB sort to disk |
+| Analytics products / refunds, cold (12 months) | 188 / 68 ms | 35 / 20 ms | |
+| Analytics pricing, cold (12 months) | 224 ms | 173 ms | |
+| Analytics operations, cold (YTD / 12 months) | 781 / 986 ms | unchanged (noise 0.8-1.3 s) | not rolled up (section 9) |
+| Policy chatbot retrieval (pgvector + full text) | 11-30 ms end to end, 2-3 ms SQL | | 82 chunks; no ANN index needed yet |
+
+**Indexes added** (all in migrations; the big tables with `AddIndexConcurrently` in non-atomic
+migrations so they don't lock writes; `pg_trgm` via `TrigramExtension`, `IF NOT EXISTS`):
+
+| Index | Size at 120k orders | For |
+|---|---|---|
+| `idx_orders_email_trgm`, `idx_orders_name_trgm` (GIN trigram on `UPPER(contact_email / contact_name)`) | 9.7 / 5.1 MB | staff order search (`icontains` compiles to `UPPER(..) LIKE UPPER(..)`, so the index is on `UPPER`) |
+| `idx_profiles_first_trgm`, `_last_trgm`, `_email_trgm` | 1.0 / 1.2 / 4.3 MB | refund queue and staff search by customer name/email |
+| `idx_refunds_risk_sort` (risk desc, created, id), `idx_refunds_amount_sort` | 0.2 MB | refund queue sorts |
+| `idx_refunds_open_risk` (partial, `WHERE status = 'requested'`) | 16 kB | the open queue sorted by risk |
+| `idx_inv_movements_created` | 6.5 MB | admin dashboard "recent stock changes" |
+
+**Dropped:** `idx_order_items_product` had 0 scans in `pg_stat_user_indexes` after all runs; the
+`(product, -order)` index covers every product lookup.
+
+**Search rewrite.** The staff order search was one `OR` across `orders`, `accounts` and `profiles`
+joins, which Postgres can only answer by reading every order. It now matches the order's own contact
+name/email (trigram index) or an account id list resolved first from username / profile name (capped at
+2,000 accounts, above which it falls back to a subquery). The refund queue search uses indexed
+subqueries the same way. Both query shapes are covered by tests.
+
+**N+1 check.** Every list page has an `assertNumQueries` test; none grew with rows. One per-request
+query was removed: the profile context processor no longer queries for guests (0 queries without a
+session, 1 when signed in).
+
+## 4. Analytics at scale: daily rollups
+
+The analytics tabs are cached for 10 minutes, but a cache miss (first view of a period, any filter
+change) aggregated every order line in range. At 120k orders the 12-month sales tab took ~2 s; the
+work grows with order count, so at 1M orders/month (12M rows a year) the same query would take on
+the order of **3 minutes** (100x, before any spill-to-disk penalty). The brief's threshold was 2 s.
+
+`analytics_daily_orders` (day x ship country x region: paid orders, revenue, collected, declined,
+out-of-stock attempts) and `analytics_daily_products` (day x ship country x product: units, revenue)
+hold one row per combination per day. They grow with days x regions x products, **not with orders**:
+16,935 + 79,537 rows (2.4 + 11 MB) for 12 months, and about the same at 100x the orders. Long-range
+tab queries read whole days from the rollups; today, partial days at the range edges, and any day the
+rollups don't cover are read raw, so a missed refresh makes a tab slower, never wrong. Cold tab builds
+at 120k orders (whole tab, all queries, Python included):
+
+| Tab, 12 months | Raw | Rollups |
+|---|---|---|
+| Overview | 330 ms | 147 ms |
+| Sales | 310 ms | 139 ms |
+| Products | 126 ms | 55 ms |
+| Pricing | 156 ms | 169 ms |
+| Refunds | 104 ms | 47 ms |
+
+(The "raw" column already includes the query rewrite that stopped the 25 MB sort spill; the original
+code took 1.7-2.1 s for overview/sales.) With rollups the order-count-dependent part of these tabs is
+gone except the customer counts (section 9).
+
+Tests (`analytics/test_rollups.py`) build every tab and query both ways on a fixture with orders across
+80 days, both countries, every status and orders at day boundaries, and require identical results;
+they also cover refresh idempotency, a late change being picked up, stale and partial coverage, and
+the never-built case. A deliberate bug (rolling up today) makes them fail.
+
+### Scheduling the rollups
+
+`python manage.py refresh_analytics_rollups` recomputes the last 3 complete days plus any gap since the
+last run, in one transaction (~2.5 s at this volume). `--rebuild` recomputes everything (~10 s at 120k
+orders; minutes at 12M, so run it once at the first deploy and after a restore). Run it daily shortly
+after midnight site time, against the **direct** (non-pooled) Neon host like migrations:
+
+- **Azure Container Apps:** a scheduled job from the same image,
+  `az containerapp job create -g $RG -n aria-rollups --environment $ENV --trigger-type Schedule
+  --cron-expression "15 5 * * *" --image <image> --command "python" --args "manage.py"
+  "refresh_analytics_rollups" --env-vars DATABASE_URL=secretref:database-url-direct ...`
+  (cron is UTC: `15 5 * * *` is 00:15 in Toronto in winter; a few minutes either way doesn't matter
+  because the refresh covers 3 days).
+- **Render:** a Cron Job service with the same image and command.
+- **Any host:** `15 0 * * * cd /app && python manage.py refresh_analytics_rollups`.
+
+`ARIA_ANALYTICS_ROLLUPS=false` switches the tabs back to raw queries (e.g. while investigating a
+mismatch).
+
+## 5. Concurrency under stress
+
+Automated tests with real threads and real transactions (TransactionTestCase):
+
+| Scenario | Result |
+|---|---|
+| 50 parallel checkouts for a product with 5 units (`orders/tests/test_place_order.py`) | exactly 5 confirmed, 45 clean out-of-stock, stock 0, 5 SALE inventory movements, 5 captures; no charge for the 45 |
+| 20 parallel duplicate refund requests, different idempotency keys, same items (`refunds/test_concurrency.py`) | 1 refund + 19 duplicate-refund flags |
+| 10 parallel approvals of the same refund version | 1 succeeds, 9 get the stale-version error |
+
+In the load test itself, ~4 checkouts/s against products with stock never produced a double order, a
+confirmed order without payment, or a negative stock level.
+
+## 6. Load test results
+
+### Baseline at peak, before vs after (140 users, 5 minutes, one 2-vCPU replica, 2 processes x 4 threads)
+
+"Before" is the code at the start of this work (and `max_requests` 2000); "after" has every change in
+this document. Latency in ms.
+
+| Endpoint | Before req/s | Before p50 / p95 / p99 (ms) | After req/s | After p50 / p95 / p99 (ms) | Errors after |
+|---|---|---|---|---|---|
+| `GET /` | 10.7 | 1400 / 1800 / 2000 | 15.2 | 210 / 470 / 570 | 0 |
+| `GET /analytics/` | <0.1 | 230 / 2500 / 2500 | <0.1 | 370 / 640 / 640 | 0 |
+| `GET /analytics/operations/` | <0.1 | 140 / 1900 / 1900 | <0.1 | 440 / 1300 / 1300 | 0 |
+| `GET /analytics/pricing/` | <0.1 | 42 / 310 / 310 | <0.1 | 210 / 500 / 500 | 0 |
+| `GET /analytics/products/` | <0.1 | 70 / 3100 / 3100 | <0.1 | 330 / 490 / 490 | 0 |
+| `GET /analytics/refunds/` | <0.1 | 160 / 1800 / 1800 | <0.1 | 260 / 590 / 590 | 0 |
+| `GET /analytics/sales/` | <0.1 | 150 / 3300 / 3300 | <0.1 | 210 / 690 / 690 | 0 |
+| `GET /browse/?category=[id]` | 15.8 | 1500 / 1800 / 2100 | 22.1 | 240 / 490 / 600 | 0 |
+| `GET /browse/?q=[text]` | 7.2 | 1400 / 1800 / 2100 | 10.2 | 230 / 490 / 610 | 0 |
+| `POST /cart/add/[id]/` | 3.7 | 2600 / 3400 / 3600 | 3.9 | 290 / 590 / 700 | 0 |
+| `GET /cart/checkout/ GET` | 3.7 | 1300 / 1800 / 2000 | 3.9 | 31 / 62 / 180 | 0 |
+| `POST /cart/checkout/ place` | 3.6 | 2700 / 3400 / 3600 | 3.9 | 65 / 130 / 610 | 0 |
+| `POST /cart/checkout/ review` | 3.7 | 1300 / 1700 / 1900 | 3.9 | 29 / 57 / 88 | 0 |
+| `GET /console/` | 0.3 | 1500 / 1800 / 2500 | 0.3 | 200 / 470 / 580 | 0 |
+| `GET /login/ GET` | 0.1 | 200 / 460 / 460 | 0.1 | 260 / 540 / 540 | 0 |
+| `POST /login/ POST` | 0.1 | 290 / 530 / 530 | 0.1 | 280 / 350 / 350 | 0 |
+| `GET /orders/` | 2.5 | 1400 / 1800 / 2100 | 3.1 | 230 / 480 / 590 | 0 |
+| `GET /orders/[id]/` | 2.5 | 1400 / 1800 / 2000 | 3.1 | 260 / 500 / 590 | 0 |
+| `GET /products/[id]/` | 25.5 | 1400 / 1700 / 2000 | 34.6 | 210 / 460 / 570 | 0 |
+| `GET /staff/orders/?[filters]` | 0.8 | 1500 / 1900 / 2400 | 0.8 | 280 / 560 / 640 | 0 |
+| `GET /staff/orders/[id]/` | 0.8 | 1500 / 1800 / 2000 | 0.8 | 240 / 510 / 620 | 0 |
+| `GET /staff/refunds/?[filters]` | 1.3 | 1500 / 1800 / 2100 | 1.4 | 220 / 540 / 610 | 0 |
+| `GET /staff/refunds/[id]/` | 1.3 | 1400 / 1800 / 2100 | 1.4 | 240 / 540 / 620 | 0 |
+| All requests | 87.6 | 1400 / 2400 / 3200 | 112.8 | 190 / 480 / 600 | 0 |
+
+| | Before | After |
+|---|---|---|
+| Requests/s | 87.6 | 112.8 (all offered load served) |
+| Checkouts confirmed/s | 3.64 | 3.87 (1,160 confirmed, 0 sold out) |
+| Errors | 0 | 0 |
+| App container CPU (of 200 %) | avg 109 %, max 201 % | avg 133 %, max 178 % |
+| Postgres CPU (100 % = one core) | avg 25 %, max 58 % | avg 20 %, max 33 % |
+| DB connections (max / active avg) | 10 / 0.3 | 9 / 0.2 |
+
+Before, the replica was saturated: it could not keep up with the offered load (87.6 of ~106 req/s), so
+every request queued (p50 1.4 s on pages that take ~30-70 ms alone). The database was nearly idle: the
+app tier is the bottleneck.
+
+### Tuning (140 users, 2 minutes each, same code)
+
+| Container CPUs | Processes x threads | Other | Req/s | p50 / p95 / p99 (ms) | App CPU avg |
+|---|---|---|---|---|---|
+| 2 | 2 x 4 | max_requests 2000 | 91.8 | 910 / 1,700 / 3,000 | 118 % |
+| 2 | 4 x 2 | max_requests 2000 | 48.0 | 2,300 / 5,000 / 7,200 | 183 % |
+| 2 | 4 x 4 | max_requests 2000 | 39.0 | 3,000 / 6,200 / 8,500 | 192 % |
+| 2 | 2 x 4 | max_requests 20000, keepalive 5 | **105.8** | **180 / 440 / 620** | 138 % |
+| 2 | 2 x 4 | max_requests 20000, keepalive 0 | 105.0 | 220 / 740 / 960 | 160 % |
+| 4 | 2 x 4 | max_requests 2000 | 92.5 | 1,100 / 1,600 / 2,700 | 90 % |
+| 4 | 4 x 4 | max_requests 2000 | 106.0 | 95 / 260 / 420 | 110 % |
+
+What the numbers say:
+- **More processes than CPUs hurts.** On 2 CPUs, 4 processes were twice as slow as 2: they compete for
+  the same cores and each pays its own cache warm-up. Keep `WEB_CONCURRENCY` at about the container's
+  vCPU count; threads (4) cover the I/O waits.
+- **Worker recycling was the hidden cost.** `max_requests = 2000` restarted each process every 20-40 s
+  at this load (a per-process CPU sample showed the busy worker being replaced mid-run). Each restart
+  re-imports Django and starts with cold template and query caches. Raising it to 20,000 (still a
+  restart every few minutes at peak, hours when quiet) was the single biggest win:
+  p95 1.7 s -> 0.44 s, full load served. It is now the default (`GUNICORN_MAX_REQUESTS`).
+- **Keep-alive stays on (5 s).** Closing connections after every response spread work more evenly but
+  cost more CPU per request and a worse tail. It is configurable (`GUNICORN_KEEPALIVE`) for platforms
+  whose proxy holds few long-lived connections.
+- **Twice the CPUs** with 4 processes gave p95 260 ms: the app tier scales with vCPUs, so scaling out
+  replicas (or up to 4 vCPU) is the lever, not the database.
+- `DB_CONN_MAX_AGE` 60 (unchanged): never more than 16 connections, almost all idle; persistent
+  connections save a TLS handshake per request against Neon. Cache TTLs (analytics 10 min, workload 60 s,
+  popular products 30 min) were not the limiting factor and stay.
+
+### Step-up stress and soak: not completed in this round
+
+Both runs were started after the tuned baseline but were stopped by the host when the laptop ran low on
+memory (Locust, Postgres, the app container, the dev stack and a local LLM container shared 15.7 GB), so
+there is **no measured breaking point or soak result** yet. Run them with the commands in
+`loadtest/README.md` (`stepload.py` stops by itself at p95 > 2 s or > 1 % errors) on a machine with more
+free memory, or on the staging platform.
+
+What the measurements so far do support, as an estimate only:
+- The tuned 2-vCPU replica served 113 req/s at an average of 133 % of its 200 % CPU, so CPU-bound
+  capacity is roughly 150-170 req/s (about 5-6 checkouts/s with the same mix) before latency climbs
+  sharply. Untuned, it saturated at ~88-92 req/s.
+- No errors at all in the baseline and tuning runs (one failed sign-in in two runs came from a stray
+  `staff` username in the input file, since removed).
+- Five minutes at peak showed no growth in latency or memory (app container ~230-280 MB of 3 GB). A
+  10-minute soak is still owed; worker recycling (`max_requests`) bounds any slow leak.
+
+## 7. Where the time goes
+
+- **App CPU, mostly template rendering.** cProfile of a storefront page: ~39 ms of CPU under the profiler, most of it in the
+  Django template engine (base template, navigation, ~50 `{% url %}` tags per page). Database time per
+  storefront page is 1-3 ms. This is why the app container saturates long before Postgres.
+- **Python threads share one core per process** (GIL): 4 threads in a process help with I/O waits (DB,
+  cache) but not with rendering, so throughput per replica is ~50 req/s per vCPU on this mix.
+- **Checkout is the heaviest write path** (row locks on the products in the cart, inventory movement,
+  payment row, order confirmation, email) and stays at ~2-3x a page's latency, as expected.
+- **Postgres** used about a quarter of one core at peak, with at most 2 active queries at a time.
+
+## 8. Sizing for 1,000,000 transactions per month
+
+From the tuned measurements: one 2-vCPU replica serves peak (~113 req/s) at ~65 % of its CPU; the
+database needs well under one core for this traffic.
+
+| Component | Recommendation | Why |
+|---|---|---|
+| App replicas | **2 x (2 vCPU, 4 GiB)**, autoscale on CPU/concurrent requests to 4 | 1 replica carries peak with ~30 % headroom; the second is for redundancy, deploys and bursts; 4 covers ~2x peak. 4 GiB because each process holds the embedding model (~100-200 MB) |
+| Gunicorn | `WEB_CONCURRENCY` = vCPUs (2), `GUNICORN_THREADS=4`, `GUNICORN_MAX_REQUESTS=20000` (default) | section 6 |
+| Neon | Launch/Scale plan, **autoscaling 1-4 CU, scale-to-zero off**, pooled connection string for the app | ~0.25 core at peak here; 1 CU (~4 GB RAM) keeps the hot indexes in memory today. At 12M orders/year the database grows ~25 GB/year (100x the 257 MB seed incl. indexes) and analytics/staff search need more cache: plan for 2 CU baseline after the first year |
+| Connections | ~8 per replica (2 x 4) through Neon's pooler; 4 replicas = 32 | far below pooler limits |
+| Read replica | not needed yet | the database is not the bottleneck; consider one for analytics/CSV export once the operations/customers tabs (below) grow |
+| Redis | not needed yet | `DatabaseCache` adds a few ms per request; move to Redis if cache reads show up in profiles or rate limits must be exact (docs/deploy.md) |
+| Scheduled job | `refresh_analytics_rollups` daily | section 4 |
+
+Rough cost at that size: 2 always-on 2-vCPU replicas on Azure Container Apps or two Render 2-CPU
+instances plus Neon at 1-2 CU around the clock; check current pricing (docs/deploy.md section 7).
+
+## 9. What remains
+
+- **Operations tab** (delivery-time medians per carrier) and the **customer counts** on overview/sales are
+  still computed from raw rows: ~0.8-1.3 s and ~0.15 s cold at 120k orders, so roughly 80-130 s and
+  ~15 s at 12M rows a year. They are cached for 10 minutes, but a cold 12-month view would time out.
+  Next step: extend the rollups (per-day delivery-time histogram per carrier; daily distinct-customer
+  sets or HyperLogLog-style approximation), or warm the cache nightly from the same job.
+- **Very broad staff searches** (a term matching most rows, e.g. `example.test`) still take ~0.6 s at
+  120k orders because the trigram index returns most of the table. Add a `statement_timeout` for the
+  search queries and a minimum search length.
+- **Redundant foreign-key indexes**: `order_items_product_id` and `orders_account_id` are covered by
+  composite indexes; dropping them saves write time and space but needs a migration that removes Django's
+  automatic FK index (`db_index=False`). Left for a later migration.
+- **Template rendering** is the main per-request cost: cached template fragments for navigation and
+  category menus, or fewer `{% url %}` calls in the base template, would raise throughput per vCPU.
+- **Partitioning** `orders` / `order_items` by month becomes worthwhile beyond a few years of data at
+  this volume (retention: order status 7 years).
+
+## 10. Laptop vs production: what these numbers do and don't say
+
+- **Network latency is missing.** The app and Postgres were on the same Docker network (<0.1 ms per
+  query). Neon in the same region adds ~1-3 ms per query, and pages run 5-20 queries: expect +20-60 ms
+  per page and more for checkout, at the same CPU cost. Keep the app in the same region as Neon.
+- **Neon is not this Postgres.** Its storage is remote (page reads on a cache miss are slower than a
+  local NVMe), compute sizes are fixed RAM/CPU steps, and a scaled-to-zero database takes ~0.5 s to wake.
+- **One machine ran everything.** Locust, Postgres and the app shared the laptop's CPUs and memory, and
+  the laptop's hybrid cores are faster per thread than typical cloud vCPUs. A cloud vCPU may deliver
+  noticeably less than the ~50 req/s per vCPU measured here: confirm the per-replica number on the real
+  platform with the same locustfile (against a staging database, never production data) before the
+  first big sale.
+- **The seed is one year at 10k orders/month.** Query plans at 12M rows were extrapolated, not
+  measured; the rollups remove the parts that grow with orders, but plans can change at 100x the data.
+- **External services were stubbed.** FakeGateway answers instantly; a real gateway adds 300-1,500 ms
+  to checkout (threads wait on I/O, so more threads or async payment confirmation may be needed).
+  Emails used the console backend. The chatbot (LLM calls) was not part of the load mix; its own limits
+  are one open stream per account and per-account rate limits.
