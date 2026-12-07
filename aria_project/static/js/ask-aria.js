@@ -661,8 +661,19 @@
           view.focus();
           return;
         }
-        undo.disabled = false;
-        setStatus('Couldn’t undo. Open your cart to remove the item.');
+        // any other failure: the Undo window is gone (its timer stopped), so drop the Undo
+        // button instead of leaving a frozen countdown that may fail again
+        var failed = panelIn(li);
+        heading(failed, 'Cart unchanged', 'Couldn’t undo', 'The item is still in your cart');
+        var reason = error && error.body && error.body.error;  // the server's message, if any
+        failed.appendChild(card(result.name, ['Aria couldn’t remove it' + (reason ? ': ' + reason : '.')
+          + ' Open your cart to remove it.'], 'error'));
+        var row3 = actions(failed);
+        var cart = link('View cart', data.cartUrl, 'btn btn-primary');
+        row3.appendChild(cart);
+        spokenReply(li, 'Sorry, I couldn’t undo that. The item is still in your cart.');
+        announce('Couldn’t undo. The item is still in your cart. View cart to remove it.');
+        cart.focus();
       });
     }
     undo.focus();

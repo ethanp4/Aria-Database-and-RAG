@@ -94,6 +94,17 @@ class AskAriaShoppingPageTests(TestCase):
         self.assertIn('error.status === 409', source)
         self.assertNotIn('Remove item', source)
 
+    def test_failed_undo_shows_an_error_and_removes_undo(self):
+        # C-M7: a failed revert re-enabled Undo with a frozen countdown; now the panel is replaced
+        # by an error with the cart link, so no Undo is left to press
+        source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+        revert = source[source.index('function revert()'):source.index('// --- failure states')]
+        self.assertNotIn('undo.disabled = false', revert)
+        self.assertIn("heading(failed, 'Cart unchanged', 'Couldn’t undo', 'The item is still in your cart')", revert)
+        self.assertIn("'error'", revert)
+        css = (Path(settings.BASE_DIR) / 'static' / 'css' / 'assistant.css').read_text(encoding='utf-8')
+        self.assertIn('.ask-card--error', css)
+
     def test_page_script_always_explains_missing_ai_wording(self):
         # E2E A4: a slow model ended with no AI wording and no message; pin the timeout text
         # and the fallback for a stream that ends without a phrasing event
