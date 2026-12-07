@@ -19,7 +19,7 @@ DECLINED = 'Your payment didn&#x27;t go through. You have not been charged.'
 PAYMENT_FAILED = ('We couldn&#x27;t confirm your payment. If you see a charge, it will be '
                   'reversed — contact us if it isn&#x27;t.')
 PROCESSING = 'Your order is being processed. Refresh this page in a moment.'
-STALE = 'Your earlier payment attempt didn&#x27;t go through and you were not charged.'
+STALE = 'Your earlier checkout didn&#x27;t complete. Please review your order and submit again.'
 
 # one 50.00 item, Standard 12.00, ON HST 13% on goods + shipping: 62.00 + 8.06
 TOTAL = '70.06'
@@ -229,6 +229,28 @@ class CheckoutTests(TestCase):
         self.mask.refresh_from_db()
         self.assertEqual(self.mask.stock_quantity, 5)
 
+    def test_stale_page_after_capture_timeout_makes_no_charge_promise(self):
+        self.add_to_cart()
+        token = str(uuid.uuid4())
+        self.client.post(CHECKOUT, guest_data(token, test_card='visa_timeout'))
+        self.assertEqual(Order.objects.get().status, Order.Status.PAYMENT_FAILED)
+        r = self.client.post(CHECKOUT, guest_data(token))
+        self.assertContains(r, STALE)
+        self.assertNotContains(r, 'not charged')
+        self.assertEqual(Order.objects.count(), 1)
+
+    def test_stale_page_after_out_of_stock_makes_no_charge_promise(self):
+        self.add_to_cart()
+        token = str(uuid.uuid4())
+        Product.objects.filter(pk=self.mask.pk).update(stock_quantity=0)
+        self.client.post(CHECKOUT, guest_data(token))
+        self.assertEqual(Order.objects.get().status, Order.Status.OUT_OF_STOCK)
+        Product.objects.filter(pk=self.mask.pk).update(stock_quantity=5)
+        self.add_to_cart()
+        r = self.client.post(CHECKOUT, guest_data(token))
+        self.assertContains(r, STALE)
+        self.assertNotContains(r, 'not charged')
+
     def test_stale_page_after_decline_starts_a_fresh_checkout(self):
         # back button to the page that was declined, then submit again with another card:
         # a fresh checkout (new token, current total), not the failed order
@@ -239,6 +261,7 @@ class CheckoutTests(TestCase):
         r = self.client.post(CHECKOUT, guest_data(token))
         self.assertEqual(r.status_code, 200)
         self.assertContains(r, STALE)
+        self.assertNotContains(r, 'not charged')
         fresh = self.token_from(r)
         self.assertNotEqual(fresh, token)
         self.assertContains(r, f'name="expected_total" value="{TOTAL}"')

@@ -135,7 +135,9 @@ MSG_PROCESSING = 'Your order is being processed. Refresh this page in a moment.'
 MSG_TOTALS_CHANGED = 'Prices or totals changed. Please review and submit again.'
 MSG_REVIEW_TOTAL = 'Please review your total and submit again.'
 MSG_ITEM_DROPPED = 'Your cart changed because an item is no longer available. Please review your order.'
-MSG_STALE_CHECKOUT = ("Your earlier payment attempt didn't go through and you were not charged. "
+# no charge promise: the earlier order may have ended after a capture timeout, a failed void
+# or a stock failure, and only the payment follow-ups (not this page) know what happened
+MSG_STALE_CHECKOUT = ("Your earlier checkout didn't complete. "
                       'Please review your order and submit again.')
 # a token whose order ended unpaid: the page was submitted again (back button after a decline)
 STALE_STATUSES = (Order.Status.PAYMENT_FAILED, Order.Status.OUT_OF_STOCK)
