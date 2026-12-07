@@ -440,7 +440,7 @@ def compose(text, *, account=None, product=None, can_shop=True):
     if question.limit:
         return _cant_check(question.limit, product)
 
-    if order_records.is_order_question(text) or order_records.is_status_question(text):
+    if order_records.is_order_question(text):
         if account is None:
             return _sign_in_for_orders()
         if account.account_type == ROLE_CUSTOMER and order_records.is_status_question(text):

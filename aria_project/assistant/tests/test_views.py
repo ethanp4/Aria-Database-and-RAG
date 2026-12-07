@@ -171,6 +171,10 @@ class ScopeTests(AssistantTestCase):
         self.assertEqual(answer['kind'], 'out_of_scope')
         self.assertEqual(answer['spoken'], 'I can help with Aria gear, sizing and orders.')
 
+    def test_stock_status_is_not_an_order_question(self):
+        answer = answer_of(ask(self.client, 'What is the stock status of the BCDs?'))
+        self.assertEqual(answer['title'], 'In stock: BCDs')
+
     def test_policy_questions_go_to_the_policy_chatbot_only_when_signed_in(self):
         self.assertEqual(answer_of(ask(self.client, 'What is your returns policy?'))['kind'], 'out_of_scope')
         login(self.client, account('cust-pol'))
