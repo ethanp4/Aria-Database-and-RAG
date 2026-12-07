@@ -1,0 +1,40 @@
+{% load static %}<!DOCTYPE html>
+{% comment %}
+Shown by Django for unhandled errors when DEBUG is False. Standalone on purpose: Django renders
+it with an empty context (no request, no context processors), and the error may come from the
+code base.html relies on. Colours come from aria.css tokens; the inline script is the same
+no-flash theme choice as base.html.
+{% endcomment %}
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="light dark">
+    <script>
+    (function () {
+        var root = document.documentElement, pref = 'auto';
+        try { pref = window.localStorage.getItem('aria-theme') || 'auto'; } catch (e) {}
+        var dark = pref === 'dark' || (pref !== 'light' && window.matchMedia
+            && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        root.setAttribute('data-theme', dark ? 'dark' : 'light');
+        root.setAttribute('data-bs-theme', dark ? 'dark' : 'light');
+    })();
+    </script>
+    <title>Something went wrong · Aria</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
+    <link rel="stylesheet" href="{% static 'css/aria.css' %}">
+    <link rel="stylesheet" href="{% static 'css/console.css' %}">
+</head>
+<body>
+    <main id="main" class="console-page">
+        <section class="console-state" aria-labelledby="error-heading">
+            <h1 id="error-heading">Something went wrong on our side</h1>
+            <p>Nothing you did caused this. If you were paying, check your email or your order history before trying again, so you are not charged twice.</p>
+            <p class="console-state__actions">
+                <a class="btn btn-primary" href="/">Back to the shop</a>
+                <a class="btn btn-secondary" href="/contact/">Contact Aria staff</a>
+            </p>
+        </section>
+    </main>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Page not found{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+{% block content %}
+{# Shown by Django for every 404 when DEBUG is False (never lists the site's URLs). Same layout as 403.html. #}
+<div class="console-page">
+    <section class="console-state" aria-labelledby="not-found-heading">
+        <h1 id="not-found-heading">We can’t find that page</h1>
+        <p>The link may be old or mistyped, or the page may belong to another account.</p>
+        <p class="console-state__actions">
+            {% if is_staff_viewer %}<a class="btn btn-primary" href="{% url 'console:home' %}">Back to console Home</a>
+            {% else %}<a class="btn btn-primary" href="{% url 'products:browse' %}">Back to the shop</a>
+            <a class="btn btn-secondary" href="{% url 'core:contact' %}">Contact Aria staff</a>{% endif %}
+        </p>
+    </section>
+</div>
+{% endblock %}
