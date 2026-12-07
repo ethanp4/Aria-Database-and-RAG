@@ -368,7 +368,10 @@ if not DEBUG:
         'version': 1,
         'disable_existing_loggers': False,
         'formatters': {'plain': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'}},
-        'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
+        # the guest order link is a bearer secret: redact it from messages and tracebacks
+        'filters': {'redact_guest_link': {'()': 'core.logredact.RedactingFilter'}},
+        'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain',
+                                 'filters': ['redact_guest_link']}},
         'root': {'handlers': ['console'], 'level': env('ARIA_LOG_LEVEL', default='WARNING')},
         # bots probing random Host headers would fill the log with tracebacks (they get a 400)
         'loggers': {'django.security.DisallowedHost': {'handlers': [], 'propagate': False}},

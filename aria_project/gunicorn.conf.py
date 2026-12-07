@@ -4,9 +4,9 @@ Threads, not just processes: the chatbot streams answers (server-sent events) fo
 minute, and a sync worker would be blocked for the whole stream. Each process loads the
 fastembed model (~100 MB RAM) once, so scale with threads first and processes second.
 """
-import logging
 import os
-import re
+import sys
+from pathlib import Path
 
 from gunicorn.glogging import Logger
 
@@ -30,30 +30,12 @@ accesslog = '-'
 errorlog = '-'
 
 # The guest order link /orders/guest/<id>/<hmac>/ is a bearer secret (orders/links.py): anyone with
-# it sees the order. Keep it out of the access log; the order id stays for support.
-GUEST_LINK_SECRET = re.compile(r'(/orders/guest/\d+/)[^/?#\s"]+')
-
-
-def redact(value):
-    return GUEST_LINK_SECRET.sub(r'\g<1>[redacted]', value) if isinstance(value, str) else value
-
-
-class RedactingFilter(logging.Filter):
-    """Removes the guest-link secret from error-log records (a worker timeout or traceback can
-    quote the request line), in the message and in its %-format arguments."""
-
-    def filter(self, record):
-        record.msg = redact(record.msg)
-        if isinstance(record.args, tuple):
-            record.args = tuple(redact(arg) for arg in record.args)
-        elif isinstance(record.args, dict):
-            record.args = {key: redact(arg) for key, arg in record.args.items()}
-        if record.exc_info and not record.exc_text:
-            # Formatter.format renders the traceback after filters run; render it now so it is redacted
-            record.exc_text = logging.Formatter().formatException(record.exc_info)
-        if record.exc_text:
-            record.exc_text = redact(record.exc_text)
-        return True
+# it sees the order. Keep it out of the access log and the error log; the order id stays for support.
+# The redaction lives in core/logredact.py so Django's own LOGGING (settings) uses the same filter.
+_HERE = str(Path(__file__).resolve().parent)
+if _HERE not in sys.path:  # the config may load before /app is on sys.path
+    sys.path.insert(0, _HERE)
+from core.logredact import RedactingFilter, redact  # noqa: E402
 
 
 class RedactingLogger(Logger):
