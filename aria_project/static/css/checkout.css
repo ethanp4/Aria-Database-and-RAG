@@ -66,8 +66,9 @@
 .order-heading h1 { margin: 0; }
 .order-heading p { flex-basis: 100%; }
 .order-card { gap: 16px; }
-.order-card__head { display: flex; align-items: center; gap: 12px; }
-.order-card__head h2 { flex: 1 1 auto; margin: 0; font-size: 20px; line-height: 28px; }
+.order-card__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+/* the reference never breaks at its hyphen; on a narrow card the badge wraps below it (Figma M-C-11) */
+.order-card__head h2 { flex: 1 1 auto; margin: 0; font-size: 20px; line-height: 28px; white-space: nowrap; }
 .order-card__head h2 a { color: inherit; text-decoration: none; }
 .order-card__details p { margin: 0; }
 .order-card__actions { display: flex; gap: 12px; }
