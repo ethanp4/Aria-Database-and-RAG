@@ -157,12 +157,29 @@ platforms is our reading of their docs. It was not measured on a live deployment
 first deploy: two requests from different networks must not share a rate-limit bucket.
 
 **Abuse and cost limits.** Fixed-window limits on the shared cache (`core/ratelimit.py`, override
-per scope in code with `ARIA_RATE_LIMITS`): failed sign-ins 10 per 15 min per IP and per username
-(app and `/admin/`), registrations 10 per hour per IP, policy-chatbot questions 20 per 10 min per
+per scope in code with `ARIA_RATE_LIMITS`): failed sign-ins (app and `/admin/`, see "Sign-in lockouts"
+below), registrations 10 per hour per IP, policy-chatbot questions 20 per 10 min per
 account and per IP plus `ARIA_CHAT_DAILY_LIMIT` per account per day, Ask Aria catalogue questions
 40 per 10 min per session and IP. A signed-in account may have one chatbot answer streaming at a time
 and each session one AI-wording call (a second request gets 429 or a "busy" note), so a few users
 cannot hold all `WEB_CONCURRENCY` x `GUNICORN_THREADS` workers.
+
+**Sign-in lockouts.** Failed sign-ins count in three buckets over 15 minutes: 10 per (client IP,
+username) pair, 30 per IP across usernames, and a loose 100 per username across all IPs. Counting per
+username alone would let anyone lock a staff or admin account out (and stop refund handling) by sending
+10 wrong passwords, so the strict limit is the pair: an attacker locks only their own IP for that
+username, and the real user can still sign in from elsewhere. The cost is that a distributed attacker
+gets 10 guesses per IP (bounded by the 100-per-username cap, which can lock a username everywhere but
+takes 100 requests rather than 10). The locked user sees the same generic message. To unlock (from
+the container, e.g. `az containerapp exec` or the Render shell):
+
+    python manage.py clear_login_limits --username alice     # one username, all IPs
+    python manage.py clear_login_limits --ip 203.0.113.9     # one IP, all usernames
+    python manage.py clear_login_limits --all                # everyone
+
+A wrong `ARIA_TRUSTED_PROXY_HOPS` makes every visitor look like the proxy's single address, so the
+per-IP bucket (30 failures) becomes shared by the whole site and a few mistyped passwords lock everyone
+out of sign-in. If that happens, fix the hop count and run `clear_login_limits --all`.
 
 **FakeGateway.** Payments are still the temporary `FakeGateway` (test cards, no money moves;
 `docs/follow-ups.md`). The app refuses to start with it unless `ARIA_ALLOW_FAKE_GATEWAY=true`. Set that

@@ -10,7 +10,7 @@ from django.views.decorators.http import require_POST
 from .forms import AddressForm, LoginForm, ProfileEditForm, RegisterForm
 from .models import ROLE_ADMIN, ROLE_STAFF, Account, Address, Profile
 from .permissions import current_account, login_required
-from core.ratelimit import client_ip, hit as rate_limit_hit, is_limited
+from core.ratelimit import hit as rate_limit_hit, is_limited, login_failed, login_limited
 
 MSG_LOGIN_LIMITED = 'Too many sign-in attempts. Please wait 15 minutes and try again.'
 MSG_REGISTER_LIMITED = 'Too many new accounts from this network. Please try again in an hour.'
@@ -20,11 +20,6 @@ MSG_REGISTER_LIMITED = 'Too many new accounts from this network. Please try agai
 def _dummy_hash():
     """A real hash to check unknown usernames against, so they cost as much as known ones."""
     return make_password(secrets.token_urlsafe(16))
-
-
-def _login_identities(request, username):
-    # per client IP and per typed username (unknown usernames count too: no enumeration)
-    return [('ip', client_ip(request)), ('u', username)]
 
 
 def register_view(request):
@@ -58,9 +53,8 @@ def login_view(request):
         if form.is_valid():
             username = form.cleaned_data['username'].lower()
             password = form.cleaned_data['password']
-            identities = _login_identities(request, username)
             # checked before the password, so a locked username can't be guessed at all
-            if is_limited(request, 'login', identities, client=False):
+            if login_limited(request, username):
                 messages.error(request, MSG_LOGIN_LIMITED)
                 return render(request, 'accounts/auth.html', {'form': form, 'page_title': 'Log in'}, status=429)
 
@@ -81,7 +75,7 @@ def login_view(request):
                     return redirect('console:home')
                 return redirect('products:browse')
             else:
-                rate_limit_hit(request, 'login', identities, client=False)
+                login_failed(request, username)
                 messages.error(request, 'Invalid username or password.')
     else:
         form = LoginForm()

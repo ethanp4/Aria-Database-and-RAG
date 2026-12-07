@@ -1,7 +1,10 @@
+from io import StringIO
 from unittest.mock import patch
 
 from django.contrib.auth.hashers import make_password
 from django.core.cache import cache
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
@@ -57,9 +60,13 @@ class SessionSecurityTests(TestCase):
         self.assertNotIn('account_id', self.client.session)
 
 
-@override_settings(ARIA_RATE_LIMITS={'login': (3, 900), 'register': (2, 3600)})
+LIMITS = {'login': (3, 900), 'login_ip': (6, 900), 'login_user': (9, 900), 'register': (2, 3600)}
+
+
+@override_settings(ARIA_RATE_LIMITS=LIMITS)
 class LoginRateLimitTests(TestCase):
-    """H1: failed sign-ins are limited per IP and per username, checked before the password."""
+    """R13: failed sign-ins are limited per (IP, username) pair, per IP and loosely per username,
+    checked before the password."""
 
     def setUp(self):
         cache.clear()
@@ -69,32 +76,57 @@ class LoginRateLimitTests(TestCase):
         return self.client.post(reverse('accounts:login'), {'username': username, 'password': 'wrong'},
                                 REMOTE_ADDR=ip)
 
-    def test_locks_a_username_after_repeated_failures_even_with_the_right_password(self):
-        for ip in ('10.0.0.1', '10.0.0.2', '10.0.0.3'):
-            self.fail(ip=ip)
+    def sign_in(self, ip, username='DIVER'):
+        return self.client.post(reverse('accounts:login'),
+                                {'username': username, 'password': 'secret-pass'}, REMOTE_ADDR=ip)
 
-        response = self.client.post(reverse('accounts:login'),
-                                    {'username': 'DIVER', 'password': 'secret-pass'}, REMOTE_ADDR='10.0.0.4')
+    def test_locks_the_ip_username_pair_even_with_the_right_password(self):
+        for _ in range(3):
+            self.fail()
+
+        response = self.sign_in('10.0.0.1')
 
         self.assertEqual(response.status_code, 429)
         self.assertNotIn('account_id', self.client.session)
         self.assertContains(response, 'Too many sign-in attempts', status_code=429)
 
-    def test_locks_an_ip_across_usernames(self):
-        for name in ('a1', 'a2', 'a3'):
-            self.fail(username=name)
+    def test_attacker_cannot_lock_the_real_user_out_from_another_ip(self):
+        for _ in range(3):
+            self.fail(ip='10.0.0.1')
 
-        response = self.client.post(reverse('accounts:login'),
-                                    {'username': 'diver', 'password': 'secret-pass'}, REMOTE_ADDR='10.0.0.1')
+        response = self.sign_in('10.0.0.2')
+
+        self.assertEqual(response.status_code, 302)
+        self.assertIn('account_id', self.client.session)
+
+    def test_locks_an_ip_across_usernames(self):
+        for n in range(6):
+            self.fail(username=f'a{n}')
+
+        response = self.sign_in('10.0.0.1')
 
         self.assertEqual(response.status_code, 429)
         self.assertNotIn('account_id', self.client.session)
 
+    def test_locks_a_username_across_many_ips_at_the_loose_cap(self):
+        for n in range(9):  # 9 different IPs, 1 failure each: no pair or IP limit is reached
+            self.fail(ip=f'10.0.1.{n}')
+
+        response = self.sign_in('10.0.2.1')
+
+        self.assertEqual(response.status_code, 429)
+
+    def test_a_username_below_the_loose_cap_still_signs_in(self):
+        for n in range(8):
+            self.fail(ip=f'10.0.1.{n}')
+
+        self.assertEqual(self.sign_in('10.0.2.1').status_code, 302)
+
     def test_password_is_not_checked_while_limited(self):
-        for ip in ('10.0.0.1', '10.0.0.2', '10.0.0.3'):
-            self.fail(ip=ip)
+        for _ in range(3):
+            self.fail()
         with patch('accounts.views.check_password') as check:
-            self.fail(ip='10.0.0.9')
+            self.fail()
         check.assert_not_called()
 
     def test_successful_sign_ins_do_not_count(self):
@@ -127,6 +159,37 @@ class LoginRateLimitTests(TestCase):
 
         self.assertEqual(response.status_code, 429)
         self.assertFalse(Account.objects.filter(username='newbie3').exists())
+
+    def lock_pair(self, ip='10.0.0.1'):
+        for _ in range(3):
+            self.fail(ip=ip)
+        self.assertEqual(self.sign_in(ip).status_code, 429)
+
+    def test_clear_login_limits_by_username(self):
+        self.lock_pair()
+        call_command('clear_login_limits', '--username', 'Diver', stdout=StringIO())
+        self.assertEqual(self.sign_in('10.0.0.1').status_code, 302)
+
+    def test_clear_login_limits_by_ip(self):
+        self.lock_pair()
+        call_command('clear_login_limits', '--ip', '10.0.0.1', stdout=StringIO())
+        self.assertEqual(self.sign_in('10.0.0.1').status_code, 302)
+
+    def test_clear_login_limits_ip_leaves_other_ips_locked(self):
+        self.lock_pair('10.0.0.1')
+        self.lock_pair('10.0.0.2')
+        call_command('clear_login_limits', '--ip', '10.0.0.1', stdout=StringIO())
+        self.assertEqual(self.sign_in('10.0.0.2').status_code, 429)
+
+    def test_clear_login_limits_all(self):
+        self.lock_pair('10.0.0.1')
+        self.lock_pair('10.0.0.2')
+        call_command('clear_login_limits', '--all', stdout=StringIO())
+        self.assertEqual(self.sign_in('10.0.0.2').status_code, 302)
+
+    def test_clear_login_limits_needs_a_target(self):
+        with self.assertRaises(CommandError):
+            call_command('clear_login_limits', stdout=StringIO())
 
 
 @override_settings(ARIA_RATE_LIMITS={'login': (2, 900)})

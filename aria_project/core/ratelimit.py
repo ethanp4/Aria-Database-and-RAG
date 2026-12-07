@@ -31,8 +31,12 @@ DEFAULT_LIMITS = {
     'contact': (10, 60 * 60),
     # Ask Aria shopping assistant (public catalogue questions): per session and per IP
     'assistant': (40, 10 * 60),
-    # failed sign-ins, per IP and per typed (lowercased) username; only failures count
+    # failed sign-ins (only failures count), three buckets (see "Sign-in limits" below):
+    # strict per (client IP, lowercased username) pair, per IP across usernames, and a loose
+    # per-username cap across all IPs
     'login': (10, 15 * 60),
+    'login_ip': (30, 15 * 60),
+    'login_user': (100, 15 * 60),
     # registration attempts per IP
     'register': (10, 60 * 60),
     # policy chatbot questions, per account and per IP
@@ -117,21 +121,76 @@ def hit(request, scope, extra=(), client=True):
     return not over
 
 
+# --- Sign-in limits -------------------------------------------------------------------------
+# Counting per username alone lets anyone lock a staff account out with 10 wrong passwords, so the
+# strict limit is keyed on the (IP, username) pair: the attacker's IP is locked, the real user on
+# another IP is not. A per-IP cap stops one address spraying many usernames; a loose per-username
+# cap (all IPs) still stops distributed guessing. Each key embeds "generation" counters so that
+# `clear_login_limits` can unlock a username / IP / everything without enumerating cache keys.
+LOGIN_GEN_ALL = 'rl:login:gen:all'
+
+
+def _gen_key(kind, value):
+    return f'rl:login:gen:{kind}:{_digest(value)}'
+
+
+def _login_parts(request, username, namespace=''):
+    ip = client_ip(request)
+    user = f'{namespace}{(username or "").strip().lower()}'
+    gens = cache.get_many([LOGIN_GEN_ALL, _gen_key('ip', ip), _gen_key('u', user)])
+    g_all = gens.get(LOGIN_GEN_ALL, 0)
+    g_ip = gens.get(_gen_key('ip', ip), 0)
+    g_user = gens.get(_gen_key('u', user), 0)
+    return {
+        'login': [('pair', f'{ip}|{user}|{g_all}|{g_ip}|{g_user}')],
+        'login_ip': [('ip', f'{ip}|{g_all}|{g_ip}')],
+        'login_user': [('u', f'{user}|{g_all}|{g_user}')],
+    }
+
+
+def login_limited(request, username, namespace=''):
+    """True if this (IP, username) pair, this IP or this username is over its failure limit."""
+    return any(is_limited(request, scope, extra, client=False)
+               for scope, extra in _login_parts(request, username, namespace).items())
+
+
+def login_failed(request, username, namespace=''):
+    """Count one failed sign-in against all three buckets."""
+    for scope, extra in _login_parts(request, username, namespace).items():
+        hit(request, scope, extra, client=False)
+
+
+def clear_login_limits(username=None, ip=None):
+    """Unlock sign-ins: one username (all IPs), one IP (all usernames), or both given (their pair
+    plus each on its own); with neither, everyone. Returns a short description of what was reset."""
+    stamp = time.time_ns()
+    if username is None and ip is None:
+        cache.set(LOGIN_GEN_ALL, stamp, timeout=None)
+        return 'all sign-in limits'
+    if username is not None:
+        user = username.strip().lower()
+        for namespace in ('', 'admin:'):
+            cache.set(_gen_key('u', namespace + user), stamp, timeout=None)
+    if ip is not None:
+        cache.set(_gen_key('ip', _valid_ip(ip) or ip.strip()), stamp, timeout=None)
+    return 'sign-in limits for ' + ' and '.join(
+        part for part in (username and f'username {username.strip().lower()}', ip and f'IP {ip.strip()}') if part)
+
+
 def limit_failed_logins(login_view):
     """Wrap a login view that answers a failed POST with 200 and a success with a redirect
-    (the stock Django admin login): failures count against scope 'login', per IP and username."""
+    (the stock Django admin login): failures count against the sign-in limits above."""
     @functools.wraps(login_view)
     def wrapper(request, *args, **kwargs):
         if request.method != 'POST':
             return login_view(request, *args, **kwargs)
-        identities = [('ip', client_ip(request)),
-                      ('admin-u', (request.POST.get('username') or '').strip().lower())]
-        if is_limited(request, 'login', identities, client=False):
+        username = request.POST.get('username') or ''
+        if login_limited(request, username, 'admin:'):
             return HttpResponse('Too many sign-in attempts. Please wait 15 minutes and try again.',
                                 status=429, content_type='text/plain')
         response = login_view(request, *args, **kwargs)
         if response.status_code != 302:
-            hit(request, 'login', identities, client=False)
+            login_failed(request, username, 'admin:')
         return response
     wrapper.aria_rate_limited = True
     return wrapper
