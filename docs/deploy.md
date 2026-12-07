@@ -138,7 +138,8 @@ env vars), never in the image or the repo:
 | `ARIA_AZURE_OPENAI_DEPLOYMENT` | no | the deployment name in Azure AI Foundry; default `aria-chat` |
 | `ARIA_AZURE_OPENAI_API_VERSION` | no | default `2024-10-21`, the latest GA dated data-plane inference version on Microsoft Learn (checked 2026-12-07; chatbot/providers.py cites the page) |
 | `ARIA_AZURE_OPENAI_MODEL` | no | the model behind the deployment, shown to visitors before they consent; default `gpt-4.1-mini`. Change it if you redeploy another model |
-| `ARIA_AZURE_OPENAI_TIMEOUT` | no | seconds per attempt; default `60` |
+| `ARIA_AZURE_OPENAI_TIMEOUT` | no | seconds one socket operation may wait; default `60` (never more than what is left of the deadline) |
+| `ARIA_AZURE_OPENAI_DEADLINE_SECONDS` | no | wall-clock limit for one whole Azure answer (retries and streaming included); default `90`. Must be below `ARIA_CHAT_STREAM_LOCK_SECONDS`, or the app stops at startup |
 | `ARIA_ALLOW_FAKE_GATEWAY` | no | `true` **only for a demo deployment** (see below) |
 | `ARIA_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | no | `smtp` and the relay's settings. The default `console` only logs emails, and `check --deploy` reports it (mail.E001) |
 | `WEB_CONCURRENCY`, `GUNICORN_THREADS` | no | processes × threads; default 2 × 4. Each process holds the embedding model (~100–200 MB RAM). Keep processes at about the container's vCPU count (docs/performance-and-scale.md) |
@@ -329,6 +330,10 @@ az containerapp create -g $RG -n $APP --environment $ENV \
   `az containerapp secret set -g $RG -n $APP --secrets database-url-direct=<direct url>` and, for each
   job, `--secrets database-url-direct=<direct url>` on `az containerapp job create` (jobs have their own
   secrets), then `--env-vars DATABASE_URL=secretref:database-url-direct`.
+- **Jobs and the chat provider:** every `manage.py` command, jobs included, runs the startup checks.
+  With `ARIA_LLM_PROVIDER=azure` and no `ARIA_AZURE_OPENAI_API_KEY`, the release, sweep and rollup
+  jobs would stop at startup. Jobs never call the chat model, so set `ARIA_LLM_PROVIDER=off` on each
+  job (`--env-vars ARIA_LLM_PROVIDER=off`), or give the job the key secret as well.
 - **Release job:** create a manual Container Apps **job** from the same image with
   `DATABASE_URL=secretref:database-url-direct` and command
   `sh -c "python manage.py migrate --noinput && python manage.py createcachetable && python manage.py refresh_analytics_rollups"`
@@ -495,7 +500,7 @@ in the image. That way a cold start doesn't download it again (`rag/README.md`, 
 | **(b) GPU (serverless GPU / GPU workload profiles)** | billed per second **on top of** the vCPU and memory charges (pricing page) | **avoid on $100.** A GPU left running, or one that doesn't scale in, can use up the credit quickly |
 | **(c) Claude via Azure AI Foundry** | billed through **Azure Marketplace**, not as Azure compute. Microsoft's Foundry page (updated 2026-11-24) lists as **not supported**: "Azure subscriptions that don't have an active pay-as-you-go billing method (for example, student, free trial, or startup credit–based accounts)" and "Sponsored subscriptions that only use Azure credits". It also says: "If you have an account with a credit card on file, the credit card will be charged instead of Azure Credits." | **Assume the $100 credit does not pay for Claude**, and verify for your own subscription type before deploying. Also, Aria does not call Claude through Foundry (only Azure OpenAI, option e). With `claude` it calls Anthropic's API directly (`ANTHROPIC_API_KEY`, `chatbot/providers.py`), which Anthropic bills, never Azure. Switching to Foundry would need a code change (the SDK's Foundry client and base URL), and nothing for it is built |
 | **(d) `ARIA_LLM_PROVIDER=off`** | **$0** for the model | Ask Aria still answers catalogue questions (size, stock, price, compatibility) and the customer's own order status, without the model. Policy questions get the cited policy sections themselves, with the note "AI answers are switched off on this site — here are the policy sections." No consent question is shown, and refusals (no relevant source) are unchanged |
-| **(e) Azure OpenAI `gpt-4.1-mini` on your credit (`ARIA_LLM_PROVIDER=azure`)** | per token, billed to the Azure subscription as an Azure service (not through Marketplace like option c). Small: at most ~1,000 tokens in and 350 out per call, and at most `ARIA_LLM_DAILY_CALLS` calls a day. No price is stated here; check the Azure OpenAI pricing page and the resource's cost in Cost Management | **Recommended for this subscription (Azure for Students).** `gpt-4o-mini` could not be deployed on it; `gpt-4.1-mini` as a **GlobalStandard** deployment had quota and is deployed as `aria-chat` in the Foundry resource `example-resource-0001`. Fast hosted answers with no model server. The visitor is asked first and told the text goes to Microsoft Azure OpenAI (chatbot/consent.py). Microsoft lists `gpt-4.1-mini` version `2025-04-14` as retiring on **2027-04-14** ([Foundry Models lifecycle](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirements), checked 2026-12-07); GlobalStandard deployments are then auto-upgraded to the replacement model, so re-check the provider (and `ARIA_AZURE_OPENAI_MODEL`) before that date |
+| **(e) Azure OpenAI `gpt-4.1-mini` on your credit (`ARIA_LLM_PROVIDER=azure`)** | per token, billed to the Azure subscription as an Azure service (not through Marketplace like option c). Small: at most ~1,000 tokens in and 350 out per call, and at most `ARIA_LLM_DAILY_CALLS` calls a day. No price is stated here; check the Azure OpenAI pricing page and the resource's cost in Cost Management | **Recommended for this subscription (Azure for Students).** `gpt-4o-mini` could not be deployed on it; `gpt-4.1-mini` as a **GlobalStandard** deployment had quota and is deployed as `aria-chat` in the subscription's Foundry resource. Fast hosted answers with no model server. The visitor is asked first and told the text goes to Microsoft Azure OpenAI (chatbot/consent.py). Microsoft lists `gpt-4.1-mini` version `2025-04-14` as retiring on **2027-04-14** ([Foundry Models lifecycle](https://learn.microsoft.com/en-us/azure/foundry/openai/concepts/model-retirements), checked 2026-12-07); GlobalStandard deployments are then auto-upgraded to the replacement model, so re-check the provider (and `ARIA_AZURE_OPENAI_MODEL`) before that date |
 
 **Recommendation for this subscription:** (e) `azure` with a low `ARIA_LLM_DAILY_CALLS` (for example
 100), or `off` for $0. Use `claude` (the direct Anthropic API) only with a separate Anthropic budget.
@@ -504,17 +509,17 @@ Don't run (a) or (b) on the credit.
 #### Setting up option (e)
 
 1. The deployment already exists: model `gpt-4.1-mini`, deployment name `aria-chat`, type GlobalStandard,
-   in the Foundry resource `example-resource-0001`. Its endpoint (not a secret) is
-   `https://example-resource-0001.openai.azure.com/`.
+   in your Foundry resource (below, `<resource>` in resource group `<resource-group>`). Its endpoint
+   (not a secret) is `https://<resource>.openai.azure.com/`.
 2. Get a key. **You run this yourself**; never paste the key into the repo, a commit, an issue, a chat or
    a log:
    ```bash
-   az cognitiveservices account keys list -g <resource-group> -n example-resource-0001
+   az cognitiveservices account keys list -g <resource-group> -n <resource>
    ```
    It prints `key1` and `key2`; use one, keep the other for rotation
    (`az cognitiveservices account keys regenerate ... --key-name key2`).
 3. Set the configuration. Locally, in the git-ignored `.env` (placeholders in `.env.example`):
-   `ARIA_LLM_PROVIDER=azure`, `ARIA_AZURE_OPENAI_ENDPOINT=https://example-resource-0001.openai.azure.com/`,
+   `ARIA_LLM_PROVIDER=azure`, `ARIA_AZURE_OPENAI_ENDPOINT=https://<resource>.openai.azure.com/`,
    `ARIA_AZURE_OPENAI_API_KEY=<key>` (`docker compose` passes them to the `django` service). In production,
    store the key as a platform secret (section 5) and set the other values as plain variables.
 4. Start the app. With `azure` selected, a missing key or an endpoint that is not
@@ -528,9 +533,16 @@ How the provider talks to Azure (`chatbot/providers.py`): `POST {endpoint}/opena
 with the `api-key` header and `stream: true`, over urllib (no new dependency). `max_tokens` is
 `ARIA_LLM_MAX_TOKENS`; `gpt-4.1-mini` is not a reasoning model, so it takes `max_tokens` (reasoning
 models such as the o-series need `max_completion_tokens` and reject `temperature`; this provider does not
-support them). Throttling (429), server errors and network failures are retried up to 3 attempts in
-total; a `Retry-After` over 4 seconds fails at once instead of holding the worker. Every failure
-becomes the normal "could not complete the response" message. A `content_filter` stop from Azure's
+support them). Retries: up to 3 attempts in total, only for throttling (429), server errors (5xx)
+and failures while connecting or sending the request. A timeout or dropped connection after the
+request was sent is not retried, because Azure may already be generating (and billing) that answer;
+a `Retry-After` over 4 seconds fails at once instead of holding the worker. Redirects are never
+followed (urllib would re-send the `api-key` header to the new host). The whole answer, retries and
+streaming included, must finish within `ARIA_AZURE_OPENAI_DEADLINE_SECONDS` (default 90 s, wall
+clock), which must stay below `ARIA_CHAT_STREAM_LOCK_SECONDS` (180): a stalled or trickling stream
+frees its gunicorn thread and the account's stream lock in time. Every failure becomes the normal
+"could not complete the response" message; an answer whose finish reason already arrived is kept
+even if the connection drops before the closing `[DONE]`. A `content_filter` stop from Azure's
 content filter is treated as a failure too: the page replaces any text already shown with that
 message, and Ask Aria's AI wording discards it. Keep the deployment on Azure's default (synchronous)
 content filtering, not asynchronous filtering, so the text that streams out has been filtered.
@@ -562,8 +574,11 @@ What one call can cost, roughly: the instructions plus at most 3 excerpts of ~70
 question (at most 1,000 characters) is under ~4,000 characters in (very roughly 1,000 tokens), and at
 most `ARIA_LLM_MAX_TOKENS` (350) out (AI wording: at most 220). So 300 calls a day are at most about
 300 k input and 105 k output tokens a day. Multiply by the model's current per-token price on
-the provider's pricing page; this guide states no price. The Claude client and the Azure OpenAI
-provider retry a failed request up to twice, and that still counts as one call here. `manage.py rag_eval --with-model` is an operator
+the provider's pricing page; this guide states no price. The cap counts questions sent to the
+model, not billed requests: the Claude client retries a failed request up to twice (the SDK's
+`max_retries=2`), so in the worst case one counted call is billed up to 3 times; the Azure OpenAI
+provider retries only requests Azure rejected (429, 5xx) or that never got through, which should not
+be billed (not verified against an Azure bill). `manage.py rag_eval --with-model` is an operator
 command and does not count against the cap.
 
 ### Weekly spend checklist (10 minutes)
