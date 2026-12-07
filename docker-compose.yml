@@ -5,14 +5,17 @@ services:
     image: django
     # development server; the image's default CMD is gunicorn (production, docs/deploy.md)
     command: ["sh", "-c", "python -u manage.py runserver 0.0.0.0:8000"]
+    # localhost only: the dev server (DEBUG pages, dev secret key) must not be reachable from the LAN
     ports:
-      - 8000:8000
+      - 127.0.0.1:8000:8000
     # values come from the .env file in the repo root (compose reads it automatically)
     environment:
       # local development: debug pages, insecure dev secret key, plain HTTP, locmem cache
       - DJANGO_DEBUG=${DJANGO_DEBUG:-true}
       # FakeGateway (test cards, no real money) must be allowed explicitly (payments/apps.py)
       - ARIA_ALLOW_FAKE_GATEWAY=true
+      # the stock Django admin (/admin/) is mounted only when this is true (off in production)
+      - ARIA_ENABLE_DJANGO_ADMIN=${ARIA_ENABLE_DJANGO_ADMIN:-true}
       - DB_NAME=${DB_NAME:-aria}
       - DB_USER=${DB_USER:-aria}
       - DB_PASSWORD=${DB_PASSWORD:-pass}
@@ -67,7 +70,7 @@ services:
       - POSTGRES_PASSWORD=${DB_PASSWORD:-pass}
     # exposed on the host as 5433 so it doesn't clash with a local postgresql on 5432
     ports:
-      - ${DB_DOCKER_PORT:-5433}:5432
+      - 127.0.0.1:${DB_DOCKER_PORT:-5433}:5432
     volumes:
       - ./pgdata:/var/lib/postgresql
     healthcheck:

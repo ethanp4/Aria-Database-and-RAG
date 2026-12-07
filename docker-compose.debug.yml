@@ -10,7 +10,7 @@ services:
     image: django-debug
     # VS Code attaches to the debugger on 5678
     ports:
-      - 5678:5678
+      - 127.0.0.1:5678:5678
     # use the live source so breakpoints match and edits apply on restart (no rebuild needed)
     volumes:
       - ./aria_project:/app

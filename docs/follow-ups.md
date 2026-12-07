@@ -18,7 +18,7 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 
 ## Guest checkout / email
 - Real email provider (console backend today).
-- ~~Rate-limit `orders:lookup`~~ done; production shares the counters through `DatabaseCache` and reads the client IP behind a trusted proxy (`ARIA_TRUSTED_PROXY_HOPS`, Task 10). Consider `Cache-Control: no-store` on the guest order page.
+- ~~Rate-limit `orders:lookup`~~ done; production shares the counters through `DatabaseCache` and reads the client IP behind a trusted proxy (`ARIA_TRUSTED_PROXY_HOPS`, Task 10). ~~`Cache-Control: no-store` on the guest order page~~ done (security review L1).
 - Decide retention for guest contact/address data (Phase 5).
 - Back + resubmit of a stale checkout page after a decline lands on the failed order instead of a fresh checkout.
 
@@ -49,3 +49,20 @@ Payments are TEMPORARY: `FakeGateway` with test cards. No Stripe or other provid
 - `/healthz` wakes Neon on every call; keep frequent liveness probes on TCP.
 - New indexes on large tables (orders-scale) should use `AddIndexConcurrently` in a non-atomic migration run over the direct host (Task 12).
 - Real email provider still needed (`ARIA_EMAIL_BACKEND=smtp`); `check --deploy` flags the console backend.
+
+## Security review (Aria v2, Task 12a): deferred items
+Fixed in Task 12a: login/registration rate limits, chatbot limits and one stream per account,
+`?next=` XSS, password policy, CSP, separate seed staff password, separation of duties on refund
+payouts, and the cheap Low items (log/caching of guest links, timing, contact limit, localhost
+ports, `/admin/` off by default). Not done yet:
+- L4: rate-limit IPv6 clients per /64, not per address (one host can rotate through a /64).
+- L5: allow the insecure fallback `SECRET_KEY` only for localhost (today: whenever `DJANGO_DEBUG` is on).
+- L7: verify the email address on registration before the account can use it.
+- L9: indexer (`rag/ingest_documents.py`) defaults: confirm it never indexes outside `rag/documents`
+  and fails closed on a misconfigured embedder.
+- Chatbot output filter for action claims ("I have refunded/cancelled ..."): the prompt forbids it
+  (invariant 5) but nothing checks the generated text yet.
+- Staff/admin idle session timeout (a shorter `SESSION_COOKIE_AGE` or an inactivity check for back-office roles).
+- `/healthz`: optional probe secret, so the endpoint does not confirm database reachability to anyone.
+- CSP: no `report-uri`/`report-to` yet; add a reporting endpoint (or a hosted collector) to see violations in production.
+- `create_sample_data` (first_run.sh) still uses `SAMPLE_ACCOUNT_PASSWORD` (default `aaaa`) for every sample account; give it the same staff/customer split as `seed_business`.

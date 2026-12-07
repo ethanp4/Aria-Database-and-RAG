@@ -11,11 +11,13 @@ Spec (CLAUDE.md "Auth" and "Roles and permissions"):
 Every named URL outside /admin/ must be listed in POLICY. A new view that is not
 classified here fails test_every_url_is_classified, so it can't ship without a guard decision.
 """
+import importlib
 import uuid
+from contextlib import contextmanager
 from decimal import Decimal
 
-from django.test import Client, TestCase
-from django.urls import URLPattern, URLResolver, get_resolver, reverse
+from django.test import Client, TestCase, override_settings
+from django.urls import URLPattern, URLResolver, clear_url_caches, get_resolver, reverse
 
 from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account, Address
 from orders.links import guest_order_key
@@ -293,3 +295,30 @@ class UrlGuardTests(TestCase):
         self.assertEqual(self.confirmed.status, 'CONFIRMED')
         self.assertTrue(Address.objects.filter(pk=self.address.pk).exists())
         self.assertEqual(Product.objects.count(), 1)
+
+
+@contextmanager
+def django_admin_mounted(enabled):
+    """aria/urls.py with ARIA_ENABLE_DJANGO_ADMIN set to `enabled` (restored afterwards)."""
+    import aria.urls
+    try:
+        with override_settings(ARIA_ENABLE_DJANGO_ADMIN=enabled):
+            importlib.reload(aria.urls)
+            clear_url_caches()
+            yield
+    finally:
+        importlib.reload(aria.urls)
+        clear_url_caches()
+
+
+class DjangoAdminMountTests(TestCase):
+    """L8: the stock Django admin is mounted only when ARIA_ENABLE_DJANGO_ADMIN is true."""
+
+    def test_admin_is_not_mounted_when_off(self):
+        with django_admin_mounted(False):
+            self.assertEqual(self.client.get('/admin/').status_code, 404)
+            self.assertEqual(self.client.get('/admin/login/').status_code, 404)
+
+    def test_admin_is_mounted_when_on(self):
+        with django_admin_mounted(True):
+            self.assertEqual(self.client.get('/admin/login/').status_code, 200)

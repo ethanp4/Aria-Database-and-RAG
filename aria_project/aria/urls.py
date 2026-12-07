@@ -14,13 +14,15 @@ Including another URLconf
     1. Import the include() function: from django.urls import include, path
     2. Add a URL to urlpatterns:  path('blog/', include('blog.urls'))
 """
+from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path
 
 from core.ratelimit import limit_failed_logins
 
 # the stock Django admin has its own login: limit its failures like the app's (scope 'login')
-admin.site.login = limit_failed_logins(admin.site.login)
+if not getattr(admin.site.login, 'aria_rate_limited', False):  # once, even if this module is reloaded
+    admin.site.login = limit_failed_logins(admin.site.login)
 
 urlpatterns = [
     path('', include('core.urls')),
@@ -34,5 +36,8 @@ urlpatterns = [
     path('', include('console.urls')),
     path('api/chat/', include('chatbot.urls')),
     path('api/assistant/', include('assistant.urls')),
-    path('admin/', admin.site.urls),
 ]
+
+# off unless ARIA_ENABLE_DJANGO_ADMIN (dev only): one less login form exposed in production
+if settings.ARIA_ENABLE_DJANGO_ADMIN:
+    urlpatterns.append(path('admin/', admin.site.urls))

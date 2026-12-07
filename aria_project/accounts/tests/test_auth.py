@@ -6,6 +6,7 @@ from django.test import TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import Account
+from accounts.tests.test_url_guards import django_admin_mounted
 
 
 class SessionSecurityTests(TestCase):
@@ -134,9 +135,10 @@ class AdminLoginRateLimitTests(TestCase):
         cache.clear()
 
     def test_django_admin_login_failures_are_limited(self):
-        url = reverse('admin:login')
-        statuses = [self.client.post(url, {'username': 'root', 'password': 'nope'}).status_code
-                    for _ in range(3)]
+        with django_admin_mounted(True):
+            url = reverse('admin:login')
+            statuses = [self.client.post(url, {'username': 'root', 'password': 'nope'}).status_code
+                        for _ in range(3)]
         self.assertEqual(statuses, [200, 200, 429])
 
 

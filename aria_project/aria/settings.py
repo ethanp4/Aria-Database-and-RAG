@@ -96,6 +96,11 @@ SECURE_CSP = {
 }
 
 
+# The stock Django admin (/admin/, its own user system; the app's roles don't use it) is mounted
+# only when this is true: compose dev sets it, production leaves it off (aria/urls.py).
+ARIA_ENABLE_DJANGO_ADMIN = env.bool('ARIA_ENABLE_DJANGO_ADMIN', default=False)
+
+
 # Application definition
 
 INSTALLED_APPS = [

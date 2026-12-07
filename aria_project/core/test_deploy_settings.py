@@ -53,6 +53,13 @@ class DeploySettingsTests(SimpleTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('mail.E001', result.stdout + result.stderr)
 
+    def test_django_admin_is_not_mounted_in_production(self):
+        # L8: ARIA_ENABLE_DJANGO_ADMIN defaults to off
+        probe = ('import django; django.setup(); from django.urls import get_resolver; '
+                 'print(any(str(p.pattern) == "admin/" for p in get_resolver().url_patterns))')
+        result = run(['-c', probe], DJANGO_SETTINGS_MODULE='aria.settings', **PRODUCTION)
+        self.assertEqual(result.stdout.strip(), 'False', result.stderr)
+
     def test_secret_key_is_required_without_debug(self):
         env = dict(PRODUCTION, DJANGO_SECRET_KEY='')
         result = run(['manage.py', 'check'], **env)

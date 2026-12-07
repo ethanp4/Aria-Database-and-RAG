@@ -138,7 +138,8 @@ env vars), never in the image or the repo:
 Defaults you normally leave alone: `DJANGO_DEBUG` (unset = False), `ARIA_HTTPS` (on without DEBUG:
 SSL redirect, secure cookies, HSTS), `ARIA_CACHE_BACKEND` (`database` without DEBUG),
 `DB_CONN_MAX_AGE` (60), `ARIA_LOG_LEVEL` (WARNING). Leave the development-only variables unset:
-`SAMPLE_ACCOUNT_PASSWORD`, `DEFAULT_ADMIN_*`, `DEFAULT_STAFF_*`.
+`SAMPLE_ACCOUNT_PASSWORD`, `DEFAULT_ADMIN_*`, `DEFAULT_STAFF_*`, `ARIA_ENABLE_DJANGO_ADMIN` (unset = the stock
+Django admin at `/admin/` is not mounted; compose turns it on for development).
 
 **Trusted proxy.** Both platforms end TLS at their proxy, which forwards plain HTTP and appends the
 client address to `X-Forwarded-For`. With `ARIA_TRUSTED_PROXY_HOPS=1`:
