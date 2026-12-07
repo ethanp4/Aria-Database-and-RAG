@@ -92,7 +92,7 @@ PHOTOS = (
     (('MASK-', 'SNORK-', 'GEN-MASK-', 'GEN-SNORK-'), 'img/photos/mask-snorkel.png'),
     (('FIN-', 'GEN-FIN-'), 'img/photos/fins.png'),
     (('COMP-001', 'COMP-002', 'COMP-003', 'GEN-COMP-', 'GEN-AICOMP-'), 'img/photos/dive-computer.png'),
-    (('SUIT-', 'GEN-WET-'), 'img/photos/wetsuit.jpg'),
+    (('SUIT-', 'GEN-WET-', 'WET7-', 'WET5-'), 'img/photos/wetsuit.jpg'),
     (('LIGHT-', 'GEN-LIGHT-'), 'img/photos/dive-light.jpg'),
 )
 
@@ -108,6 +108,62 @@ SUIT_SIZES = [
     {'size': 'L', 'height_cm': '176-184', 'chest_cm': '100-106'},
     {'size': 'XL', 'height_cm': '184-192', 'chest_cm': '106-112'},
 ]
+
+# Sized product families for Ask Aria (assistant/catalogue.py documents the convention): one SKU
+# per size, sharing attributes['family'] and the same size chart; attributes['size'] is the row.
+WETSUIT_CHART = [
+    {'size': 'S', 'height_cm': '164-172', 'weight_kg': '55-65', 'chest_cm': '86-91', 'waist_cm': '71-76'},
+    {'size': 'M', 'height_cm': '170-178', 'weight_kg': '65-75', 'chest_cm': '91-96', 'waist_cm': '76-81'},
+    {'size': 'MT', 'height_cm': '175-183', 'weight_kg': '70-80', 'chest_cm': '96-101', 'waist_cm': '81-86'},
+    {'size': 'L', 'height_cm': '178-186', 'weight_kg': '80-90', 'chest_cm': '101-106', 'waist_cm': '86-91'},
+    {'size': 'XL', 'height_cm': '183-191', 'weight_kg': '90-100', 'chest_cm': '106-111', 'waist_cm': '91-96'},
+]
+BCD_CHART = [
+    {'size': 'XS', 'chest_cm': '76-86', 'height_cm': '150-162'},
+    {'size': 'S', 'chest_cm': '86-96', 'height_cm': '158-170'},
+    {'size': 'M', 'chest_cm': '96-106', 'height_cm': '168-180'},
+    {'size': 'L', 'chest_cm': '106-116', 'height_cm': '178-190'},
+    {'size': 'XL', 'chest_cm': '116-126', 'height_cm': '186-198'},
+]
+# (sku prefix, family slug, name, category, description, price, chart, {size: stock}, attributes)
+SIZED_FAMILIES = (
+    ('WET7-PAC', 'pacific-7mm-wetsuit', 'Pacific 7 mm wetsuit', 'Buoyancy & Exposure',
+     'Cold-water 7 mm full suit with sealed seams and a back zip.', '459.00', WETSUIT_CHART,
+     {'S': 4, 'M': 7, 'MT': 6, 'L': 5, 'XL': 2},
+     {'thickness_mm': 7, 'material': 'neoprene', 'zip': 'back zip'}),
+    ('WET5-CST', 'coastal-5mm-wetsuit', 'Coastal 5 mm wetsuit', 'Buoyancy & Exposure',
+     'Stretch 5 mm full suit for cool coastal water.', '389.00', WETSUIT_CHART,
+     {'S': 6, 'M': 8, 'MT': 3, 'L': 6, 'XL': 0},
+     {'thickness_mm': 5, 'material': 'stretch neoprene', 'zip': 'chest zip'}),
+    ('BCD-REEF', 'reef-jacket-bcd', 'Reef jacket BCD', 'Buoyancy & Exposure',
+     'Jacket-style BCD with integrated weight pockets and a single cam band.', '649.00', BCD_CHART,
+     {'XS': 2, 'S': 5, 'M': 6, 'L': 4, 'XL': 3},
+     {'inflator_fitting': 'standard', 'tank_mount': 'single', 'weight_pockets': 'integrated'}),
+)
+# compatibility facts read by Ask Aria (gear-compatibility.md rules), by SKU
+SKU_ATTRIBUTES = {
+    'REG-001': {'connection': 'DIN', 'stage': 'first stage'},
+    'REG-004': {'connection': 'yoke', 'stage': 'first stage'},
+    'HOSE-002': {'inflator_fitting': 'standard', 'hose': 'low-pressure inflator'},
+    'BCD-001': {'inflator_fitting': 'standard', 'tank_mount': 'single'},
+    'BCD-002': {'inflator_fitting': 'standard', 'tank_mount': 'single'},
+}
+EXTRA_PRODUCTS = (
+    ('REG-004', 'Yoke regulator first stage', 'Regulators & Air', 'Yoke (INT) first stage for rental and resort tanks.', '349.00', 8),
+    ('HOSE-002', 'Low-pressure inflator hose', 'Regulators & Air', 'Standard quick-disconnect inflator hose for BCDs.', '29.95', 14),
+)
+
+
+def sized_products():
+    """Rows (sku, name, category, description, price, stock, extras) for SIZED_FAMILIES."""
+    rows = []
+    for prefix, slug, name, category, description, price, chart, stock_by_size, attributes in SIZED_FAMILIES:
+        for row in chart:
+            size = row['size']
+            rows.append((f'{prefix}-{size}', f'{name} — {size}', category, description, price,
+                         stock_by_size[size], {'size_chart': chart,
+                                               'attributes': {'family': slug, 'size': size, **attributes}}))
+    return rows
 
 
 def photo_for(sku):
@@ -126,8 +182,14 @@ def catalogue_extras(sku):
     elif sku.startswith(('SUIT-', 'GEN-WET-')):
         extras['size_chart'] = SUIT_SIZES
         extras['attributes'] = {'material': 'stretch neoprene', 'zip': 'back zip'}
+        if sku == 'SUIT-001':
+            extras['attributes']['thickness_mm'] = 3
+        elif sku == 'SUIT-002':
+            extras['attributes']['thickness_mm'] = 5
     elif sku.startswith(('COMP-001', 'COMP-002', 'COMP-003', 'GEN-COMP-', 'GEN-AICOMP-')):
         extras['attributes'] = {'modes': 'air and nitrox', 'depth_rating': '100 m'}
+    if sku in SKU_ATTRIBUTES:
+        extras['attributes'] = dict(SKU_ATTRIBUTES[sku])
     return extras
 
 SAMPLE_ACCOUNTS = (
@@ -198,7 +260,7 @@ class Command(BaseCommand):
             )
             created_categories += was_created
 
-        product_data = list(PRODUCTS)
+        product_data = list(PRODUCTS) + list(EXTRA_PRODUCTS)
         for family_code, name, category_name, description, base_price in PRODUCT_FAMILIES:
             for variant_index, (variant_name, variant_description) in enumerate(
                 PRODUCT_VARIANTS,
@@ -217,9 +279,10 @@ class Command(BaseCommand):
                     4 + (variant_index % 17),
                 ))
 
+        product_data = [row + ({},) for row in product_data] + sized_products()
         created_products = 0
-        for sku, name, category_name, description, price, stock in product_data:
-            extras = catalogue_extras(sku)
+        for sku, name, category_name, description, price, stock, sized in product_data:
+            extras = {**catalogue_extras(sku), **sized}
             product, was_created = Product.objects.get_or_create(
                 sku=sku,
                 defaults={
@@ -237,6 +300,9 @@ class Command(BaseCommand):
             # older seeds have no photos yet; never overwrite a photo an admin chose
             if not was_created and not product.image and extras['image']:
                 Product.objects.filter(pk=product.pk).update(**extras)
+            # older seeds have no Ask Aria attributes; never overwrite attributes an admin set
+            elif not was_created and not product.attributes and extras.get('attributes'):
+                Product.objects.filter(pk=product.pk).update(attributes=extras['attributes'])
 
         self.stdout.write(self.style.SUCCESS(
             'Sample data ready: '

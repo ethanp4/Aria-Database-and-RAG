@@ -303,10 +303,10 @@ class SampleDataCommandTests(TestCase):
         self.assertEqual(Account.objects.count(), 10)
         self.assertEqual(Account.objects.filter(profile__isnull=False).count(), 10)
         self.assertEqual(Category.objects.count(), 6)
-        self.assertEqual(Product.objects.count(), 200)
+        self.assertEqual(Product.objects.count(), 217)
         self.assertEqual(
             Product.objects.filter(category__isnull=False).count(),
-            200,
+            217,
         )
         self.assertEqual(
             Account.objects.filter(account_type='admin').count(),
@@ -318,7 +318,26 @@ class SampleDataCommandTests(TestCase):
         self.assertEqual(Account.objects.count(), 10)
         self.assertEqual(Account.objects.filter(profile__isnull=False).count(), 10)
         self.assertEqual(Category.objects.count(), 6)
-        self.assertEqual(Product.objects.count(), 200)
+        self.assertEqual(Product.objects.count(), 217)
+
+    def test_sized_families_follow_the_ask_aria_convention(self):
+        # assistant/catalogue.py: one SKU per size, shared attributes['family'] and size chart
+        from assistant import catalogue
+        call_command('create_sample_data', verbosity=0)
+        for slug, sizes in (('pacific-7mm-wetsuit', ['S', 'M', 'MT', 'L', 'XL']),
+                            ('coastal-5mm-wetsuit', ['S', 'M', 'MT', 'L', 'XL']),
+                            ('reef-jacket-bcd', ['XS', 'S', 'M', 'L', 'XL'])):
+            with self.subTest(family=slug):
+                members = catalogue.family_members(slug)
+                self.assertEqual([catalogue.size_of(p) for p in members], sizes)
+                chart = members[0].size_chart
+                self.assertTrue(all(p.size_chart == chart for p in members))
+                self.assertEqual([row['size'] for row in chart], sizes)
+        mt = catalogue.sku_for_size('pacific-7mm-wetsuit', 'MT')
+        self.assertEqual(mt.name, 'Pacific 7 mm wetsuit — MT')
+        self.assertEqual(catalogue.match_size(mt.size_chart, {'height_cm': 178, 'weight_kg': 75}).size, 'MT')
+        self.assertEqual(Product.objects.get(sku='REG-001').attributes['connection'], 'DIN')
+        self.assertEqual(Product.objects.get(sku='REG-004').attributes['connection'], 'yoke')
 
 
 class SampleDataCarrierTests(TestCase):
