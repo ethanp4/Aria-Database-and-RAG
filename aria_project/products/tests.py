@@ -936,11 +936,25 @@ class PopularProductsCacheTests(TestCase):
             self.assertIsNone(cache.get(lock))
             self.assertEqual(self._aggregates(lambda: display.popular_products(2))[1], 0)
 
-    def test_cold_cache_with_a_rebuild_in_progress_shows_nothing_rather_than_piling_on(self):
+    def test_cold_cache_builds_even_while_another_worker_rebuilds(self):
+        """With no stale list to serve the caller builds it itself (only a cold cache can pile on)."""
         from django.core.cache import cache
         from products import display
-        cache.add(display._popular_cache_key(2, 7) + ':rebuild', 'other worker', 60)
-        self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([], 0))
+        lock = display._popular_cache_key(2, 7) + ':rebuild'
+        cache.add(lock, 'other worker', 60)
+        self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.b.pk, self.a.pk], 1))
+        self.assertEqual(cache.get(lock), 'other worker')   # not ours: left alone
+
+    def test_a_lock_taken_over_after_expiry_is_not_released_by_the_old_holder(self):
+        from django.core.cache import cache
+        from products import display
+        key = 'test:stale-while-rebuild'
+
+        def slow_build():   # our lock expired mid-build and another worker took it
+            cache.set(key + ':rebuild', 'newer worker', 60)
+            return ['value']
+        self.assertEqual(display.cached_stale_while_rebuild(key, slow_build, 60), ['value'])
+        self.assertEqual(cache.get(key + ':rebuild'), 'newer worker')
 
     def test_a_failed_rebuild_releases_the_lock(self):
         from unittest import mock

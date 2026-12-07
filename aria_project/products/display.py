@@ -2,6 +2,7 @@
 
 Never exposes Product.cost: templates only get price_now / on_sale added here.
 """
+import uuid
 from datetime import timedelta
 
 from django.core.cache import cache
@@ -97,23 +98,26 @@ def _popular_cache_key(limit, days):
 
 
 def cached_stale_while_rebuild(key, build, fresh_seconds, stale_seconds=POPULAR_STALE_SECONDS,
-                               lock_seconds=POPULAR_LOCK_SECONDS, cold=list):
-    """build() at most once at a time across workers: the cache holds the value with its fresh-until
-    time; when it is stale, the worker that wins `cache.add` of `key:rebuild` (atomic in the
-    database and local-memory caches) rebuilds, and every other worker serves the stale value.
-    With nothing cached yet and a rebuild in progress, others get cold() instead of piling on."""
+                               lock_seconds=POPULAR_LOCK_SECONDS):
+    """The cache holds build()'s value with its fresh-until time. Once it is stale, the worker that
+    wins `cache.add` of `key:rebuild` (atomic in the database and local-memory caches) rebuilds it
+    and every other worker serves the stale value meanwhile. With nothing cached yet (cold) the
+    caller builds it itself. The lock holds a per-call token and is released only by its owner, so
+    a rebuild that outlives lock_seconds never deletes the next holder's lock."""
     entry = cache.get(key)
     now = timezone.now().timestamp()
     if entry is not None and entry['fresh_until'] > now:
         return entry['value']
-    lock = f'{key}:rebuild'
-    if not cache.add(lock, 1, lock_seconds):
-        return entry['value'] if entry is not None else cold()
+    lock, token = f'{key}:rebuild', uuid.uuid4().hex
+    owner = cache.add(lock, token, lock_seconds)
+    if not owner and entry is not None:
+        return entry['value']
     try:
         value = build()
         cache.set(key, {'value': value, 'fresh_until': now + fresh_seconds}, fresh_seconds + stale_seconds)
     finally:
-        cache.delete(lock)
+        if owner and cache.get(lock) == token:
+            cache.delete(lock)
     return value
 
 
