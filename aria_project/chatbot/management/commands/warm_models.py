@@ -1,7 +1,9 @@
-"""Load (and on first run download, ~90 MB) the in-process embedding model before serving.
+"""Download (first run, ~90 MB) and test-load the in-process embedding model before serving.
 
-The container CMD runs this before gunicorn, so the first chat question doesn't wait for the
-download. Point ARIA_FASTEMBED_CACHE_DIR at persistent storage so restarts reuse the files.
+The container CMD runs this in its own process before gunicorn starts, so the model files are on
+disk and a broken model shows up in the startup log. It does not load the model into the gunicorn
+workers: each worker still loads it from disk (a second or two) on its first chat question.
+Point ARIA_FASTEMBED_CACHE_DIR at persistent storage so restarts reuse the files.
 With the Ollama provider there is nothing in-process to warm.
 
 A failure only warns (exit 0) unless --strict: the shop must start even when the model can't
@@ -14,7 +16,8 @@ from chatbot import providers
 
 
 class Command(BaseCommand):
-    help = 'Download/load the fastembed embedding model so the first chat request is fast.'
+    help = ('Download and test-load the fastembed embedding model before serving (each gunicorn '
+            'worker still loads it on its first chat question).')
 
     def add_arguments(self, parser):
         parser.add_argument('--strict', action='store_true', help='exit with an error if warming fails')

@@ -24,7 +24,7 @@ ALL DATA IS SYNTHETIC. Never load real personal data into any of these environme
 |---|---|---|
 | Web server | `gunicorn` (`aria_project/gunicorn.conf.py`) | `gthread` workers: 2 processes × 4 threads by default (`WEB_CONCURRENCY`, `GUNICORN_THREADS`). Threads matter because a chat answer streams for up to a minute. Binds `0.0.0.0:$PORT` (default 8000). |
 | Static files | WhiteNoise, `collectstatic` at **build** time | Hashed file names, gzip/brotli copies, `Cache-Control: immutable`. No bucket or CDN needed at this scale. |
-| Startup | `python manage.py warm_models && exec gunicorn ...` | `warm_models` loads the fastembed model before traffic. It only warns on failure, so the shop still starts; the chatbot answers 503 until the model loads. |
+| Startup | `python manage.py warm_models && exec gunicorn ...` | `warm_models` downloads and test-loads the fastembed model before gunicorn starts (in its own process: each worker still loads it from disk on its first chat question). It only warns on failure, so the shop still starts; the chatbot answers 503 until the model loads. |
 | User | `aria` (uid 1000), not root | |
 | Health | `GET /healthz` | `SELECT 1` on the database: `200 {"status":"ok"}` or `503`. No auth. It answers before host validation and the HTTPS redirect, so probes can call the container by IP over HTTP. |
 | Guards | `DEBUG` off by default; `DJANGO_SECRET_KEY` required without DEBUG; FakeGateway refused unless `ARIA_ALLOW_FAKE_GATEWAY=true` | The app stops at startup with a clear `ImproperlyConfigured` message. |
@@ -76,7 +76,8 @@ session-level `SET` (PgBouncer only restores a few parameters, such as `TimeZone
 - Nothing in the app uses `LISTEN`, advisory locks or session `SET`. Row locks (`select_for_update`) are
   transaction-scoped and work through the pooler, so checkout invariants 2 and 4 hold.
 - **Migrations, ingest and seeding use the direct host.** They run long DDL transactions, and future
-  `AddIndexConcurrently` migrations (planned for Task 12) can't run through PgBouncer.
+  `AddIndexConcurrently` migrations (accounts 0007, orders 0005/0006, products 0006, refunds 0004)
+  can't run through PgBouncer.
   `seed_business --verify-only` streams 120k orders with `.iterator()`, which works best with a real
   server-side cursor.
 
@@ -221,6 +222,15 @@ ARIA_EMBED_PROVIDER=fastembed python /rag/ingest_documents.py
 python manage.py refresh_analytics_rollups --rebuild
 ```
 
+- **Scheduled jobs** (Container Apps scheduled jobs, Render Cron Jobs or cron; all with the direct
+  connection string):
+
+  | When | Command | Why |
+  |---|---|---|
+  | daily, after midnight site time | `python manage.py refresh_analytics_rollups` | analytics rollups + warm tab caches (below) |
+  | daily | `python manage.py clearsessions` | Django never deletes expired sessions by itself; the `django_session` table grows with every visitor |
+  | hourly | `python manage.py shell -c "from django.db import connection; from django.utils import timezone; connection.cursor().execute('DELETE FROM aria_cache WHERE expires < %s', [timezone.now()])"` | optional: `DatabaseCache` deletes an expired row only when that key is read again or when a write finds the table over `MAX_ENTRIES` (it then removes expired rows first, and a third of the live ones if still over). Rate-limit buckets are never read again once their window has passed, so they pile up until a cull; this removes them early. Keys with no timeout (sign-in generations) never expire and stay |
+
 - Schedule `python manage.py refresh_analytics_rollups` **daily** shortly after midnight site time,
   with the direct connection string (Container Apps scheduled job, Render Cron Job or cron; commands in
   docs/performance-and-scale.md, "Scheduling the rollups"). If it stops running, analytics stays
@@ -288,8 +298,13 @@ az containerapp create -g $RG -n $APP --environment $ENV \
     ARIA_ALLOW_FAKE_GATEWAY=true
 ```
 
+- **Direct connection secret:** the release job and the scheduled jobs below use the **direct**
+  (non-pooled) Neon string. Store it once as its own secret:
+  `az containerapp secret set -g $RG -n $APP --secrets database-url-direct=<direct url>` and, for each
+  job, `--secrets database-url-direct=<direct url>` on `az containerapp job create` (jobs have their own
+  secrets), then `--env-vars DATABASE_URL=secretref:database-url-direct`.
 - **Release job:** create a manual Container Apps **job** from the same image with
-  `DATABASE_URL=<direct url>` and command
+  `DATABASE_URL=secretref:database-url-direct` and command
   `sh -c "python manage.py migrate --noinput && python manage.py createcachetable"`. Start it
   (`az containerapp job start`) before switching traffic to the new revision. Add the ingest command
   when documents changed.
@@ -310,7 +325,9 @@ az containerapp create -g $RG -n $APP --environment $ENV \
    `WEB_CONCURRENCY=1`.
 3. **Environment:** the variables in section 3, with `ARIA_TRUSTED_PROXY_HOPS=1` and
    `DJANGO_ALLOWED_HOSTS=<service>.onrender.com`.
-4. **Health check path:** `/healthz`.
+4. **Health check path:** `/healthz`. Render calls it every few seconds and every call wakes Neon, so
+   the database never sleeps and the free compute hours run out; on a demo either clear the health
+   check path (Render then checks only that the port answers) or accept the always-on Neon cost.
 5. **Pre-deploy command** (paid instance types):
    `sh -c "python manage.py migrate --noinput && python manage.py createcachetable"`, with
    `DATABASE_URL` pointing at the direct host. Render applies the service's environment to the
@@ -320,6 +337,8 @@ az containerapp create -g $RG -n $APP --environment $ENV \
    your machine.
 6. The ingest and optional seed steps (section 4) run from your machine or a Render **one-off job**
    with the same image.
+7. **Cron Jobs** (section 4, "Scheduled jobs"): one Render Cron Job service per schedule, same image,
+   with `DATABASE_URL` set to the direct string.
 
 ## 7. Cost notes (prices checked 2026-12-06; check current pricing before deciding)
 
@@ -343,5 +362,6 @@ paid Neon plan.
 - A real email provider (`ARIA_EMAIL_BACKEND=smtp`).
 - Chat transcript retention (90 days, then anonymised) and the Claude API's own data retention must be
   configured and verified before the privacy notice claims them.
-- Index migrations on large tables: new indexes on `orders`/`order_items`-sized tables should use
-  `AddIndexConcurrently` (non-atomic migration) through the direct host (Task 12).
+- Index migrations on large tables: every new index on `orders`/`order_items`-sized tables must use
+  `AddIndexConcurrently` (non-atomic migration, as the existing index migrations do) and run through
+  the direct host.
