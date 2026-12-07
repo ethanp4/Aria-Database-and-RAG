@@ -12,7 +12,9 @@ from datetime import datetime, time, timedelta
 from django.db.models import Count, Q, Sum
 from django.utils import timezone
 
+from accounts.models import Account, Profile
 from core.forms import parse_order_reference
+from orders.models import Order
 
 from .models import Refund
 
@@ -107,14 +109,18 @@ def search_q(text):
     if match:
         number = int(match.group(1))
         return Q(pk=number) | Q(order_id=number)
+    # each part is a subquery answered by an index (trigram on the order contact columns and the
+    # profile name/email, unique username), not a join of every refund to its order and profile
     words = text.split()
-    q = (Q(order__contact_email__icontains=text) | Q(account__profile__email__icontains=text)
-         | Q(order__contact_name__icontains=text) | Q(account__username__iexact=text))
     name = Q()
     for word in words[:3]:
-        name &= (Q(account__profile__first_name__icontains=word)
-                 | Q(account__profile__last_name__icontains=word))
-    return q | name
+        name &= Q(first_name__icontains=word) | Q(last_name__icontains=word)
+    orders = Order.objects.filter(Q(contact_email__icontains=text) | Q(contact_name__icontains=text))
+    profiles = Profile.objects.filter(Q(email__icontains=text) | name)
+    # usernames are stored lowercase (register, login and the seeders lowercase them)
+    accounts = Account.objects.filter(username=text.lower())
+    return (Q(order_id__in=orders.values('pk')) | Q(account_id__in=profiles.values('account_id'))
+            | Q(account_id__in=accounts.values('pk')))
 
 
 def queue_queryset(filters):

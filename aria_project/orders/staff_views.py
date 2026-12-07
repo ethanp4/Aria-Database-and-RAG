@@ -14,7 +14,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-from accounts.models import ROLE_ADMIN, ROLE_STAFF
+from accounts.models import ROLE_ADMIN, ROLE_STAFF, Account, Profile
 from accounts.permissions import current_account, role_required
 from orders.forms import MarkShippedForm, StaffOrderFilterForm
 from orders.models import Order
@@ -25,6 +25,7 @@ from refunds.console import MAX_PAGES, capped_count, customer_name, page_of
 from refunds.models import Refund, RefundEvent
 
 PER_PAGE = 50
+ACCOUNT_MATCH_CAP = 2000
 _ORDER_NUMBER = re.compile(r'^\s*(?:AR[\s-]*)?0*(\d{1,12})\s*$', re.IGNORECASE)
 OPEN_REFUND = (Refund.Status.REQUESTED, Refund.Status.APPROVED)
 
@@ -33,14 +34,39 @@ def _day_start(day):
     return timezone.make_aware(datetime.combine(day, time.min))
 
 
+def _matching_accounts(text):
+    """Accounts whose username is `text` or whose profile first/last name is one of its words
+    (case-insensitive). None when more than ACCOUNT_MATCH_CAP match (then the caller filters with
+    a subquery instead of a list of ids)."""
+    names = Q()
+    for word in text.split()[:3]:
+        names |= Q(first_name__iexact=word) | Q(last_name__iexact=word)
+    # usernames are stored lowercase (register, login and the seeders lowercase them): unique index
+    ids = set(Account.objects.filter(username=text.lower()).values_list('pk', flat=True))
+    if names:
+        ids |= set(Profile.objects.filter(names).values_list('account_id', flat=True)[:ACCOUNT_MATCH_CAP + 1])
+    return None if len(ids) > ACCOUNT_MATCH_CAP else ids
+
+
 def _search(orders, text):
-    """AR-000123 / 123 -> that order; otherwise contact email or name, username, profile name."""
+    """AR-000123 / 123 -> that order; otherwise contact email or name, username, profile name.
+
+    Every condition is on orders itself (trigram indexes on the contact columns, the account
+    index for the account ids), so Postgres combines index scans instead of joining every order
+    to its account and profile (EXPLAIN on 120k orders: 0.4-2.4 s before, see
+    docs/performance-and-scale.md)."""
     match = _ORDER_NUMBER.match(text)
     if match:
         return orders.filter(pk=int(match.group(1)))
-    q = Q(contact_email__icontains=text) | Q(contact_name__icontains=text) | Q(account__username__iexact=text)
-    for word in text.split()[:3]:
-        q |= Q(account__profile__first_name__iexact=word) | Q(account__profile__last_name__iexact=word)
+    q = Q(contact_email__icontains=text) | Q(contact_name__icontains=text)
+    ids = _matching_accounts(text)
+    if ids is None:  # a very common name: a subquery, the newest-first scan finds a page quickly
+        names = Q(username=text.lower())
+        for word in text.split()[:3]:
+            names |= Q(profile__first_name__iexact=word) | Q(profile__last_name__iexact=word)
+        q |= Q(account_id__in=Account.objects.filter(names).values('pk'))
+    elif ids:
+        q |= Q(account_id__in=ids)
     return orders.filter(q)
 
 

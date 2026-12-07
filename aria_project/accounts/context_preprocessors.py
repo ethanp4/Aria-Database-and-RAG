@@ -1,11 +1,12 @@
 from .models import Profile
 
-# this gets the profile info from the session and makes it available in templates
+# this gets the profile info from the session and makes it available in templates.
+# One query for a signed-in visitor, none for a guest (this runs on every page).
 def current_profile(request):
-    profile_id = Profile.objects.filter(account_id=request.session.get('account_id')).values_list('profile_id', flat=True).first()
+    account_id = request.session.get('account_id')
     profile = (
-        Profile.objects.filter(profile_id=profile_id).first()
-        if profile_id
+        Profile.objects.filter(account_id=account_id).order_by('profile_id').first()
+        if account_id
         else None
     )
     return {"profile": profile}

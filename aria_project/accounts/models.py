@@ -1,4 +1,6 @@
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models
+from django.db.models.functions import Upper
 
 # account_type values: customer, staff, admin
 ROLE_CUSTOMER = 'user'
@@ -48,6 +50,13 @@ class Profile(models.Model):
 
     class Meta:
         db_table = 'profiles'
+        indexes = [
+            # staff order/refund search by customer name or email (iexact and icontains both
+            # compare UPPER(col); trigram GIN answers =, LIKE '%x%' on that expression)
+            GinIndex(OpClass(Upper('first_name'), name='gin_trgm_ops'), name='idx_profiles_first_trgm'),
+            GinIndex(OpClass(Upper('last_name'), name='gin_trgm_ops'), name='idx_profiles_last_trgm'),
+            GinIndex(OpClass(Upper('email'), name='gin_trgm_ops'), name='idx_profiles_email_trgm'),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(department__in=['', 'fulfilment', 'customer_service', 'finance',

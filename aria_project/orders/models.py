@@ -1,5 +1,7 @@
+from django.contrib.postgres.indexes import GinIndex, OpClass
 from django.db import models
 from django.db.models import Q
+from django.db.models.functions import Upper
 
 from orders.pricing import SHIPPING_METHODS
 
@@ -95,6 +97,10 @@ class Order(models.Model):
             # analytics Operations tab: shipped-in-period and time-to-ship (EXPLAIN showed a seq scan)
             models.Index(fields=['shipped_at'], name='idx_orders_shipped',
                          condition=Q(shipped_at__isnull=False)),
+            # staff order/refund search: icontains is UPPER(col) LIKE UPPER('%text%'); trigram
+            # GIN indexes on the same expression answer it without reading every order
+            GinIndex(OpClass(Upper('contact_email'), name='gin_trgm_ops'), name='idx_orders_email_trgm'),
+            GinIndex(OpClass(Upper('contact_name'), name='gin_trgm_ops'), name='idx_orders_name_trgm'),
         ]
         constraints = [
             models.CheckConstraint(
@@ -152,8 +158,8 @@ class OrderItem(models.Model):
     class Meta:
         db_table = 'order_items'
         indexes = [
-            models.Index(fields=['product'], name='idx_order_items_product'),
-            # analytics "not selling": latest order per product without walking every order's items
+            # analytics "not selling": latest order per product without walking every order's items.
+            # It also serves every lookup by product alone (product is its first column).
             models.Index(fields=['product', '-order'], name='idx_order_items_product_order'),
         ]
         constraints = [

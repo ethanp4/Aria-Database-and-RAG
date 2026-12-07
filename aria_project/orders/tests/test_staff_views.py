@@ -1,9 +1,12 @@
+from unittest import mock
+
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from accounts.models import Account
+from accounts.models import Account, Profile
+from orders import staff_views
 from orders.models import Carrier, Order
 from orders.tests.test_models import make_order, make_payment
 from orders.tests.test_views import add_item, confirm, login
@@ -148,6 +151,19 @@ class ConsoleOrderTests(TestCase):
                 rows = self.client.get(reverse('orders:staff_list'), {'q': q}).context['rows']
                 self.assertEqual([o.pk for o in rows], [a.pk])
         self.assertNotIn(b.pk, [o.pk for o in self.client.get(reverse('orders:staff_list'), {'q': a.reference}).context['rows']])
+
+    def test_search_by_username_and_profile_name_both_query_shapes(self):
+        """Account-side matches (username, profile first/last name) use an id list, or a subquery
+        when a name matches more accounts than ACCOUNT_MATCH_CAP; both give the same rows."""
+        Profile.objects.create(account=self.customer, first_name='Marlin', last_name='Reefwalker',
+                               email='cust1@example.test')
+        mine = make_order(account=self.customer, contact_name='Ship To Someone', contact_email='x@example.com')
+        make_order(account=None, contact_name='Other Person', contact_email='other@example.com')
+        for cap in (staff_views.ACCOUNT_MATCH_CAP, 0):
+            for q in ('cust1', 'CUST1', 'marlin', 'Reefwalker', 'Marlin Reefwalker'):
+                with self.subTest(cap=cap, q=q), mock.patch.object(staff_views, 'ACCOUNT_MATCH_CAP', cap):
+                    rows = self.client.get(reverse('orders:staff_list'), {'q': q}).context['rows']
+                    self.assertEqual([o.pk for o in rows], [mine.pk])
 
     def test_payment_filter(self):
         paid = confirm(make_order())

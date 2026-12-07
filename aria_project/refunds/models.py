@@ -5,7 +5,7 @@ Risk fields (risk_score, risk_level, risk_factors) are staff/admin only: never r
 on customer pages or send them to the customer-facing chatbot (use CUSTOMER_FIELDS).
 """
 from django.db import models
-from django.db.models import Q
+from django.db.models import F, Q
 
 
 class Refund(models.Model):
@@ -78,6 +78,13 @@ class Refund(models.Model):
             # console Home: "decided today" and "refunded this quarter"
             models.Index(fields=['decided_at'], name='idx_refunds_decided'),
             models.Index(fields=['refunded_at'], name='idx_refunds_refunded'),
+            # queue sorts (refunds/console.py SORTS): read the first page in index order instead of
+            # joining every refund to its order and sorting (EXPLAIN: a seq scan of orders per page)
+            models.Index(F('risk_score').desc(), 'created_at', 'refund_id', name='idx_refunds_risk_sort'),
+            models.Index(F('amount').desc(), F('refund_id').desc(), name='idx_refunds_amount_sort'),
+            # the open queue (status=requested) by risk: a small partial index
+            models.Index(F('risk_score').desc(), 'created_at', 'refund_id', name='idx_refunds_open_risk',
+                         condition=Q(status='requested')),
         ]
         constraints = [
             models.CheckConstraint(

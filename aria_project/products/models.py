@@ -87,6 +87,11 @@ class InventoryMovement(models.Model):
 
     class Meta:
         db_table = 'inventory_movements'
+        indexes = [
+            # newest movements first (admin dashboard); one movement per sold line, so this table
+            # grows faster than orders
+            models.Index(fields=['created_at', 'movement_id'], name='idx_inv_movements_created'),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(reason__in=['SALE', 'RESTOCK', 'REFUND', 'ADJUSTMENT']),

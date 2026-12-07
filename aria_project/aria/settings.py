@@ -111,6 +111,8 @@ INSTALLED_APPS = [
     'django.contrib.messages',
     'django.contrib.staticfiles',
     'django.contrib.humanize',
+    # GinIndex/OpClass (trigram search indexes); part of Django, no extra dependency
+    'django.contrib.postgres',
     'accounts',
     'cart',
     'core',
@@ -338,6 +340,10 @@ ARIA_ALLOW_FAKE_GATEWAY = env.bool('ARIA_ALLOW_FAKE_GATEWAY', default=False)
 # Results are cached per tab + filters; there is no invalidation, the TTL bounds staleness.
 ANALYTICS_CACHE_SECONDS = env.int('ANALYTICS_CACHE_SECONDS', default=600)
 ANALYTICS_WORKLOAD_CACHE_SECONDS = env.int('ANALYTICS_WORKLOAD_CACHE_SECONDS', default=60)
+# Order and product-sales totals read whole days from the daily rollup tables, built by
+# `manage.py refresh_analytics_rollups` (schedule it daily; docs/performance-and-scale.md).
+# Days the rollups don't cover are read from the raw orders, so this only trades speed.
+ARIA_ANALYTICS_ROLLUPS = env.bool('ARIA_ANALYTICS_ROLLUPS', default=True)
 # ESTIMATES, not accounting data (an accounting system is out of scope). Shown with an
 # "Estimate" label wherever they are used. Percentages are of net revenue unless noted.
 from decimal import Decimal  # noqa: E402
