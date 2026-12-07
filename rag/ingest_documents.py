@@ -21,7 +21,7 @@ FASTEMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 CANONICAL_EMBED_MODEL = {"ollama": "all-MiniLM-L6-v2", "fastembed": "all-MiniLM-L6-v2"}
 EMBEDDING_DIMENSIONS = 384
 MAX_CHUNK_WORDS = 150
-# Keep in step with rag/README.md "Index tables (DDL)" (a Django migration will match it).
+# Keep in step with rag/README.md "Index tables (DDL)" and aria_project/chatbot/migrations/0001.
 SEARCH_VECTOR_DDL = """
   ALTER TABLE rag_document_chunks ADD COLUMN IF NOT EXISTS search_vector TSVECTOR
     GENERATED ALWAYS AS (
@@ -145,13 +145,18 @@ def main():
   if any(len(embedding) != EMBEDDING_DIMENSIONS for embedding in embeddings):
     raise ValueError(f"Expected {EMBEDDING_DIMENSIONS}-dimensional embeddings")
 
-  connection = psycopg2.connect(
-    dbname=os.getenv("DB_NAME", "aria"),
-    user=os.getenv("DB_USER", "aria"),
-    password=os.getenv("DB_PASSWORD", "pass"),
-    host=os.getenv("DB_HOST", "localhost"),
-    port=os.getenv("DB_PORT", "5433"),
-  )
+  database_url = os.getenv("DATABASE_URL", "")
+  if database_url:
+    # production (Neon): use the DIRECT host, not -pooler (long transaction, see docs/deploy.md)
+    connection = psycopg2.connect(database_url)
+  else:
+    connection = psycopg2.connect(
+      dbname=os.getenv("DB_NAME", "aria"),
+      user=os.getenv("DB_USER", "aria"),
+      password=os.getenv("DB_PASSWORD", "pass"),
+      host=os.getenv("DB_HOST", "localhost"),
+      port=os.getenv("DB_PORT", "5433"),
+    )
   try:
     with connection:
       with connection.cursor() as cursor:
