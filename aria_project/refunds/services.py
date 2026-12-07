@@ -539,7 +539,7 @@ def decline(refund, actor, reason, expected_version):
     return r
 
 
-def complete(refund, actor, gateway=None):
+def complete(refund, actor, gateway=None, *, _unsent_marker=None):
     """approved -> refunded: returns the money and restocks, exactly once.
 
     1. Short transaction: lock the refund, check it is approved and fits the payment, and
@@ -561,31 +561,41 @@ def complete(refund, actor, gateway=None):
     message says the refund may have been sent; retrying complete confirms it. After a
     definite gateway decline the refund moves to payout_declined and the payout marker is cleared
     (no money moved); only an admin resolves it (retry_payout / mark_refunded_outside).
+
+    An InvalidTransition is always raised before the gateway call. If this call set the marker
+    (or retry_payout set it for a new attempt, `_unsent_marker`), that attempt's key never reached
+    the provider, so the marker is cleared again (_clear_unsent_marker): otherwise a refund whose
+    payment filled up in between (overflow race) would stay "payout pending" with no way out.
+    A marker from an earlier attempt that may have reached the gateway is always kept.
     """
     _require_decider(actor)
     gateway = gateway or get_gateway()
-
-    with transaction.atomic():
-        r = Refund.objects.select_for_update().get(pk=refund.pk)
-        if r.status == Refund.Status.REFUNDED:
-            return r
-        if r.status == Refund.Status.PAYOUT_DECLINED:
-            raise InvalidTransition('The payment provider declined this payout. An admin can retry it '
-                                    'or record a refund made outside Aria.')
-        if r.status != Refund.Status.APPROVED:
-            raise InvalidTransition('Only an approved refund can be paid out.')
-        if needs_second_person(r, actor):
-            raise InvalidTransition(SECOND_PERSON_MESSAGE)
-        payment = Payment.objects.get(pk=r.payment_id)
-        if payment.refunded_amount + r.amount > payment.amount:
-            raise InvalidTransition('This refund is more than is left on the payment.')
-        if r.payout_attempted_at is None:
-            r.payout_attempted_at = timezone.now()
-            r.save(update_fields=['payout_attempted_at', 'updated_at'])
-
+    unsent = _unsent_marker
     try:
         with transaction.atomic():
+            r = Refund.objects.select_for_update().get(pk=refund.pk)
+            if r.status == Refund.Status.REFUNDED:
+                return r
+            if r.status == Refund.Status.PAYOUT_DECLINED:
+                raise InvalidTransition('The payment provider declined this payout. An admin can retry it '
+                                        'or record a refund made outside Aria.')
+            if r.status != Refund.Status.APPROVED:
+                raise InvalidTransition('Only an approved refund can be paid out.')
+            if needs_second_person(r, actor):
+                raise InvalidTransition(SECOND_PERSON_MESSAGE)
+            payment = Payment.objects.get(pk=r.payment_id)
+            if payment.refunded_amount + r.amount > payment.amount:
+                raise InvalidTransition('This refund is more than is left on the payment.')
+            if r.payout_attempted_at is None:
+                r.payout_attempted_at = timezone.now()
+                r.save(update_fields=['payout_attempted_at', 'updated_at'])
+                unsent = r.payout_attempted_at
+        with transaction.atomic():
             r = _pay_out(refund.pk, actor, gateway)
+    except InvalidTransition:
+        if unsent is not None:
+            _clear_unsent_marker(refund.pk, unsent)
+        raise
     except _GatewayDeclined as exc:
         logger.error('refund gateway declined: refund=%s error=%s', refund.pk, exc)
         _mark_payout_declined(refund.pk, actor, str(exc))
@@ -672,6 +682,20 @@ def _restock_and_record(r, actor, action, from_status, note=''):
     _event(r, actor, action, from_status, note=' · '.join(notes))
 
 
+# an attempt whose key never reached the gateway (InvalidTransition before the call): clear its
+# marker so the refund is a plain approved refund again (staff can undo and decline it, or an
+# admin retries once the cause is fixed). Only the marker this attempt set, and only while still
+# approved: a marker from an attempt that may have been sent is never cleared.
+def _clear_unsent_marker(refund_id, marker):
+    with transaction.atomic():
+        r = Refund.objects.select_for_update().get(pk=refund_id)
+        if r.status != Refund.Status.APPROVED or r.payout_attempted_at != marker:
+            return
+        r.payout_attempted_at = None
+        r.save(update_fields=['payout_attempted_at', 'updated_at'])
+    logger.warning('refund payout not sent, marker cleared: refund=%s attempt=%s', refund_id, r.payout_attempt)
+
+
 # the provider definitely refused (nothing moved): approved -> payout_declined, marker cleared
 def _mark_payout_declined(refund_id, actor, error):
     with transaction.atomic():
@@ -716,7 +740,9 @@ def retry_payout(refund, actor, expected_version, gateway=None):
         _event(r, actor, RefundEvent.Action.PAYOUT_RETRIED, Refund.Status.PAYOUT_DECLINED,
                note=f'Attempt {r.payout_attempt}')
     logger.info('refund payout retried: refund=%s attempt=%s actor=%s', r.pk, r.payout_attempt, actor.pk)
-    return complete(r, actor, gateway=gateway)
+    # this attempt's key is new, so if complete() stops before the gateway call (InvalidTransition,
+    # e.g. the payment filled up meanwhile) the marker is cleared instead of leaving it stuck
+    return complete(r, actor, gateway=gateway, _unsent_marker=r.payout_attempted_at)
 
 
 def mark_refunded_outside(refund, actor, note, expected_version):

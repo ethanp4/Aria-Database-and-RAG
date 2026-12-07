@@ -668,6 +668,63 @@ class DeclinedPayoutTests(RefundTestBase):
         with self.assertRaises(PayoutPending):
             services.undo_approval(r, self.staff, r.version)
 
+    def overfill_payment(self, r, leave=Decimal('0.01')):
+        """Another refund on the same payment completed in between: less is left than r needs."""
+        payment = Payment.objects.get(pk=r.payment_id)
+        Payment.objects.filter(pk=payment.pk).update(refunded_amount=payment.amount - leave)
+
+    def test_retry_that_overflows_the_payment_is_not_left_stuck(self):
+        # A-I1: the attempt marker is committed by retry_payout; complete() then stops before the
+        # gateway (payment overflow). The unsent attempt must not leave the refund "pending payout"
+        # forever: the marker is cleared, so staff can undo the approval and decline it.
+        r = self.declined()
+        self.overfill_payment(r)
+        gw = FakeGateway()
+        with self.assertRaisesMessage(InvalidTransition, 'more than is left on the payment'):
+            services.retry_payout(r, self.admin, r.version, gateway=gw)
+        r.refresh_from_db()
+        self.assertEqual((r.status, r.payout_attempt), ('approved', 2))
+        self.assertIsNone(r.payout_attempted_at)
+        self.assertEqual([c for c in gw.calls if c[0] == 'refund'], [])
+        r = services.undo_approval(r, self.staff, r.version)
+        r = services.decline(r, self.staff, 'Already refunded on this payment', r.version)
+        self.assertEqual(r.status, 'declined')
+
+    def test_overflow_race_after_the_marker_clears_the_unsent_attempt(self):
+        # plain complete(): the payout marker is committed in step 1, then another refund fills
+        # the payment before step 2 locks it. The gateway was never called, so the marker goes.
+        r = self.approved()
+        real = services._lock_payment_for
+
+        def race(refund):
+            self.overfill_payment(refund)
+            return real(refund)
+        with patch.object(services, '_lock_payment_for', side_effect=race):
+            with self.assertRaises(InvalidTransition):
+                services.complete(r, self.staff, gateway=self.gw)
+        r.refresh_from_db()
+        self.assertEqual(r.status, 'approved')
+        self.assertIsNone(r.payout_attempted_at)
+        self.assertEqual([c for c in self.gw.calls if c[0] == 'refund'], [])
+        services.undo_approval(r, self.staff, r.version)
+
+    def test_an_attempt_that_may_have_reached_the_gateway_keeps_its_marker(self):
+        # a timeout earlier set the marker under this key: a later pre-gateway failure must not
+        # clear it (the first call may have paid; only completing with the same key is safe)
+        class TimesOut(FakeGateway):
+            def refund(self, payment, amount, idempotency_key):
+                raise GatewayTimeout('refund timed out')
+        r = self.approved()
+        with self.assertRaises(RefundGatewayError):
+            services.complete(r, self.staff, gateway=TimesOut())
+        r.refresh_from_db()
+        marker = r.payout_attempted_at
+        self.overfill_payment(r)
+        with self.assertRaises(InvalidTransition):
+            services.complete(r, self.staff, gateway=self.gw)
+        r.refresh_from_db()
+        self.assertEqual(r.payout_attempted_at, marker)
+
     def test_admin_records_a_refund_made_outside_aria(self):
         r = self.declined({self.mask.pk: 2, self.fins.pk: 1})
         with self.assertRaises(InvalidRefund):
