@@ -78,14 +78,14 @@
             <tbody>
                 {% for order in rows %}
                 <tr>
-                    <th scope="row"><a href="{% url 'orders:staff_detail' order.order_id %}">{{ order.reference }}</a></th>
+                    <th scope="row"><a class="ref-nowrap" href="{% url 'orders:staff_detail' order.order_id %}">{{ order.reference }}</a></th>
                     <td class="console-nowrap">{{ order.created_at|date:"M j, H:i" }}</td>
                     <td>{{ order.customer }}{% if not order.account_id %} <span class="console-muted">(Guest)</span>{% endif %}</td>
                     <td class="num">{{ order.item_count }}</td>
                     <td class="num">{{ order.total_amount|floatformat:2|intcomma }}</td>
                     <td><span class="status-badge status-badge--{{ order.payment_tone }}">{{ order.payment_label }}</span></td>
                     <td>{% include "orders/_status_badge.html" %}</td>
-                    <td>{% if order.latest_refund %}<a href="{% url 'refunds:staff_detail' order.latest_refund.pk %}">{{ order.latest_refund.reference }}</a> <span class="console-muted">· {{ order.latest_refund.get_status_display }}</span>{% else %}<span class="console-muted">None</span>{% endif %}</td>
+                    <td>{% if order.latest_refund %}<a class="ref-nowrap" href="{% url 'refunds:staff_detail' order.latest_refund.pk %}">{{ order.latest_refund.reference }}</a> <span class="console-muted">· {{ order.latest_refund.get_status_display }}</span>{% else %}<span class="console-muted">None</span>{% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>

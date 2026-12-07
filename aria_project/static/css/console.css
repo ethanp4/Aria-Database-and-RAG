@@ -172,7 +172,7 @@
 .console-table td, .console-table tbody th { padding: 10px 12px; text-align: left; vertical-align: middle; font-weight: 400; border-top: 1px solid var(--color-border-default); }
 .console-table tbody th a { font-weight: 600; }
 /* order and refund references (AR-…, RF-…) never break at the hyphen on a narrow screen */
-.console-table a[href*="/staff/orders/"], .console-table a[href*="/staff/refunds/"] { white-space: nowrap; }
+.console-table a.ref-nowrap { white-space: nowrap; }
 .console-table .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .console-table tbody tr.is-selected { background: var(--color-brand-subtle); }
 .console-table tbody tr.is-changed { background: var(--color-warning-bg); }

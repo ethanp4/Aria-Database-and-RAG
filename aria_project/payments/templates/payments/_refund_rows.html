@@ -8,8 +8,8 @@
             {% for r in refunds %}
             <tr>
                 <td class="console-nowrap">{% if when == 'declined' %}{{ r.updated_at|date:"M j, H:i" }}{% else %}{{ r.payout_attempted_at|date:"M j, H:i" }}{% endif %}</td>
-                <th scope="row"><a href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }}</a></th>
-                <td><a href="{% url 'orders:staff_detail' r.order_id %}">{{ r.order.reference }}</a></td>
+                <th scope="row"><a class="ref-nowrap" href="{% url 'refunds:staff_detail' r.pk %}">{{ r.reference }}</a></th>
+                <td><a class="ref-nowrap" href="{% url 'orders:staff_detail' r.order_id %}">{{ r.order.reference }}</a></td>
                 <td>{{ r.customer }}</td>
                 <td class="num">{{ r.payout_attempt }}</td>
                 <td class="num">CAD {{ r.amount|floatformat:2|intcomma }}</td>

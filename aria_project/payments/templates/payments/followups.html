@@ -25,7 +25,7 @@
                     {% for p in void_failed %}
                     <tr>
                         <td class="console-nowrap">{{ p.created_at|date:"M j, H:i" }}</td>
-                        <th scope="row"><a href="{% url 'orders:staff_detail' p.order_id %}">{{ p.order.reference }}</a></th>
+                        <th scope="row"><a class="ref-nowrap" href="{% url 'orders:staff_detail' p.order_id %}">{{ p.order.reference }}</a></th>
                         <td>{{ p.order.get_status_display }}</td>
                         <td>{{ p.display }}</td>
                         <td class="num">CAD {{ p.amount|floatformat:2|intcomma }}</td>
