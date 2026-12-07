@@ -9,8 +9,21 @@
   var T = window.AriaTheme;
   if (!T) { return; }
   var LABELS = { auto: 'Auto (match device)', light: 'Light', dark: 'Dark' };
+  // the explicit choice made on this page; kept here because a blocked localStorage (privacy
+  // mode, storage disabled) would read back as "auto" and let the OS setting override it
+  var chosen = null;
+
+  // auto follows the OS setting live; attached first, before anything that touches storage (C-M8)
+  function onSystemChange() { if (current() === 'auto') { T.apply('auto'); } }
+  if (T.media) {
+    if (T.media.addEventListener) { T.media.addEventListener('change', onSystemChange); }
+    else if (T.media.addListener) { T.media.addListener(onSystemChange); }
+  }
+
+  function current() { return chosen || T.read(); }
 
   function save(pref) {
+    chosen = pref;
     try { window.localStorage.setItem(T.key, pref); } catch (e) { /* storage blocked: the choice lasts for this page only */ }
   }
 
@@ -39,22 +52,16 @@
   }
 
   document.addEventListener('DOMContentLoaded', function () {
-    sync(T.read());
+    sync(current());
     document.querySelectorAll('[data-theme-choice]').forEach(function (btn) {
       btn.addEventListener('click', function () { choose(btn.getAttribute('data-theme-choice')); });
     });
   });
 
-  // auto follows the OS setting live
-  if (T.media) {
-    var onChange = function () { if (T.read() === 'auto') { T.apply('auto'); } };
-    if (T.media.addEventListener) { T.media.addEventListener('change', onChange); }
-    else if (T.media.addListener) { T.media.addListener(onChange); }
-  }
-
   // another tab changed the preference
   window.addEventListener('storage', function (event) {
     if (event.key === T.key || event.key === null) {
+      chosen = null;  // storage works and holds the latest choice from any tab
       var pref = T.read();
       T.apply(pref);
       sync(pref);

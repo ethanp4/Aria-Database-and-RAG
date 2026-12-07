@@ -34,6 +34,7 @@ Rules for every screen:
   opens Auto / Light / Dark items with `aria-pressed`. Choosing one saves it, applies it, returns focus
   to the button and announces "Colour theme set to …" in a polite live region. Other open tabs
   follow through the `storage` event.
+- If storage is blocked, the choice lasts for the page (kept in memory) and Auto still follows the OS.
 - Without JavaScript the light theme is used.
 
 ## Type scale

@@ -193,6 +193,19 @@ class ThemeMenuTests(TestCase):
                     username=f'theme-{role}', password_hash='x', account_type=role))
                 self.assert_theme_menu(self.client.get(reverse(page)))
 
+    def test_theme_script_survives_blocked_storage(self):
+        # C-M8 (no JS runner here: pin the source). The OS listener is attached before any
+        # storage access and reads the in-memory choice, so a blocked localStorage neither
+        # stops "auto" from following the OS nor lets the OS override an explicit choice
+        source = (BASE / 'static' / 'js' / 'theme.js').read_text(encoding='utf-8')
+        attach = source.index("addEventListener('change', onSystemChange)")
+        self.assertLess(attach, source.index('window.localStorage'))
+        self.assertLess(attach, source.index("document.addEventListener('DOMContentLoaded'"))
+        self.assertIn("function onSystemChange() { if (current() === 'auto')", source)
+        self.assertIn('function current() { return chosen || T.read(); }', source)
+        self.assertRegex(source, r'function save\(pref\) \{\s+chosen = pref;')
+        self.assertNotIn('T.read() ===', source)
+
     def test_theme_script_runs_before_stylesheets(self):
         html = BASE_HTML.read_text(encoding='utf-8')
         self.assertLess(html.index('window.AriaTheme'), html.index("{% static 'css/aria.css' %}"))
