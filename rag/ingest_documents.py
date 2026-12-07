@@ -1,8 +1,17 @@
+"""Index the Markdown policy documents in rag/documents into rag_document_chunks (rag/README.md).
+
+Safety (security review L9): only files that really live under rag/documents are read (a link
+pointing elsewhere stops the run); a local database needs DB_PASSWORD (no built-in default);
+a DATABASE_URL for a non-local host always uses TLS (sslmode=require unless the URL asks for
+verify-ca / verify-full); an unknown ARIA_EMBED_PROVIDER or a wrong embedding count/size stops
+the run before anything is written.
+"""
 import hashlib
 import json
 import os
 import re
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 from urllib.request import Request, urlopen
 
 import psycopg2
@@ -21,6 +30,8 @@ FASTEMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 CANONICAL_EMBED_MODEL = {"ollama": "all-MiniLM-L6-v2", "fastembed": "all-MiniLM-L6-v2"}
 EMBEDDING_DIMENSIONS = 384
 MAX_CHUNK_WORDS = 150
+LOCAL_DB_HOSTS = {"localhost", "127.0.0.1", "::1"}
+STRONG_SSLMODES = {"require", "verify-ca", "verify-full"}
 # Keep in step with rag/README.md "Index tables (DDL)" and aria_project/chatbot/migrations/0001.
 SEARCH_VECTOR_DDL = """
   ALTER TABLE rag_document_chunks ADD COLUMN IF NOT EXISTS search_vector TSVECTOR
@@ -109,10 +120,48 @@ def embed_with_fastembed(texts):
   return [[float(x) for x in vector] for vector in model.embed(texts)]
 
 
+def document_paths(documents_dir=DOCUMENTS_DIR):
+  """Every Markdown file under documents_dir, refusing any whose real location is elsewhere
+  (a symlinked file or folder pointing outside would otherwise be indexed and served)."""
+  root = Path(documents_dir).resolve()
+  paths = sorted(Path(documents_dir).rglob("*.md"))
+  for path in paths:
+    real = path.resolve()
+    if not real.is_file() or not real.is_relative_to(root):
+      raise SystemExit(f"Refusing {path}: it resolves outside {root}")
+  return paths
+
+
+def connection_args(env=os.environ):
+  """(dsn, keyword arguments) for psycopg2.connect.
+
+  DATABASE_URL (production, Neon): TLS is required unless the host is local; a URL asking for
+  verify-ca / verify-full keeps it. Otherwise DB_* variables, and DB_PASSWORD must be set."""
+  database_url = env.get("DATABASE_URL", "")
+  if database_url:
+    parts = urlsplit(database_url)
+    sslmode = (parse_qs(parts.query).get("sslmode") or [""])[-1]
+    if (parts.hostname or "") in LOCAL_DB_HOSTS or sslmode in STRONG_SSLMODES - {"require"}:
+      return database_url, {}
+    return database_url, {"sslmode": "require"}
+  password = env.get("DB_PASSWORD", "")
+  if not password:
+    raise SystemExit("Set DB_PASSWORD (or DATABASE_URL): the indexer has no default database password")
+  return None, {
+    "dbname": env.get("DB_NAME", "aria"),
+    "user": env.get("DB_USER", "aria"),
+    "password": password,
+    "host": env.get("DB_HOST", "localhost"),
+    "port": env.get("DB_PORT", "5433"),
+  }
+
+
 def main():
   load_dotenv(PROJECT_ROOT / ".env")
   ollama_base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
-  documents = sorted(DOCUMENTS_DIR.rglob("*.md"))
+  documents = document_paths()
+  # fail on configuration before any (slow) embedding work
+  dsn, connect_kwargs = connection_args()
   if not documents:
     raise SystemExit(f"No Markdown documents found in {DOCUMENTS_DIR}")
 
@@ -145,18 +194,8 @@ def main():
   if any(len(embedding) != EMBEDDING_DIMENSIONS for embedding in embeddings):
     raise ValueError(f"Expected {EMBEDDING_DIMENSIONS}-dimensional embeddings")
 
-  database_url = os.getenv("DATABASE_URL", "")
-  if database_url:
-    # production (Neon): use the DIRECT host, not -pooler (long transaction, see docs/deploy.md)
-    connection = psycopg2.connect(database_url)
-  else:
-    connection = psycopg2.connect(
-      dbname=os.getenv("DB_NAME", "aria"),
-      user=os.getenv("DB_USER", "aria"),
-      password=os.getenv("DB_PASSWORD", "pass"),
-      host=os.getenv("DB_HOST", "localhost"),
-      port=os.getenv("DB_PORT", "5433"),
-    )
+  # production (Neon): use the DIRECT host, not -pooler (long transaction, see docs/deploy.md)
+  connection = psycopg2.connect(dsn, **connect_kwargs) if dsn else psycopg2.connect(**connect_kwargs)
   try:
     with connection:
       with connection.cursor() as cursor:

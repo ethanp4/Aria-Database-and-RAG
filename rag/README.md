@@ -41,7 +41,7 @@ $env:ARIA_EMBED_PROVIDER = "fastembed"
 python rag/ingest_documents.py
 ```
 
-The indexer reads `DATABASE_URL` when it is set (otherwise `DB_*`). Against Neon use the **direct** host, not `-pooler`. The production image ships the indexer and documents at `/rag`, so the release step can run `python /rag/ingest_documents.py` (see `docs/deploy.md`).
+The indexer reads `DATABASE_URL` when it is set (otherwise `DB_*`; `DB_PASSWORD` is required, there is no default). A `DATABASE_URL` for any host but localhost always connects with TLS (`sslmode=require`, or the URL's `verify-ca` / `verify-full`). It reads only files that really live under `rag/documents`: a link pointing elsewhere stops the run. Against Neon use the **direct** host, not `-pooler`. The production image ships the indexer and documents at `/rag`, so the release step can run `python /rag/ingest_documents.py` (see `docs/deploy.md`).
 
 ## Start Django
 
