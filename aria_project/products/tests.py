@@ -880,6 +880,12 @@ class StorefrontProductTests(TestCase):
         self.assertContains(r, 'Popular with divers this week')
         self.assertContains(r, 'Reef fins')
 
+    def test_product_form_uses_the_figma_labels(self):
+        from .forms import ProductForm
+        form = ProductForm()
+        self.assertEqual((form['sku'].label, form['reorder_level'].label, form['is_active'].label),
+                         ('SKU', 'Reorder point', 'Show in shop'))
+
     def test_search_without_results_shows_the_category_chips_once(self):
         # Figma D/M-12: only the suggestion chips under "No results"; the filter row would repeat them
         r = self.client.get(reverse('products:browse'), {'q': 'snorkel vest'})

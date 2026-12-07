@@ -159,6 +159,11 @@ class ProductForm(forms.ModelForm):
             'attributes',
             'size_chart',
         )
+        labels = {  # Figma Admin Product edit copy
+            'sku': 'SKU',
+            'reorder_level': 'Reorder point',
+            'is_active': 'Show in shop',
+        }
         help_texts = {
             'cost': 'What one unit costs Aria. Staff and admin only; never shown in the shop.',
             'image': 'Static path of the photo, e.g. img/photos/fins.png. Leave empty for a placeholder.',
