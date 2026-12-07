@@ -295,8 +295,8 @@ class RollupEqualsRawTests(RollupFixture):
     def test_operations_and_overview_query_counts_are_fixed(self):
         # operations: coverage, status (rollup + live/raw), shipping (2 rollup + 3 raw), waiting queue;
         # overview: coverage, orders (2), products (2 + lookup), refunds, stock, slow movers,
-        # customers (rollup and raw in one query), flags
-        for build, n in ((business.operations, 9), (business.overview, 11)):
+        # customers (rollup and raw in one query), flags, unreleased holds
+        for build, n in ((business.operations, 9), (business.overview, 12)):
             with self.subTest(build=build.__name__), self.assertNumQueries(n):
                 build(self.filters(period='12m'))
 

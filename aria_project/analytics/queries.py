@@ -16,6 +16,7 @@ from django.db.models.functions import TruncDate
 from django.utils import timezone
 
 from orders.models import Order, OrderItem
+from payments.models import Payment
 from products.models import Product
 from refunds.models import DuplicateRefundFlag, Refund
 
@@ -388,7 +389,9 @@ def shipping(f):
 
 
 def refund_money_and_open(f, now):
-    """Refunded money excl. tax (current/comparison, by refunded_at) and open-queue counts."""
+    """Refunded money excl. tax (current/comparison, by refunded_at), open-queue counts and
+    declined payouts (money owed that only an admin can resolve: not filtered by country, like
+    the Payment follow-ups page it links to)."""
     cur, cmp = f.current, f.comparison
     money = Q(status=Refund.Status.REFUNDED) & _either((cur, cmp), 'refunded_at')
     code = f.country_code
@@ -401,13 +404,21 @@ def refund_money_and_open(f, now):
         'open_high_late': Count('pk', distinct=True, filter=Q(
             status=Refund.Status.REQUESTED, risk_level=Refund.RiskLevel.HIGH,
             created_at__lt=now - timedelta(hours=24)) & country),
+        'payout_declined': Count('pk', distinct=True, filter=Q(status=Refund.Status.PAYOUT_DECLINED)),
         'oldest_high': Min('created_at', filter=Q(status=Refund.Status.REQUESTED,
                                                   risk_level=Refund.RiskLevel.HIGH) & country),
     }
     if cmp is not None:
         aggs['refunded_cmp'] = Sum(value, filter=Q(status=Refund.Status.REFUNDED)
                                    & cmp.q('refunded_at') & country)
-    return Refund.objects.filter(money | Q(status=Refund.Status.REQUESTED)).aggregate(**aggs)
+    return Refund.objects.filter(
+        money | Q(status__in=[Refund.Status.REQUESTED, Refund.Status.PAYOUT_DECLINED])).aggregate(**aggs)
+
+
+def unreleased_holds():
+    """Payments whose authorization release failed and that nobody has reconciled yet (the
+    "Authorization not released" list on the Payment follow-ups page)."""
+    return Payment.objects.filter(status=Payment.Status.VOID_FAILED).count()
 
 
 def open_flags():

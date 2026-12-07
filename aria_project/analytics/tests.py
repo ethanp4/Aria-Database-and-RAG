@@ -219,6 +219,41 @@ class AggregateTests(Fixture):
         self.assertEqual(kpi(data, 'Median time to decide')['value'], 5.0)
         self.assertEqual(kpi(data, 'Refund rate')['value'], 50.0)       # 1 refund / 2 paid orders
 
+    def declined_payout(self):
+        """A refund staff approved whose payout the provider refused (T17 state)."""
+        r = Refund.objects.create(order=self.o_us, account=self.bob, payment=self.o_us.confirmed_payment,
+                                  amount=Decimal('5.00'), reason='other', idempotency_key=uuid.uuid4(),
+                                  status=Refund.Status.PAYOUT_DECLINED, decided_by=self.staff,
+                                  decided_at=self.now - timedelta(hours=2))
+        Refund.objects.filter(pk=r.pk).update(created_at=self.now - timedelta(hours=3))
+        return r
+
+    def test_refund_decisions_add_up_with_a_declined_payout(self):
+        # B-I1: a payout the provider refused is its own decision row, so the shares sum to 100 %
+        self.declined_payout()
+        data = business.refunds(self.filters())
+        self.assertEqual(data['requested'], 2)
+        self.assertEqual(sum(d['n'] for d in data['decisions']), data['requested'])
+        row = next(d for d in data['decisions'] if d['label'] == 'Payout declined')
+        self.assertEqual((row['n'], row['tone'], row['pct']), (1, 'warning', 50.0))
+
+    def test_attention_flags_declined_payouts_and_unreleased_holds(self):
+        from payments.models import Payment
+        followups = reverse('payments:followups')
+        quiet = business.overview(self.filters())
+        self.assertNotIn(followups, [i['url'] for i in quiet['attention']])
+        self.declined_payout()
+        held = Payment.objects.get(status=Payment.Status.DECLINED)     # the declined checkout
+        Payment.objects.filter(pk=held.pk).update(status=Payment.Status.VOID_FAILED)
+        cache.clear()
+        items = [i for i in business.overview(self.filters())['attention'] if i['url'] == followups]
+        titles = [i['title'] for i in items]
+        self.assertIn('1 refund payout declined by the provider', titles)
+        self.assertIn('1 card authorization not released', titles)
+        # money owed or held is not a country question: shown whatever the filter
+        ca = business.overview(self.filters(country='CA'))['attention']
+        self.assertEqual(len([i for i in ca if i['url'] == followups]), 2)
+
     def test_products_figures(self):
         data = business.products(self.filters())
         self.assertEqual(kpi(data, 'Out of stock')['value'], 1)        # snorkel
@@ -313,7 +348,7 @@ class QueryBoundTests(Fixture):
         # tabs that name products add 1 product lookup after aggregating by product id. Operations
         # (no rollups built here): status counts, shipped and delivered histograms, shipped per
         # day, the waiting queue
-        for build, n in ((business.overview, 9), (business.sales, 6), (business.refunds, 6),
+        for build, n in ((business.overview, 10), (business.sales, 6), (business.refunds, 6),
                          (business.products, 6), (business.operations, 6), (pricing.pricing, 6)):
             f = self.filters()
             with self.subTest(build=build.__name__), self.assertNumQueries(n):

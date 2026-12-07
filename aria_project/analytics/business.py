@@ -127,6 +127,7 @@ def overview(f):
     slow = q.slow_movers(now, 4)                                # 5
     buyers = q.customers(f)                                     # 6
     flags = q.open_flags()                                      # 7
+    holds = q.unreleased_holds()                                # 8
 
     rev_c, cogs_c = _money_rows(items, 'cur')
     p = _pnl(_sum_days(by_day, 'revenue'), _sum_days(by_day, 'paid'),
@@ -223,7 +224,7 @@ def overview(f):
     who = {'active': active, 'new': buyers['new'] or 0, 'repeat': buyers['repeat'] or 0,
            'repeat_rate': pct(buyers['repeat'] or 0, active), 'new_share': pct(buyers['new'] or 0, active)}
 
-    attention = _attention(flags, refunds, stock, by_day, cur, now)
+    attention = _attention(flags, refunds, holds, stock, by_day, cur, now)
 
     tables = [
         Table('kpis', 'Headline figures', [Column('Measure'), Column('This period', 'money'),
@@ -275,12 +276,21 @@ def _signed(d):
     return d['value'] if d['dir'] != 'down' else -d['value']
 
 
-def _attention(flags, refunds, stock, by_day, cur, now):
+def _attention(flags, refunds, holds, stock, by_day, cur, now):
     items = []
     if flags['n']:
         items.append({'title': f"{flags['n']} possible duplicate refund{'s' if flags['n'] != 1 else ''}",
                       'detail': 'Payout held until an admin reviews it', 'tag': 'Duplicate',
                       'url': reverse('refunds:flags')})
+    if refunds['payout_declined']:
+        n = refunds['payout_declined']
+        items.append({'title': f"{n} refund payout{'s' if n != 1 else ''} declined by the provider",
+                      'detail': 'Money still owed to the customer · retry or record a refund outside Aria',
+                      'tag': 'Payments', 'url': reverse('payments:followups')})
+    if holds:
+        items.append({'title': f"{holds} card authorization{'s' if holds != 1 else ''} not released",
+                      'detail': 'The hold may still be on the card · check with the gateway',
+                      'tag': 'Payments', 'url': reverse('payments:followups')})
     if refunds['open_high_late']:
         oldest = hours(now - refunds['oldest_high']) if refunds['oldest_high'] else None
         items.append({'title': f"{refunds['open_high_late']} high-risk refund{'s' if refunds['open_high_late'] != 1 else ''} open over 24 h",
@@ -474,6 +484,7 @@ def refunds(f):
     n = agg['n_cur']
     decisions = [
         {'label': 'Approved or refunded', 'n': agg['s_approved'] + agg['s_refunded'], 'tone': 'success'},
+        {'label': 'Payout declined', 'n': agg['s_payout_declined'], 'tone': 'warning'},
         {'label': 'Declined', 'n': agg['s_declined'], 'tone': 'error'},
         {'label': 'Open', 'n': agg['s_requested'], 'tone': 'info'},
         {'label': 'Cancelled by customer', 'n': agg['s_cancelled'], 'tone': 'neutral'},
