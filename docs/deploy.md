@@ -141,7 +141,7 @@ env vars), never in the image or the repo:
 | `ARIA_CHAT_STREAM_LOCK_SECONDS` | no | one open chatbot answer per account; a lock left by a crashed worker frees itself after this; default `180` (keep it above `GUNICORN_TIMEOUT`) |
 | `ARIA_ASSISTANT_GUEST_DAILY_LIMIT` | no | Ask Aria questions a guest may ask per UTC day, per session and per IP; default `200` |
 | `ARIA_BACKOFFICE_IDLE_MINUTES` | no | staff/admin idle sign-out; default `30` |
-| `ARIA_HEALTHZ_TOKEN` | **yes** | optional probe secret; when set, give the platform's health probe the header `X-Aria-Healthz-Token: <value>` |
+| `ARIA_HEALTHZ_TOKEN` | yes, optional | leave unset unless you want the database check private; when set, give the platform's health probe the header `X-Aria-Healthz-Token: <value>` |
 | `ARIA_EMAIL_VERIFY_MAX_AGE_HOURS` | no | how long an email verification link works; default `72` |
 
 Defaults you normally leave alone: `DJANGO_DEBUG` (unset = False), `ARIA_HTTPS` (on without DEBUG:
