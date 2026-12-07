@@ -270,7 +270,7 @@ class NeverConfirmedWithoutPaymentTests(CheckoutBase):
         self.assertEqual(client.session[SESSION_KEY], {str(self.mask.pk): 2})
         # retrying the same (failed) token never re-authorizes or confirms
         r = client.post(CHECKOUT, customer_data(token, self.alice_ship, total))
-        self.assertEqual(r.status_code, 302)
+        self.assertEqual(r.status_code, 200)  # a fresh checkout to review (Task 17)
         self.assertEqual(len(self.calls('authorize')), 1)
         self.assertEqual(Order.objects.get().status, Order.Status.PAYMENT_FAILED)
 
@@ -440,7 +440,9 @@ class ExactlyOnceTests(CheckoutBase):
         token, total = self.checkout_token()
         self.client.post(CHECKOUT, guest_data(token, total, test_card='visa_decline'))
         r = self.client.post(CHECKOUT, guest_data(token, total, test_card='visa_ok'))
-        self.assertEqual(r.status_code, 302)
+        # Task 17: a fresh checkout to review (new token), never a second authorization
+        self.assertEqual(r.status_code, 200)
+        self.assertNotEqual(r.context['form']['checkout_token'].value(), token)
         self.assertEqual(len(self.calls('authorize')), 1)
         self.assertEqual(Order.objects.get().status, Order.Status.PAYMENT_FAILED)
         self.assertFalse(any('confirmed' in m.lower() for m in flashes(r)))

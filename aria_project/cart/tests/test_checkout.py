@@ -19,6 +19,7 @@ DECLINED = 'Your payment didn&#x27;t go through. You have not been charged.'
 PAYMENT_FAILED = ('We couldn&#x27;t confirm your payment. If you see a charge, it will be '
                   'reversed — contact us if it isn&#x27;t.')
 PROCESSING = 'Your order is being processed. Refresh this page in a moment.'
+STALE = 'Your earlier payment attempt didn&#x27;t go through and you were not charged.'
 
 # one 50.00 item, Standard 12.00, ON HST 13% on goods + shipping: 62.00 + 8.06
 TOTAL = '70.06'
@@ -228,14 +229,51 @@ class CheckoutTests(TestCase):
         self.mask.refresh_from_db()
         self.assertEqual(self.mask.stock_quantity, 5)
 
-    def test_replayed_failed_token_redirects_without_clearing_cart(self):
+    def test_stale_page_after_decline_starts_a_fresh_checkout(self):
+        # back button to the page that was declined, then submit again with another card:
+        # a fresh checkout (new token, current total), not the failed order
         self.add_to_cart()
         token = str(uuid.uuid4())
         self.client.post(CHECKOUT, guest_data(token, test_card='visa_decline'))
+        failed = Order.objects.get()
         r = self.client.post(CHECKOUT, guest_data(token))
-        order = Order.objects.get()
-        self.assertRedirects(r, guest_order_url(order))
+        self.assertEqual(r.status_code, 200)
+        self.assertContains(r, STALE)
+        fresh = self.token_from(r)
+        self.assertNotEqual(fresh, token)
+        self.assertContains(r, f'name="expected_total" value="{TOTAL}"')
         self.assertEqual(self.client.session['cart'], {str(self.mask.pk): 1})
+        # the stale submit itself placed nothing and charged nothing (invariant 4)
+        self.assertEqual(list(Order.objects.values_list('pk', flat=True)), [failed.pk])
+        self.assertEqual(failed.payments.count(), 1)
+        # double submit of the stale page: still nothing new
+        self.client.post(CHECKOUT, guest_data(token))
+        self.assertEqual(Order.objects.count(), 1)
+        # the fresh page places exactly one new order
+        r = self.client.post(CHECKOUT, guest_data(fresh))
+        order = Order.objects.exclude(pk=failed.pk).get()
+        self.assertRedirects(r, guest_order_url(order), fetch_redirect_response=False)
+        self.assertEqual(order.status, Order.Status.CONFIRMED)
+        failed.refresh_from_db()
+        self.assertEqual(failed.status, Order.Status.PAYMENT_FAILED)
+
+    def test_stale_failed_token_of_another_owner_is_not_found(self):
+        self.add_to_cart()
+        token = str(uuid.uuid4())
+        self.client.post(CHECKOUT, guest_data(token, test_card='visa_decline'))
+        login(self.client, self.alice)
+        r = self.client.post(CHECKOUT, customer_data(token, self.alice_ship))
+        self.assertEqual(r.status_code, 404)
+
+    def test_stale_failed_token_with_empty_cart_goes_to_cart(self):
+        self.add_to_cart()
+        token = str(uuid.uuid4())
+        self.client.post(CHECKOUT, guest_data(token, test_card='visa_decline'))
+        session = self.client.session
+        session['cart'] = {}
+        session.save()
+        r = self.client.post(CHECKOUT, guest_data(token))
+        self.assertRedirects(r, reverse('cart:detail'), fetch_redirect_response=False)
         self.assertEqual(Order.objects.count(), 1)
 
     def test_checkout_out_of_stock_redirects_to_cart_with_message(self):

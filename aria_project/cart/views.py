@@ -135,6 +135,10 @@ MSG_PROCESSING = 'Your order is being processed. Refresh this page in a moment.'
 MSG_TOTALS_CHANGED = 'Prices or totals changed. Please review and submit again.'
 MSG_REVIEW_TOTAL = 'Please review your total and submit again.'
 MSG_ITEM_DROPPED = 'Your cart changed because an item is no longer available. Please review your order.'
+MSG_STALE_CHECKOUT = ("Your earlier payment attempt didn't go through and you were not charged. "
+                      'Please review your order and submit again.')
+# a token whose order ended unpaid: the page was submitted again (back button after a decline)
+STALE_STATUSES = (Order.Status.PAYMENT_FAILED, Order.Status.OUT_OF_STOCK)
 
 # posted keys "Update totals" carries back into the re-rendered form
 _GUEST_KEYS = ('contact_name', 'contact_email') + tuple(
@@ -277,6 +281,17 @@ def _update_totals(request, account, cart):
     return _render_checkout(request, cart, form, q, bad_region=bad_region)
 
 
+# the page of a checkout that already ended unpaid was submitted again: show a fresh checkout
+# (new token, current total) to review. Nothing is placed or charged here, so submitting the
+# stale page twice still creates nothing (invariant 4); only the fresh page can place an order.
+def _stale_checkout(request, account, cart):
+    _warn_dropped(request, cart)
+    if not cart.lines():
+        messages.info(request, 'Your cart is empty.')
+        return redirect('cart:detail')
+    return _rerender(request, account, cart, error=MSG_STALE_CHECKOUT, fresh_token=True)
+
+
 def _checkout_post(request, account):
     cart = Cart(request)
     if request.POST.get('action') == 'update':
@@ -290,6 +305,8 @@ def _checkout_post(request, account):
     if existing is not None:
         if existing.account_id != (account.pk if account else None):
             raise Http404
+        if existing.status in STALE_STATUSES:
+            return _stale_checkout(request, account, cart)
         return _finish(request, account, cart, existing)
 
     lines = cart.lines()
