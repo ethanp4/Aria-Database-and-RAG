@@ -14,7 +14,7 @@ from refunds.services import DuplicateRefund, StaleRefund
 from refunds.test_services import make_account, make_paid_order
 
 
-class RefundConcurrencyTests(TransactionTestCase):
+class RaceTestBase(TransactionTestCase):
     def setUp(self):
         self.alice = make_account('alice')
         self.order = make_paid_order(self.alice)
@@ -45,6 +45,8 @@ class RefundConcurrencyTests(TransactionTestCase):
         return services.request_refund(self.alice, self.order, [(self.order.fins_line.pk, 1)],
                                        'wrong_size', '', key or uuid.uuid4())
 
+
+class RefundConcurrencyTests(RaceTestBase):
     def test_parallel_requests_with_different_keys_make_one_refund_and_one_flag(self):
         results = self.race(self.new_request, self.new_request)
         wins = [r for r in results if isinstance(r, Refund)]
@@ -88,3 +90,27 @@ class RefundConcurrencyTests(TransactionTestCase):
             self.assertIsInstance(r, Refund, results)
         self.assertEqual([c for c in gw.calls if c[0] == 'refund'], [('refund', f'refund-{refund.idempotency_key}')])
         self.assertEqual(InventoryMovement.objects.filter(reason='REFUND').count(), 1)
+
+
+class RefundStressTests(RaceTestBase):
+    """Stress scale of the races above (Task 12 performance brief)."""
+
+    def test_twenty_parallel_duplicate_requests_make_one_refund_and_nineteen_flags(self):
+        results = self.race(*[self.new_request for _ in range(20)])
+        wins = [r for r in results if isinstance(r, Refund)]
+        dups = [r for r in results if isinstance(r, DuplicateRefund)]
+        self.assertEqual((len(wins), len(dups)), (1, 19), results)
+        self.assertEqual(Refund.objects.count(), 1)
+        self.assertEqual(DuplicateRefundFlag.objects.count(), 19)
+        self.assertEqual(set(DuplicateRefundFlag.objects.values_list('matched_refund_id', flat=True)), {wins[0].pk})
+
+    def test_ten_parallel_approvals_of_the_same_version_one_wins(self):
+        refund = self.new_request()
+        staff = [make_account(f'staff{i}', ROLE_STAFF) for i in range(10)]
+        results = self.race(*[(lambda s=s: services.approve(refund, s, 1)) for s in staff])
+        wins = [r for r in results if isinstance(r, Refund)]
+        stale = [r for r in results if isinstance(r, StaleRefund)]
+        self.assertEqual((len(wins), len(stale)), (1, 9), results)
+        refund.refresh_from_db()
+        self.assertEqual((refund.status, refund.version), ('approved', 2))
+        self.assertEqual(RefundEvent.objects.filter(refund=refund, action='approved').count(), 1)

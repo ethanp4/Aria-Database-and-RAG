@@ -458,3 +458,52 @@ class PlaceOrderConcurrencyTests(TransactionTestCase):
         self.product.refresh_from_db()
         self.assertEqual(self.product.stock_quantity, 4)
         self.assertEqual(InventoryMovement.objects.filter(reason=InventoryMovement.Reason.SALE).count(), 1)
+
+
+# stress scale of the race above (Task 12 performance brief): many buyers, little stock
+class PlaceOrderStressTests(TransactionTestCase):
+    BUYERS = 50
+    STOCK = 5
+
+    def test_fifty_parallel_checkouts_for_five_units_confirm_exactly_five(self):
+        product = make_product('STRESS-5', '40.00', stock=self.STOCK)
+        gw = FakeGateway()
+        barrier = threading.Barrier(self.BUYERS)
+        results = [None] * self.BUYERS
+
+        def worker(i):
+            try:
+                barrier.wait(timeout=30)
+                results[i] = place_order(
+                    None, [line(product, 1)], contact=Contact('Gina Guest', f'gina{i}@example.com'),
+                    shipping=BC, billing=BC, shipping_method='STANDARD', payment_token='tok_ok',
+                    last4='4242', method_type='CREDIT_CARD', card_brand='Visa',
+                    checkout_token=uuid.uuid4(), gateway=gw,
+                )
+            except BaseException as exc:
+                results[i] = exc
+            finally:
+                connection.close()
+
+        threads = [threading.Thread(target=worker, args=(i,), daemon=True) for i in range(self.BUYERS)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=120)
+            self.assertFalse(t.is_alive())
+
+        wins = [r for r in results if isinstance(r, Order)]
+        sold_out = [r for r in results if isinstance(r, OutOfStock)]
+        self.assertEqual((len(wins), len(sold_out)), (self.STOCK, self.BUYERS - self.STOCK), results)
+        self.assertEqual(Order.objects.filter(status=Order.Status.CONFIRMED).count(), self.STOCK)
+        product.refresh_from_db()
+        self.assertEqual(product.stock_quantity, 0)
+        self.assertEqual(InventoryMovement.objects.filter(reason=InventoryMovement.Reason.SALE).count(),
+                         self.STOCK)
+        # money moved only for the winners: every loser's authorization was voided, never captured
+        actions = [c[0] for c in gw.calls]
+        self.assertEqual(actions.count('capture'), self.STOCK)
+        self.assertEqual(Payment.objects.filter(status=Payment.Status.CAPTURED).count(), self.STOCK)
+        self.assertFalse(Order.objects.filter(status=Order.Status.CONFIRMED, confirmed_payment__isnull=True).exists())
+        self.assertEqual(Payment.objects.exclude(status__in=[Payment.Status.CAPTURED, Payment.Status.VOIDED])
+                         .filter(order__status=Order.Status.OUT_OF_STOCK).count(), 0)
