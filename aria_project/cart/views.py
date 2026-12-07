@@ -344,11 +344,13 @@ def _checkout_post(request, account):
     except Exception as exc:
         # gateway or database failure: place_order already left the order unconfirmed
         # (PAYMENT_FAILED + authorization voided). Friendly page instead of a raw 500.
-        logger.error('checkout failed unexpectedly: token=%s error=%s', token, type(exc).__name__)
         try:
             failed = Order.objects.filter(checkout_token=token).first()
         except Exception:
             failed = None
+        # the order id, never the checkout token (it is the idempotency key for this checkout)
+        logger.error('checkout failed unexpectedly: order=%s error=%s',
+                     failed.pk if failed else None, type(exc).__name__)
         return render(request, 'cart/checkout_error.html', {
             'status_url': _order_url(account, failed) if failed else None,
         }, status=503)

@@ -113,6 +113,7 @@ class GuestOrderViewTests(TestCase):
         self.assertContains(r, 'Mask P1')
         self.assertContains(r, 'Bookmark this page to check your order later.')
         self.assertEqual(r['Referrer-Policy'], 'no-referrer')
+        self.assertEqual(r['Cache-Control'], 'no-store')  # L1: a bearer link's page is never cached
 
     def test_guest_link_wrong_key_or_account_order_404(self):
         order = make_order()

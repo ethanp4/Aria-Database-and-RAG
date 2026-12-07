@@ -94,6 +94,8 @@ def guest_detail_view(request, order_id, key):
         raise Http404
     response = render(request, 'orders/detail.html', {**_order_context(order), 'is_guest': True})
     response['Referrer-Policy'] = 'no-referrer'
+    # the URL is a bearer link to a guest's order: never keep the page in a shared cache or history cache
+    response['Cache-Control'] = 'no-store'
     return response
 
 

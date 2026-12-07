@@ -235,8 +235,11 @@ class NeverConfirmedWithoutPaymentTests(CheckoutBase):
         with patch('orders.services.get_gateway', return_value=self.gw):
             self.add(self.mask, client=client)
             token, total = self.checkout_token(client)
-            with self.assertLogs('cart.views', 'ERROR'):
+            with self.assertLogs('cart.views', 'ERROR') as logs:
                 r = client.post(CHECKOUT, guest_data(token, total))
+        # L1: the log names the order, never the checkout token (the checkout's idempotency key)
+        self.assertNotIn(str(token), ''.join(logs.output))
+        self.assertIn(f'order={Order.objects.get().pk}', ''.join(logs.output))
         # friendly error page instead of a raw 500; the order stays unconfirmed
         self.assertEqual(r.status_code, 503)
         self.assertContains(r, 'Your order was not confirmed.', status_code=503)
