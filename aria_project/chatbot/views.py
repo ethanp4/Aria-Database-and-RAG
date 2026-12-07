@@ -1,5 +1,6 @@
 import json
 import logging
+from dataclasses import dataclass, field
 
 from django.conf import settings
 from django.db import DatabaseError, connection
@@ -98,18 +99,37 @@ def _search_chunks(embedding, prefixes, limit):
     ]
 
 
-def _retrieve_sources(question, account):
-    """Return chunks relevant enough to ground an answer; empty list means refuse."""
+@dataclass
+class Retrieval:
+    """What retrieval found for one question.
+
+    sources: chunks that passed the threshold, best first (empty means refuse).
+    candidates: every scored chunk before the threshold, best first (for the eval).
+    suggestions: [{'title', 'question'}] offered with a refusal (never answer material).
+    """
+    sources: list
+    candidates: list = field(default_factory=list)
+    suggestions: list = field(default_factory=list)
+    query: str = ''
+
+
+def retrieve(question, account):
+    """Rank the chunks this account may see; empty sources means refuse (invariant 6)."""
     prefixes = allowed_source_prefixes(account)
     embedder = get_embedder()
     _require_same_embedding_space(embedder)  # before any embedding call
     chunks = _search_chunks(_embed_question(question, embedder), prefixes, settings.ARIA_RAG_TOP_K)
-    return [
-        chunk for chunk in chunks
-        # defence in depth: never pass on a chunk outside the caller's allowed folders
-        if chunk['similarity'] >= settings.ARIA_RAG_MIN_SIMILARITY
-        and chunk['source_path'].startswith(tuple(prefixes))
-    ]
+    # defence in depth: never pass on a chunk outside the caller's allowed folders
+    candidates = [chunk for chunk in chunks if chunk['source_path'].startswith(tuple(prefixes))]
+    for chunk in candidates:
+        chunk.setdefault('score', chunk['similarity'])
+    sources = [chunk for chunk in candidates if chunk['score'] >= settings.ARIA_RAG_MIN_SIMILARITY]
+    return Retrieval(sources=sources, candidates=candidates, query=question)
+
+
+def _retrieve_sources(question, account):
+    """Return chunks relevant enough to ground an answer; empty list means refuse."""
+    return retrieve(question, account).sources
 
 
 def _sse(event, payload):
@@ -122,11 +142,16 @@ def _stream_refusal():
     yield _sse('done', {'refused': True})
 
 
-def _stream_answer(question, sources):
+def build_system_prompt(sources):
+    """[stable instructions, per-question excerpts]: the first block is the cacheable prefix."""
     source_text = '\n\n'.join(
         f"[{source['title']}] {source['heading']}\n{source['content']}"
         for source in sources
     )
+    return [SYSTEM_INSTRUCTIONS, f"Source excerpts:\n{source_text}"]
+
+
+def _stream_answer(question, sources):
     yield _sse('sources', {
         'sources': [
             {
@@ -140,7 +165,7 @@ def _stream_answer(question, sources):
     try:
         # The provider only generates text: no tools, no write access (invariant 5).
         for text in get_chat_provider().stream(
-            [SYSTEM_INSTRUCTIONS, f"Source excerpts:\n{source_text}"],
+            build_system_prompt(sources),
             [{'role': 'user', 'content': question}],
             settings.ARIA_LLM_MAX_TOKENS,
         ):

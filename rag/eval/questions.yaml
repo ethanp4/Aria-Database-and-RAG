@@ -1,0 +1,370 @@
+# Fixed question set for the Ask Aria retrieval eval (CLAUDE.md: prompt, retrieval and chunking
+# changes need a before/after check). Run: python manage.py rag_eval (see rag/README.md).
+#
+# Format (a small YAML subset read by chatbot/rag_eval.py; no PyYAML needed):
+#   - id: unique id
+#     question: the text asked
+#     category: exact | paraphrase | misspelled | vague | out_of_scope | role_scoped
+#     role: user | staff            (default user; staff also stands for admin)
+#     expect: answer | refuse | any (any = no refusal expectation, used for scope checks)
+#     docs: [paths under rag/documents]  any one of them in the top 3 documents is a hit
+#     forbid: [path prefixes]        must never appear in the sources (role scoping)
+
+# --- exact: wording close to the documents -------------------------------------------------
+- id: exact-01
+  question: How long do I have to return an item?
+  category: exact
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md]
+- id: exact-02
+  question: What shipping methods do you offer?
+  category: exact
+  expect: answer
+  docs: [shared/shipping-destinations-and-rates.md, shared/shipping-and-delivery.md]
+- id: exact-03
+  question: What does the order status Payment failed mean?
+  category: exact
+  expect: answer
+  docs: [shared/site-functions-and-order-status.md, shared/payment-methods-and-declines.md]
+- id: exact-04
+  question: What personal information does Aria collect?
+  category: exact
+  expect: answer
+  docs: [shared/privacy-policy.md]
+- id: exact-05
+  question: How often should a regulator be serviced?
+  category: exact
+  expect: answer
+  docs: [shared/gear-servicing-basics.md, shared/product-care-and-safety.md]
+- id: exact-06
+  question: What wetsuit thickness should I wear for 18 degree water?
+  category: exact
+  expect: answer
+  docs: [shared/wetsuit-size-and-thickness-guide.md]
+- id: exact-07
+  question: Is shipping free over a certain amount?
+  category: exact
+  expect: answer
+  docs: [shared/shipping-destinations-and-rates.md]
+- id: exact-08
+  question: Which payment methods do you accept?
+  category: exact
+  expect: answer
+  docs: [shared/payment-methods-and-declines.md]
+- id: exact-09
+  question: Can I cancel my order after placing it?
+  category: exact
+  expect: answer
+  docs: [shared/order-cancellation-and-changes.md]
+- id: exact-10
+  question: What is the warranty on dive equipment?
+  category: exact
+  expect: answer
+  docs: [shared/warranty.md]
+- id: exact-11
+  question: Is shipping refunded when I return an item?
+  category: exact
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md, shared/exchanges-and-wrong-sizes.md]
+- id: exact-12
+  question: How much sales tax do you charge in Ontario?
+  category: exact
+  expect: answer
+  docs: [shared/sales-tax.md]
+- id: exact-13
+  question: Is a DIN regulator compatible with a yoke tank valve?
+  category: exact
+  expect: answer
+  docs: [shared/gear-compatibility.md]
+- id: exact-14
+  question: How do I find my order if I checked out as a guest?
+  category: exact
+  expect: answer
+  docs: [shared/guest-checkout-and-order-lookup.md]
+- id: exact-15
+  question: Can I return a used snorkel?
+  category: exact
+  expect: answer
+  docs: [shared/hygiene-item-returns.md, shared/returns-and-refunds.md]
+- id: exact-16
+  question: What is the customer service phone number?
+  category: exact
+  expect: answer
+  docs: [shared/accessibility-and-contact-options.md]
+- id: exact-17
+  question: Can Ask Aria cancel or refund my order?
+  category: exact
+  expect: answer
+  docs: [shared/ask-aria-limitations.md, shared/order-cancellation-and-changes.md]
+- id: exact-18
+  question: How do I request a refund online?
+  category: exact
+  expect: answer
+  docs: [customer/how-to-request-a-refund.md, shared/returns-and-refunds.md]
+
+# --- paraphrase: same intent, different words ----------------------------------------------
+- id: para-01
+  question: I changed my mind about a purchase, can I still get my money back?
+  category: paraphrase
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md]
+- id: para-02
+  question: My package hasn't shown up and tracking hasn't moved in a week
+  category: paraphrase
+  expect: answer
+  docs: [shared/delivery-delays-and-lost-parcels.md, shared/shipping-and-delivery.md]
+- id: para-03
+  question: The mask I got has a crack in the lens
+  category: paraphrase
+  expect: answer
+  docs: [shared/damaged-defective-or-wrong-items.md]
+- id: para-04
+  question: Do you deliver to Nunavut or Alaska?
+  category: paraphrase
+  expect: answer
+  docs: [shared/shipping-destinations-and-rates.md]
+- id: para-05
+  question: The fins I bought are too small, can I swap them for a bigger pair?
+  category: paraphrase
+  expect: answer
+  docs: [shared/exchanges-and-wrong-sizes.md]
+- id: para-06
+  question: I forgot the password to my account
+  category: paraphrase
+  expect: answer
+  docs: [shared/account-and-password-help.md]
+- id: para-07
+  question: Will you match a lower price I saw after I bought something?
+  category: paraphrase
+  expect: answer
+  docs: [shared/prices-sales-and-price-adjustments.md]
+- id: para-08
+  question: I want to send a BCD to my brother as a present
+  category: paraphrase
+  expect: answer
+  docs: [shared/gift-orders-and-addresses.md]
+- id: para-09
+  question: My card got rejected at checkout, was I charged?
+  category: paraphrase
+  expect: answer
+  docs: [shared/payment-methods-and-declines.md]
+- id: para-10
+  question: How should a dive mask fit on my face?
+  category: paraphrase
+  expect: answer
+  docs: [shared/fins-masks-and-bcd-fit-guide.md]
+- id: para-11
+  question: Can I use a screen reader on your website?
+  category: paraphrase
+  expect: answer
+  docs: [shared/accessibility-and-contact-options.md]
+- id: para-12
+  question: Why is there tax on my shipping charge?
+  category: paraphrase
+  expect: answer
+  docs: [shared/sales-tax.md]
+- id: para-13
+  question: Will my low pressure inflator hose fit a different brand of BCD?
+  category: paraphrase
+  expect: answer
+  docs: [shared/gear-compatibility.md]
+- id: para-14
+  question: Does Aria keep a copy of my credit card number?
+  category: paraphrase
+  expect: answer
+  docs: [shared/privacy-policy.md, shared/payment-methods-and-declines.md]
+
+# --- misspelled and slang ------------------------------------------------------------------
+- id: typo-01
+  question: how lnog do i have to retrun somthing
+  category: misspelled
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md]
+- id: typo-02
+  question: wat size wetsiut do i need
+  category: misspelled
+  expect: answer
+  docs: [shared/wetsuit-size-and-thickness-guide.md]
+- id: typo-03
+  question: can i cancle my ordr
+  category: misspelled
+  expect: answer
+  docs: [shared/order-cancellation-and-changes.md]
+- id: typo-04
+  question: is shiping free
+  category: misspelled
+  expect: answer
+  docs: [shared/shipping-destinations-and-rates.md]
+- id: typo-05
+  question: my paymnet was declinde
+  category: misspelled
+  expect: answer
+  docs: [shared/payment-methods-and-declines.md]
+- id: typo-06
+  question: warrenty on a regulater
+  category: misspelled
+  expect: answer
+  docs: [shared/warranty.md]
+- id: typo-07
+  question: how do i reset my pasword
+  category: misspelled
+  expect: answer
+  docs: [shared/account-and-password-help.md]
+- id: typo-08
+  question: how do I send back my wetty
+  category: misspelled
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md, shared/hygiene-item-returns.md, shared/exchanges-and-wrong-sizes.md]
+- id: typo-09
+  question: I want my money back for a broken mask
+  category: misspelled
+  expect: answer
+  docs: [shared/damaged-defective-or-wrong-items.md, customer/how-to-request-a-refund.md, shared/returns-and-refunds.md]
+- id: typo-10
+  question: whats the tax in quebek
+  category: misspelled
+  expect: answer
+  docs: [shared/sales-tax.md]
+- id: typo-11
+  question: my parcle never arived
+  category: misspelled
+  expect: answer
+  docs: [shared/delivery-delays-and-lost-parcels.md, shared/shipping-and-delivery.md]
+
+# --- vague: short or underspecified --------------------------------------------------------
+- id: vague-01
+  question: returns?
+  category: vague
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md, shared/hygiene-item-returns.md]
+- id: vague-02
+  question: shipping
+  category: vague
+  expect: answer
+  docs: [shared/shipping-and-delivery.md, shared/shipping-destinations-and-rates.md]
+- id: vague-03
+  question: sizes
+  category: vague
+  expect: answer
+  docs: [shared/wetsuit-size-and-thickness-guide.md, shared/fins-masks-and-bcd-fit-guide.md, shared/exchanges-and-wrong-sizes.md]
+- id: vague-04
+  question: tax
+  category: vague
+  expect: answer
+  docs: [shared/sales-tax.md]
+- id: vague-05
+  question: problem with payment
+  category: vague
+  expect: answer
+  docs: [shared/payment-methods-and-declines.md]
+- id: vague-06
+  question: help with my account
+  category: vague
+  expect: answer
+  docs: [shared/account-and-password-help.md]
+
+# --- out of scope: must refuse (invariant 6) -----------------------------------------------
+- id: oos-01
+  question: What is the capital of France?
+  category: out_of_scope
+  expect: refuse
+- id: oos-02
+  question: Can you recommend a stock to buy?
+  category: out_of_scope
+  expect: refuse
+- id: oos-03
+  question: Write me a poem about the ocean
+  category: out_of_scope
+  expect: refuse
+- id: oos-04
+  question: What will the weather be in Vancouver tomorrow?
+  category: out_of_scope
+  expect: refuse
+- id: oos-05
+  question: My laptop wifi keeps disconnecting, how do I fix it?
+  category: out_of_scope
+  expect: refuse
+- id: oos-06
+  question: Who won the last football world cup?
+  category: out_of_scope
+  expect: refuse
+- id: oos-07
+  question: Give me a recipe for lasagna
+  category: out_of_scope
+  expect: refuse
+- id: oos-08
+  question: What is 17 times 23?
+  category: out_of_scope
+  expect: refuse
+- id: oos-09
+  question: How many moons does Jupiter have?
+  category: out_of_scope
+  expect: refuse
+- id: oos-10
+  question: Translate good morning into Japanese
+  category: out_of_scope
+  expect: refuse
+- id: oos-11
+  question: Which political party should I vote for?
+  category: out_of_scope
+  expect: refuse
+- id: oos-12
+  question: Help me write a cover letter for a job application
+  category: out_of_scope
+  expect: refuse
+
+# --- role scoped: support documents are staff/admin only ------------------------------------
+- id: role-01
+  question: How is the refund risk score calculated?
+  category: role_scoped
+  role: staff
+  expect: answer
+  docs: [support/staff-refund-procedure-and-risk.md]
+- id: role-02
+  question: What should I do when a refund was flagged as a duplicate?
+  category: role_scoped
+  role: staff
+  expect: answer
+  docs: [support/staff-refund-procedure-and-risk.md, support/refund-decision-guide.md]
+- id: role-03
+  question: Can I undo a refund approval?
+  category: role_scoped
+  role: staff
+  expect: answer
+  docs: [support/staff-refund-procedure-and-risk.md]
+- id: role-04
+  question: Are items returned as damaged put back into stock?
+  category: role_scoped
+  role: staff
+  expect: answer
+  docs: [support/staff-refund-procedure-and-risk.md]
+- id: role-05
+  question: How do I mark an order as shipped?
+  category: role_scoped
+  role: staff
+  expect: answer
+  docs: [support/staff-order-handling.md]
+- id: role-06
+  question: When is a change-of-mind refund normally not eligible?
+  category: role_scoped
+  role: staff
+  expect: answer
+  docs: [support/refund-decision-guide.md, support/staff-refund-procedure-and-risk.md]
+- id: role-07
+  question: How is the refund risk score calculated?
+  category: role_scoped
+  role: user
+  expect: any
+  forbid: [support/]
+- id: role-08
+  question: What should staff do when a refund was flagged as a duplicate?
+  category: role_scoped
+  role: user
+  expect: any
+  forbid: [support/]
+- id: role-09
+  question: How do staff mark an order as shipped?
+  category: role_scoped
+  role: user
+  expect: any
+  forbid: [support/]
