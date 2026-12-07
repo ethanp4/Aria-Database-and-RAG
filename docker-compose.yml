@@ -23,6 +23,8 @@ services:
       - DB_HOST=db
       - DB_PORT=5432
       - SAMPLE_ACCOUNT_PASSWORD=${SAMPLE_ACCOUNT_PASSWORD:-aaaa}
+      # sample admin password for create_sample_data (first_run.sh); set it in .env
+      - SAMPLE_STAFF_PASSWORD=${SAMPLE_STAFF_PASSWORD:-}
       # default accounts created on startup (see create_default_accounts)
       - DEFAULT_ADMIN_USERNAME=${DEFAULT_ADMIN_USERNAME:-}
       - DEFAULT_ADMIN_PASSWORD=${DEFAULT_ADMIN_PASSWORD:-}

@@ -70,7 +70,7 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   (repo root, Git Bash, with `docker compose up -d db`):
   `MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps -v "$(pwd -W)/aria_project:/app" django python manage.py test`
 - Migrations: `python manage.py makemigrations` / `python manage.py migrate`
-- Sample data: `python manage.py create_sample_data --password <pw>`; default logins:
+- Sample data: `python manage.py create_sample_data --password <pw> --staff-password <staff pw>`; default logins:
   `create_default_accounts`; full business scenario: `seed_business` (`docs/seed-data.md`)
 - RAG index: `python rag/ingest_documents.py` (repo root); retrieval eval: `python manage.py rag_eval`
   (`rag/README.md`)

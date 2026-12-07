@@ -2,11 +2,15 @@ from decimal import Decimal
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 from django.urls import reverse
-from django.core.management import call_command
+from django.contrib.auth.hashers import check_password
+from django.core.management import CommandError, call_command
 
 from accounts.models import Account
 from orders.models import Carrier
 from .models import AppendOnlyError, Category, InventoryMovement, PriceChange, Product
+
+# create_sample_data: customers and staff/admins never share a password (as in seed_business)
+SAMPLE_PASSWORDS = {'password': 'Reef-Lantern-2048', 'staff_password': 'Kelp-Harbour-7731'}
 
 
 class DashboardTests(TestCase):
@@ -298,7 +302,7 @@ class BrowseViewTests(TestCase):
 
 class SampleDataCommandTests(TestCase):
     def test_seed_command_creates_requested_sample_data_idempotently(self):
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
 
         self.assertEqual(Account.objects.count(), 10)
         self.assertEqual(Account.objects.filter(profile__isnull=False).count(), 10)
@@ -313,17 +317,36 @@ class SampleDataCommandTests(TestCase):
             1,
         )
 
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
 
         self.assertEqual(Account.objects.count(), 10)
         self.assertEqual(Account.objects.filter(profile__isnull=False).count(), 10)
         self.assertEqual(Category.objects.count(), 6)
         self.assertEqual(Product.objects.count(), 217)
 
+    def test_staff_and_customers_get_separate_passwords(self):
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
+        admin = Account.objects.get(account_type='admin')
+        customer = Account.objects.filter(account_type='user').first()
+        self.assertTrue(check_password('Kelp-Harbour-7731', admin.password_hash))
+        self.assertFalse(check_password('Reef-Lantern-2048', admin.password_hash))
+        self.assertTrue(check_password('Reef-Lantern-2048', customer.password_hash))
+
+    def test_staff_password_is_required_different_and_strong(self):
+        for kwargs, message in (
+            ({'password': 'Reef-Lantern-2048'}, '--staff-password'),
+            ({'password': 'Reef-Lantern-2048', 'staff_password': 'Reef-Lantern-2048'}, 'differ'),
+            ({'password': 'Reef-Lantern-2048', 'staff_password': 'aaaa'}, 'too weak'),
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesMessage(CommandError, message):
+                    call_command('create_sample_data', verbosity=0, **kwargs)
+        self.assertEqual(Account.objects.count(), 0)
+
     def test_sized_families_follow_the_ask_aria_convention(self):
         # assistant/catalogue.py: one SKU per size, shared attributes['family'] and size chart
         from assistant import catalogue
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         for slug, sizes in (('pacific-7mm-wetsuit', ['S', 'M', 'MT', 'L', 'XL']),
                             ('coastal-5mm-wetsuit', ['S', 'M', 'MT', 'L', 'XL']),
                             ('reef-jacket-bcd', ['XS', 'S', 'M', 'L', 'XL'])):
@@ -342,12 +365,12 @@ class SampleDataCommandTests(TestCase):
 
 class SampleDataCarrierTests(TestCase):
     def test_sample_data_creates_carriers_idempotently(self):
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         names = {'Canada Post', 'Purolator', 'UPS', 'FedEx'}
         self.assertEqual(set(Carrier.objects.values_list('name', flat=True)), names)
         for carrier in Carrier.objects.all():
             self.assertIn('{tracking_number}', carrier.tracking_url_template)
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         self.assertEqual(Carrier.objects.count(), 4)
 
 
@@ -862,7 +885,7 @@ class SampleDataImageTests(TestCase):
     def test_sample_products_get_photos_that_exist(self):
         from pathlib import Path
         from django.conf import settings
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         images = set(Product.objects.exclude(image='').values_list('image', flat=True))
         self.assertTrue(images)
         static_root = Path(settings.BASE_DIR) / 'static'
@@ -1101,6 +1124,6 @@ class CategoryStorefrontFieldsTests(TestCase):
         self.assertEqual((category.nav_label, category.position, category.short_name), ('Computers', 4, 'Computers'))
 
     def test_seeded_categories_get_short_labels(self):
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         masks = Category.objects.get(name='Masks & Snorkels')
         self.assertEqual((masks.nav_label, masks.position), ('Masks & snorkels', 1))
