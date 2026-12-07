@@ -57,9 +57,9 @@
                         {% if field.errors %}<div class="field-error">{{ field.errors }}</div>{% endif %}
                         {% if field.name == 'category' %}
                             {% if product %}
-                            <a class="text-action" href="{% url 'products:category_create' %}?for_product={{ product.product_id }}&next={{ request.get_full_path }}">New category</a>
+                            <a class="text-action" href="{% url 'products:category_create' %}?for_product={{ product.product_id }}&next={{ request.get_full_path|urlencode }}">New category</a>
                             {% else %}
-                            <a class="text-action" href="{% url 'products:category_create' %}?next={{ request.get_full_path }}">New category</a>
+                            <a class="text-action" href="{% url 'products:category_create' %}?next={{ request.get_full_path|urlencode }}">New category</a>
                             {% endif %}
                         {% endif %}
                     </div>

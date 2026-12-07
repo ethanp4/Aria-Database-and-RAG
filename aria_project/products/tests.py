@@ -718,6 +718,25 @@ class CategoryManagementTests(TestCase):
             html=True,
         )
 
+    def test_unsafe_next_never_reaches_a_link(self):
+        # H3: ?next= is reflected into the Go back / Cancel links; only same-site paths are kept
+        category = Category.objects.create(name='Masks')
+        for url in (reverse('products:category_create'),
+                    reverse('products:category_edit', args=[category.category_id])):
+            for bad in ('javascript:alert(document.cookie)', 'JaVaScRiPt:alert(1)',
+                        '//evil.example/x', 'https://evil.example/', 'data:text/html,hi'):
+                with self.subTest(url=url, next=bad):
+                    html = self.client.get(url, {'next': bad}).content.decode()
+                    self.assertNotIn('evil.example', html)
+                    self.assertNotIn('alert(', html)
+                    self.assertNotIn('data:text', html)
+                    self.assertIn(f'href="{reverse("products:dashboard")}"', html)
+
+    def test_same_site_next_is_kept(self):
+        back = reverse('products:product_create') + '?category=3'
+        response = self.client.get(reverse('products:category_create'), {'next': back})
+        self.assertContains(response, f'href="{back}"', count=2)
+
     def test_duplicate_category_name_is_rejected(self):
         Category.objects.create(name='Drinkware')
 

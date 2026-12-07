@@ -20,11 +20,11 @@ from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
-from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
 from accounts.models import ROLE_ADMIN, ROLE_STAFF
 from accounts.permissions import current_account, role_required
+from core.redirects import safe_next_url
 from orders.models import Order
 from payments.masking import mask_payment
 
@@ -439,11 +439,7 @@ def bulk_undo_view(request):
 @require_POST
 def assist_toggle_view(request):
     request.session[assist.SESSION_KEY] = request.POST.get('assist') != 'on'
-    target = request.POST.get('next', '')
-    if not url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()},
-                                           require_https=request.is_secure()) or not target.startswith('/'):
-        target = reverse('refunds:staff_queue')
-    return redirect(target)
+    return redirect(safe_next_url(request, request.POST.get('next'), reverse('refunds:staff_queue')))
 
 
 # --- admin: duplicate refund flags -----------------------------------------------------------

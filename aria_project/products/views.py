@@ -9,6 +9,7 @@ from django.db import transaction
 from accounts.models import Account, Profile
 from accounts.permissions import ROLE_ADMIN, ROLE_STAFF, current_account, customer_or_guest, role_required
 from cart.forms import AddToCartForm
+from core.redirects import safe_next_url
 from .display import popular_products, with_prices
 from .forms import BrowseFiltersForm, CategoryForm, ProductForm
 from .models import Category, InventoryMovement, PriceChange, Product
@@ -354,8 +355,14 @@ def category_create_view(request):
 
     return render(request, 'products/category_form.html', {
         'form': form,
-        'product': product
+        'product': product,
+        'back_url': _category_back_url(request),
     })
+
+def _category_back_url(request):
+    # ?next= is user input: only a same-site path, never javascript: or another host (XSS, open redirect)
+    return safe_next_url(request, request.GET.get('next'), reverse('products:dashboard'))
+
 
 @role_required(ROLE_ADMIN)
 def category_edit_view(request, category_id):
@@ -374,4 +381,5 @@ def category_edit_view(request, category_id):
         'category': category,
         'page_title': f'Edit {category.name}',
         'submit_label': 'Save changes',
+        'back_url': _category_back_url(request),
     })

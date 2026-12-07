@@ -5,7 +5,7 @@
 
 {% block dashboard_content %}
 <div class="aria-page">
-    <a class="text-action" href="{{ request.GET.next|default:'/dashboard/' }}"><span aria-hidden="true">&larr;&nbsp;</span>Go back</a>
+    <a class="text-action" href="{{ back_url }}"><span aria-hidden="true">&larr;&nbsp;</span>Go back</a>
 
     <div class="aria-page-narrow bo-stack">
         <header class="page-heading">
@@ -45,7 +45,7 @@
 
                 <div class="bo-form-actions">
                     <button class="btn btn-primary" type="submit">{{ submit_label|default:"Create category" }}</button>
-                    <a class="btn btn-secondary" href="{{ request.GET.next|default:'/dashboard/' }}">Cancel</a>
+                    <a class="btn btn-secondary" href="{{ back_url }}">Cancel</a>
                 </div>
             </form>
         </section>
