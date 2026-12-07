@@ -626,10 +626,15 @@ body:has(> .ask-aria-fab) > .aria-footer { padding-bottom: calc(24px + 52px + 24
 .page-link { min-width: var(--tap); min-height: var(--tap); display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm) !important; }
 
 /* ---------- stepper (checkout progress) ---------- */
-.aria-steps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0; flex-wrap: wrap; }
-.aria-steps li { display: flex; align-items: center; gap: 8px; font-size: var(--text-body-sm); font-weight: 500; color: var(--color-text-secondary); }
-.aria-steps li + li::before { content: ""; width: 24px; height: 1px; background: var(--color-border-strong); }
-.aria-steps li[aria-current="step"] { color: var(--color-brand-primary); font-weight: 600; }
+.aria-steps { display: grid; grid-template-columns: repeat(4, minmax(max-content, 1fr)); gap: 8px; list-style: none; padding: 0; margin: 0; }
+.aria-steps li {
+  display: flex; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 2px solid var(--color-border-strong);
+  font-size: var(--text-body-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.aria-steps li img { flex: 0 0 auto; width: 12px; height: 12px; }
+/* Figma checkout stepper: done (check icon) and current (bold, aria-current) steps get the brand underline */
+.aria-steps li.is-done, .aria-steps li[aria-current="step"] { color: var(--color-text-primary); border-bottom-color: var(--color-brand-primary); }
+.aria-steps li[aria-current="step"] { font-weight: 600; }
 
 /* ---------- prototype stub notice (UI for features without a backend yet) ---------- */
 .prototype-notice {
