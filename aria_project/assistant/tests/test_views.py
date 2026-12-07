@@ -122,6 +122,25 @@ class SizeAnswerTests(AssistantTestCase):
         self.assertEqual(answer['title'], 'Medium is the chart match')
         self.assertEqual(answer['products'][0]['id'], self.bcds['M'].pk)
 
+    def test_bought_gear_with_measurements_is_a_sizing_question(self):
+        # B-M7: "I bought" made it an order question, so it went to the policy chatbot
+        question = 'I bought a wetsuit, what size fits 178 cm?'
+        for who in (None, account('buyer')):  # guest, then a signed-in customer
+            if who:
+                login(self.client, who)
+            answer = answer_of(ask(self.client, question))
+            self.assertEqual(answer['kind'], 'answer')
+            self.assertIn('Aria size chart', answer['sources'])
+            self.assertIn('178 cm', answer['subtitle'])
+        sized = answer_of(ask(self.client, 'I bought a wetsuit, what size fits 178 cm and 75 kg?'))
+        self.assertEqual(sized['title'], 'Medium-Tall is the chart match')
+
+    def test_bought_gear_status_questions_stay_order_questions(self):
+        login(self.client, account('buyer2'))
+        self.assertEqual(answer_of(ask(self.client, 'Where is my order? I bought a wetsuit, 178 cm.'))['kind'],
+                         'orders')
+        self.assertEqual(answer_of(ask(self.client, 'I bought a wetsuit, can I return it?'))['kind'], 'policy')
+
     def test_staff_get_facts_but_no_cart_proposal(self):
         login(self.client, account('stf', ROLE_STAFF))
         answer = answer_of(ask(self.client, FIGMA_QUESTION))

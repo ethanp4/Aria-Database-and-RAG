@@ -92,7 +92,7 @@ Low impact, recorded rather than fixed in the final fix wave:
   done (Task 16): the worker thread releases it when the model call ends; the TTL only frees a dead process's lock.
 - ~~Ask Aria: guests have no daily cap (B-M6).~~ done (Task 16): `ARIA_ASSISTANT_GUEST_DAILY_LIMIT` (200) per session
   and per IP. A large office behind one IP shares it; raise the setting if that bites.
-- Ask Aria routing: "I bought a wetsuit, what size ..." goes to the policy chatbot instead of the size facts (B-M7).
+- ~~Ask Aria routing: "I bought a wetsuit, what size ..." goes to the policy chatbot instead of the size facts (B-M7).~~ done (Task 18): body measurements or a water temperature make it a sizing question unless it asks where an order is.
 - ~~Popular-products cache can stampede on expiry (several workers rebuild at once); fine at today's cost (B-M10).~~ done (Task 15): one worker rebuilds under a short cache lock, the others serve the stale list.
 - Some captions use 13 px / 12 px text, below the 16 px body-sm minimum (C-M6).
 - Ask Aria: if reverting an "added to cart" fails, the Undo stays visible (C-M7).

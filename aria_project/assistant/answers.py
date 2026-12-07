@@ -467,7 +467,11 @@ def compose(text, *, account=None, product=None, can_shop=True):
     if question.limit:
         return _cant_check(question.limit, product)
 
-    if order_records.is_order_question(text):
+    # "I bought a wetsuit, what size fits 178 cm?" names a purchase but asks for the size chart
+    # (B-M7): body measurements or a water temperature make it a sizing question, as with policy
+    # words, unless it asks where an order is or names an order reference
+    sizing = bool(question.measurements) or question.water_temp_c is not None
+    if order_records.is_order_question(text) and not (sizing and not order_records.is_status_question(text)):
         if account is None:
             return _sign_in_for_orders()
         if account.account_type == ROLE_CUSTOMER and order_records.is_status_question(text):
