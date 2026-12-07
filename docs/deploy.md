@@ -220,6 +220,9 @@ python manage.py createcachetable            # idempotent; creates aria_cache on
 ARIA_EMBED_PROVIDER=fastembed python /rag/ingest_documents.py
 # first deploy, and after restoring a backup or any reseed: (re)build the analytics daily rollups
 python manage.py refresh_analytics_rollups --rebuild
+# any release whose migrations add a rollup table (they forget the covered range: analytics 0002,
+# 0003): refresh right after migrate, or every tab reads raw orders until the nightly job
+python manage.py refresh_analytics_rollups
 ```
 
 - **Scheduled jobs** (Container Apps scheduled jobs, Render Cron Jobs or cron; all with the direct
@@ -237,7 +240,7 @@ python manage.py refresh_analytics_rollups --rebuild
   correct but long-range tabs get slower. It also warms the admin analytics caches for the default
   filters afterwards, so give the job a timeout of several minutes at full scale.
 - **Index migrations run `CREATE INDEX CONCURRENTLY`** (non-atomic migrations: accounts 0007, orders
-  0005 and 0006, products 0006, refunds 0004). They don't block writes, but if one is interrupted (timeout,
+  0005, 0006 and 0007, products 0006, refunds 0004, analytics 0003). They don't block writes, but if one is interrupted (timeout,
   lost connection, release job killed) Postgres leaves an **INVALID** index behind and Django does not
   record the migration, so the next `migrate` fails with "relation ... already exists". Recover:
   ```sql

@@ -158,10 +158,16 @@ gone except the customer counts (below and section 9).
   unioned and grouped per customer in one query. 94,774 rows (12 MB) at 120k orders: the rows are
   narrow, so a 12-month count reads about a tenth of the bytes, but the row count grows with
   customer-days (section 9).
-- Pipeline counts by current status: delivered orders (the bulk) are the rollup's paid orders less the
-  paid ones still confirmed, shipped or refunded, which are counted live through
-  `idx_orders_status_created` with pending and cancelled; failed and sold-out attempts come from the
-  order rollup.
+- `analytics_daily_status`: orders per created day x ship country x status, a snapshot as of the last
+  refresh. Statuses keep moving after the day is over, and in production a shipped order stays SHIPPED
+  (nothing records delivery), so counting the "moving" statuses live would read most of the period's
+  orders. Every refresh re-counts the last 90 days (`STATUS_RECHECK_DAYS`; refunds come within the
+  30-day return window after delivery), and the pipeline reads the last 3 days (`STATUS_LIVE_DAYS`) live.
+  **Staleness bound:** orders placed in the last 3 days are exact; older ones are as of the last refresh
+  (at most a day old with the daily job); a status change on an order older than 90 days shows only
+  after `--rebuild`. On a SHIPPED-dominant copy of the seed (every DELIVERED set to SHIPPED) the
+  pipeline counts take 2.7 ms (12 months) against 164 ms raw; the earlier live-count design read
+  116k index entries (38 ms here, about 4 s at 12M orders).
 
 Builder wall clock on a copy of the 120k-order seed, warm database cache, best of 3 (raw path vs rollups):
 
@@ -171,13 +177,17 @@ Builder wall clock on a copy of the 120k-order seed, warm database cache, best o
 | Customer counts | 68 ms (70) | 40 ms (35) |
 | Overview (incl. customer counts) | 267 ms (242) | 111 ms (113) |
 
-The daily 3-day refresh, all four tables, took 3.6 s at 120k orders including Django start-up. The migration that adds the tables
-forgets the covered range, so every tab reads raw until the next `refresh_analytics_rollups` (which then
-rebuilds everything): run it once after deploying.
+The daily 3-day refresh (all tables, statuses re-counted for 90 days) took 3.6 s at 120k orders
+including Django start-up. Migrations analytics 0002 and 0003 forget the covered range, so every tab
+reads raw until the next `refresh_analytics_rollups` (which then rebuilds everything): run it once after
+deploying (docs/deploy.md, section 4).
 
 **Comparisons (B-M1).** A period that ends now is compared with the window the same number of days (or a
 year) earlier, ending at the same wall-clock time of day, so both cover the same elapsed time; the scope
-line says "up to the same time of day". Custom ranges are whole days and compare with whole days.
+line says "up to the same time of day". Custom ranges are whole days and compare with whole days. The
+comparison and last-year windows can overlap (YTD from mid-year; 12 months when a Feb 29 is within two
+years, where "365 days back" and "a year back" differ by a day), so each window's per-day figures are
+aggregated separately (filtered sums in one query per source).
 
 Tests (`analytics/test_rollups.py`) build every tab and query both ways on a fixture with orders across
 80 days, both countries, every status and orders at day boundaries, and require identical results;
