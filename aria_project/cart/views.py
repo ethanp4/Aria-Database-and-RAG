@@ -14,7 +14,7 @@ from orders.emails import send_order_confirmation
 from orders.links import guest_order_url
 from orders.models import Order
 from orders.pricing import SHIPPING_METHODS, UnsupportedTaxRegion, quote
-from orders.services import InvalidCheckout, OutOfStock, PaymentDeclined, PaymentFailed, place_order
+from orders.services import InvalidCheckout, OutOfStock, PaymentDeclined, PaymentFailed, TotalChanged, place_order
 from payments.test_cards import TEST_CARDS
 from products.models import Product
 
@@ -321,8 +321,12 @@ def _checkout_post(request, account):
             account, lines, contact=form.contact(), shipping=shipping, billing=form.billing_data(),
             shipping_method=method, payment_token=card.token, last4=card.last4,
             method_type=card.method_type, card_brand=card.brand,
-            checkout_token=form.cleaned_data['checkout_token'],
+            checkout_token=form.cleaned_data['checkout_token'], expected_total=expected,
         )
+    except TotalChanged:
+        # a price or promotion changed between the check above and place_order's own pricing:
+        # re-read the cart so the page shows the new prices and total
+        return _rerender(request, account, Cart(request), error=MSG_TOTALS_CHANGED)
     except PaymentDeclined:
         return _rerender(request, account, cart, error=MSG_DECLINED, fresh_token=True, outcome='declined')
     except PaymentFailed:

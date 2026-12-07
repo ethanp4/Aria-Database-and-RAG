@@ -9,7 +9,7 @@ from django.utils import timezone
 from accounts.models import ROLE_ADMIN, Account
 from orders.models import Order
 from orders.pricing import quote
-from orders.services import Contact, OutOfStock, place_order
+from orders.services import Contact, OutOfStock, TotalChanged, place_order
 from orders.tests.test_place_order import BC, line, make_product
 from payments.gateway import FakeGateway
 from payments.models import Payment
@@ -28,11 +28,12 @@ class PromotionCheckoutTests(TestCase):
         )
         self.promo.products.add(self.mask)
 
-    def place(self, qty=2, token='tok_ok'):
+    def place(self, qty=2, token='tok_ok', **kwargs):
         return place_order(
             None, [line(self.mask, qty)], contact=Contact('Gina', 'gina@example.com'),
             shipping=BC, billing=BC, shipping_method='STANDARD', payment_token=token, last4='4242',
             method_type='CREDIT_CARD', card_brand='Visa', checkout_token=uuid.uuid4(), gateway=self.gw,
+            **kwargs,
         )
 
     def test_order_and_payment_use_promotional_price(self):
@@ -50,6 +51,22 @@ class PromotionCheckoutTests(TestCase):
         Promotion.objects.filter(pk=self.promo.pk).update(is_active=False)
         order = self.place(1)
         self.assertEqual(order.items.get().unit_price, Decimal('40.00'))
+
+    def test_promotion_ending_after_the_quote_is_not_charged_at_list_price(self):
+        # A-M7: the customer was shown the sale total; the sale ends before place_order re-prices
+        shown = quote(Decimal('30.00'), 'STANDARD', 'CA', 'BC').total
+        Promotion.objects.filter(pk=self.promo.pk).update(ends_at=timezone.now() - timedelta(seconds=1))
+        with self.assertRaises(TotalChanged):
+            self.place(1, expected_total=shown)
+        self.assertFalse(Order.objects.exists())
+        self.assertEqual(self.gw.calls, [])
+        self.mask.refresh_from_db()
+        self.assertEqual(self.mask.stock_quantity, 5)
+
+    def test_matching_expected_total_places_the_order(self):
+        shown = quote(Decimal('30.00'), 'STANDARD', 'CA', 'BC').total
+        order = self.place(1, expected_total=shown)
+        self.assertEqual((order.status, order.total_amount), (Order.Status.CONFIRMED, shown))
 
     def test_out_of_stock_still_rejected_and_unconfirmed(self):
         with self.assertRaises(OutOfStock):

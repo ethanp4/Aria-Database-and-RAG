@@ -64,6 +64,14 @@ class InvalidCheckout(CheckoutError):
     pass
 
 
+# the total re-priced by place_order differs from the total the customer was shown (a price
+# change or a promotion ending in between); nothing was written or charged
+class TotalChanged(CheckoutError):
+    def __init__(self, total):
+        super().__init__('The total changed.')
+        self.total = total
+
+
 # message is shown to staff
 class InvalidTransition(CheckoutError):
     pass
@@ -169,15 +177,20 @@ def _replayed(order, account):
 
 
 # one checkout token -> at most one order and one authorization.
-# raises InvalidCheckout, PaymentDeclined, PaymentFailed, OutOfStock, or Order.DoesNotExist
+# raises InvalidCheckout, TotalChanged, PaymentDeclined, PaymentFailed, OutOfStock, or Order.DoesNotExist
 # when the token belongs to another owner. sets order.was_created (not a db field).
 def place_order(account, cart_lines, *, contact, shipping, billing, shipping_method,
-                payment_token, last4, method_type, card_brand, checkout_token, gateway=None):
+                payment_token, last4, method_type, card_brand, checkout_token, gateway=None,
+                expected_total=None):
     gateway = gateway or get_gateway()
     existing = Order.objects.filter(checkout_token=checkout_token).first()
     if existing is not None:
         return _replayed(existing, account)
     items, q, email = _validate(account, cart_lines, contact, shipping, billing, shipping_method)
+    # the order is priced here, not in the caller's quote: if a price or promotion changed since
+    # the customer saw `expected_total`, stop before anything is written or authorized
+    if expected_total is not None and q.total != expected_total:
+        raise TotalChanged(q.total)
 
     # step 1: the unique token decides which caller continues. a concurrent caller blocks on
     # the insert until this commits, then gets the existing row and never reaches authorize.

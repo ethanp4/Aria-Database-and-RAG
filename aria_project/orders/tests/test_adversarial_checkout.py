@@ -558,6 +558,33 @@ class TamperingTests(CheckoutBase):
         self.assertFalse(Order.objects.exists())
         self.assertEqual(self.calls('authorize'), [])
 
+    def test_promotion_ending_between_the_views_check_and_place_order_is_blocked(self):
+        # A-M7: the view's own total check passes at T1; the sale ends before place_order re-prices
+        from datetime import timedelta
+
+        from django.utils import timezone
+
+        from cart import views as cart_views
+        from products.models import Promotion
+        promo = Promotion.objects.create(name='Flash', percent_off=20, created_by=make_account('boss', 'admin'),
+                                         starts_at=timezone.now() - timedelta(hours=1),
+                                         ends_at=timezone.now() + timedelta(hours=1))
+        promo.products.add(self.mask)
+        self.add(self.mask)
+        token, total = self.checkout_token()
+        self.assertEqual(total, total_for('40.00'))
+        real_place_order = cart_views.place_order
+
+        def sale_ends_first(*args, **kwargs):
+            Promotion.objects.filter(pk=promo.pk).update(ends_at=timezone.now() - timedelta(seconds=1))
+            return real_place_order(*args, **kwargs)
+        with patch('cart.views.place_order', side_effect=sale_ends_first):
+            r = self.client.post(CHECKOUT, guest_data(token, total))
+        self.assertEqual(r.context['error'], MSG_TOTALS_CHANGED)
+        self.assertEqual(str(r.context['quote'].total), total_for('50.00'))
+        self.assertFalse(Order.objects.exists())
+        self.assertEqual(self.calls('authorize'), [])
+
     def test_product_deactivated_between_review_and_submit_is_never_ordered(self):
         self.add(self.mask)
         self.add(self.fins)
