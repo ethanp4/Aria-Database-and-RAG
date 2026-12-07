@@ -298,7 +298,8 @@
     var notice = document.getElementById('ask-stale');
     document.getElementById('ask-stale-text').textContent = name
       ? 'You’re now signed in as ' + name + ' in another tab — reload to continue.'
-      : 'You signed out in another tab — reload to continue.';
+      // not signed in now: an idle sign-out looks the same as signing out elsewhere, so no blame
+      : 'You’ve been signed out. Sign in again to continue.';
     notice.hidden = false;
     send.disabled = true;
     voiceButton.disabled = true;
@@ -328,6 +329,15 @@
         : 'Off. Nothing is sent to an AI service unless you allow it.';
     }
     if (consentRevoke) { consentRevoke.hidden = !value; }
+  }
+
+  // the server answered "paused" (today's model cap was reached while the page was open): no
+  // consent is asked for a model it won't call, and the consent line says why
+  function aiPaused() {
+    data.aiMode = 'paused';
+    if (consentText) {
+      consentText.textContent = 'AI answers are paused for today. Policy questions show the policy sections themselves; nothing is sent to an AI service.';
+    }
   }
 
   function saveConsent(value) {
@@ -781,6 +791,7 @@
           fail(text.textContent, true);
         } else if (payload.paused) {
           // no model today: the note, then the policy sections themselves, then their sources
+          aiPaused();
           excerpts.forEach(function (x) {
             var title = x.heading && x.heading !== x.title ? x.title + ' · ' + x.heading : x.title;
             li.appendChild(card(title, String(x.text || '').split('\n').filter(Boolean), 'source'));

@@ -225,6 +225,9 @@ class AskAriaConversationTests(TestCase):
         source = self.source()
         self.assertIn("response.headers.get('X-Aria-Account')", source)
         self.assertIn('in another tab — reload to continue.', source)
+        # B-M3: signed out with no other identity (idle timeout, sign-out anywhere): neutral wording
+        self.assertIn("'You’ve been signed out. Sign in again to continue.'", source)
+        self.assertNotIn('You signed out in another tab', source)
 
     def test_double_send_and_single_reply_guards(self):
         source = self.source()
@@ -275,3 +278,7 @@ class AskAriaCostModeTests(TestCase):
         self.assertIn("if (!state.consent && data.aiMode === 'on')", source)
         self.assertIn("} else if (payload.paused) {", source)  # excerpts rendered, not an error
         self.assertIn("paused: 'AI answers are paused for today.'", source)
+        # C-M4: once a reply says the cap is reached, the page stops offering consent for a model
+        # the server won't call, and the consent line says so
+        self.assertIn("aiPaused();", source)
+        self.assertIn("data.aiMode = 'paused';", source)
