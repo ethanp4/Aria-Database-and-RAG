@@ -20,14 +20,24 @@ class CategoryChoiceField(forms.ModelChoiceField):
 class CategoryForm(forms.ModelForm):
     class Meta:
         model = Category
-        fields = ('name', 'description')
+        fields = ('name', 'nav_label', 'position', 'description')
         widgets = {
             'name': forms.TextInput(attrs={'class': 'form-control'}),
+            'nav_label': forms.TextInput(attrs={'class': 'form-control'}),
+            'position': forms.NumberInput(attrs={'class': 'form-control', 'min': 0}),
             'description': forms.Textarea(attrs={
                 'class': 'form-control',
                 'rows': 4,
             }),
         }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['position'].required = False  # blank keeps the model default (after the others)
+
+    def clean_position(self):
+        position = self.cleaned_data.get('position')
+        return Category._meta.get_field('position').default if position is None else position
 
 
 class BrowseFiltersForm(forms.Form):

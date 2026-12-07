@@ -7,6 +7,7 @@ from django.db import transaction
 
 from accounts.models import Account, Profile
 from orders.models import Carrier
+from products.categories import storefront_defaults
 from products.models import Category, Product
 
 
@@ -256,7 +257,7 @@ class Command(BaseCommand):
         for name, description in CATEGORIES.items():
             categories[name], was_created = Category.objects.get_or_create(
                 name=name,
-                defaults={'description': description},
+                defaults={'description': description, **storefront_defaults(name)},
             )
             created_categories += was_created
 
