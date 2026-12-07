@@ -39,6 +39,7 @@ from orders.pricing import current_prices, quote
 from payments.models import Payment
 from products.models import Category, InventoryMovement, PriceChange, Product, Promotion
 from refunds.models import DuplicateRefundFlag, Refund, RefundEvent, RefundItem
+from refunds.services import RETURN_WINDOW_DAYS
 
 from . import catalogue, places
 from .common import BATCH, _money, _next_id, _pick, _slug, historical_timestamps, scaled
@@ -723,7 +724,25 @@ class Seeder(RefundsMixin):
             for sql in connection.ops.sequence_reset_sql(no_style(), models):
                 cursor.execute(sql)
 
+    def _example_customer(self):
+        """A customer login whose screens have something to show: delivered orders, a refund
+        history and, when the data has one, a delivered order still inside the return window
+        with no refund yet (so a refund can be tried). Lowest username wins, for repeatability."""
+        delivered = Order.Status.DELIVERED
+        base = (Account.objects.filter(account_type=ROLE_CUSTOMER, refunds__isnull=False)
+                .filter(orders__status=delivered))
+        recent = base.filter(orders__status=delivered, orders__refunds__isnull=True,
+                             orders__delivered_at__gte=self.now - timedelta(days=RETURN_WINDOW_DAYS - 3))
+        for qs in (recent, base):
+            username = qs.order_by('username').values_list('username', flat=True).first()
+            if username:
+                return username
+        return None
+
     def summary(self):
+        example = self._example_customer()
+        if example:
+            self.sample_logins['customer'] = example
         return {'orders_by_status': dict(sorted(self.order_status.items())),
                 'refunds_by_status': dict(sorted(self.refund_status.items())),
                 'sample_logins': self.sample_logins}

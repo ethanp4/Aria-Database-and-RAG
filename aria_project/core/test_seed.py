@@ -65,6 +65,19 @@ class SeedBusinessTests(TransactionTestCase):
         staff = Profile.objects.filter(account__account_type=ROLE_STAFF)
         self.assertFalse(staff.filter(Q(department='') | Q(job_title='')).exists())
 
+    def test_printed_customer_login_has_orders_and_refund_history(self):
+        # E2E D1: the printed customer had no orders, so the order and refund screens were empty
+        output = seed()
+        username = next(line.split()[-1] for line in output.splitlines() if line.strip().startswith('customer '))
+        account = Account.objects.get(username=username, account_type=ROLE_CUSTOMER)
+        self.assertTrue(Profile.objects.filter(account=account).exists())
+        self.assertTrue(account.orders.filter(status=Order.Status.DELIVERED).exists())
+        self.assertTrue(Refund.objects.filter(account=account).exists())
+        # and a delivered order still inside the return window with no refund yet, to try one
+        now = timezone.datetime.fromisoformat(NOW)
+        self.assertTrue(account.orders.filter(status=Order.Status.DELIVERED, refunds__isnull=True,
+                                              delivered_at__gte=now - timedelta(days=27)).exists())
+
     def test_refund_rows_follow_the_service_rules(self):
         seed()
         for refund in Refund.objects.prefetch_related('items__order_item'):
