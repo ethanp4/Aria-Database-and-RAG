@@ -102,6 +102,10 @@ All are pinned so CI results don't change under us.
 | `pip-audit` | Checks pinned runtime dependencies against known vulnerability databases (PyPA/OSV). |
 | `bandit` | Static security scan of our own Python code (hardcoded secrets, unsafe calls, etc.). |
 
+Not here on purpose: `locust` (load testing, `loadtest/requirements.txt`). CI installs this file in
+every job and Locust brings about 15 packages no job uses; load tests run from a host virtualenv
+(`loadtest/README.md`).
+
 ## Environment variables production must set
 
 The full list, with secrets and defaults, is in `docs/deploy.md` section 3. In short:

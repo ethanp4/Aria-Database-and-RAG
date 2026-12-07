@@ -1,0 +1,4 @@
+# Load-test tool only (loadtest/README.md). Host virtualenv, never the app image or CI.
+# Kept out of requirements-dev.txt because CI installs that file in every job and Locust
+# brings ~15 packages (gevent, pyzmq, flask, ...) that no CI job uses.
+locust==2.46.0
