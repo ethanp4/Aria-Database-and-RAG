@@ -11,8 +11,8 @@ our own backup. A Plotly dashboard reads from the warehouse. **All data is synth
 | `Warehouse_Schema/` | `dw_schema.sql` creates the warehouse (schema `dw`): 5 dimensions, 2 facts, the ETL run log. Grain and hierarchies are in its header. `warehouse_schema.png` is the diagram; `.mmd` is its Mermaid source. |
 | `ETL/` | `load_source` loads the Phase 2 tables into schema `src`. `etl.sql` rebuilds `dw` from `src` in one transaction with built-in checks. `run_etl` runs the schema script and the ETL. Each script has a `.sh` and a `.ps1` version. `transformations.md` documents every transformation (what was wrong, what we did, how we checked it) and the row counts. |
 | `Analytics_Dashboard/` | `build_dashboard.py` reads the warehouse and writes `dashboard.html` (5 KPI tiles, 4 charts, an explanation of each and 3 recommendations), one PNG per chart in `screenshots/`, and `dashboard_numbers.json`. |
-| `Cloud_Deployment/` | `check_query.sql` (row counts, one total, one known record) and its saved `baseline.txt`. `architecture.png` is the cloud architecture diagram (`.mmd` source). `restore_drill.md` is the backup / break / restore runbook with the RTO/RPO log. |
-| `Technical_Report/` | The technical report *(in progress)*. |
+| `Cloud_Deployment/` | `check_query.sql` (row counts, one total, one known record) and its saved `baseline.txt`. `architecture.png` is the cloud architecture diagram (`.mmd` source). `restore_drill.md` is the backup / break / restore runbook with the completed RTO/RPO log; `after_restore.txt` and `drill_screenshots/` are the evidence from the drill. |
+| `Technical_Report/` | `technical_report.md` is the technical report (renders on GitHub). `Aria_Phase4_Technical_Report.docx` is the Word version, built from it by `build_report.py` (needs pandoc and python-docx). |
 
 ## Warehouse at a glance
 

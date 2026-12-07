@@ -113,17 +113,18 @@ SELECT max(run_id) FROM dw.etl_run;   -- back to the run id from before step 3
 
 | Item | Value |
 |---|---|
-| Backup file and size | |
-| T_backup (UTC) | |
-| Last write before failure (step 3, UTC) | |
-| T_failure (UTC) | |
-| T_restored (UTC) | |
-| Check query matches baseline? | yes / no |
-| **Achieved RPO** = T_failure - T_backup | |
-| **Rows lost** (written after the backup) | 8 expected: 1 `etl_run` + 7 `etl_row_count` |
-| **Achieved RTO** = T_restored - T_failure | |
+| Drill run | 2026-12-07 UTC (2026-12-06 evening, local time UTC-6), by Drew |
+| Backup file and size | `aria_dw_20261207_0459.backup`, 262 KB, custom format, kept in `C:\SAIT_Projects\aria_backups\` (outside the repo) |
+| T_backup (UTC) | 05:01:21 (backup start time in pgAdmin Processes) |
+| Last write before failure (step 3, UTC) | 05:05:33, ETL run 4 finished |
+| T_failure (UTC) | 05:07:42 (`DROP TABLE dw.fact_order_line`) |
+| T_restored (UTC) | 05:13:56 (restore started 05:09:43) |
+| Check query matches baseline? | yes: `Compare-Object` printed nothing, see `after_restore.txt` |
+| **Achieved RPO** = T_failure - T_backup | **6 min 21 s** |
+| **Rows lost** (written after the backup) | **8**: 1 `etl_run` + 7 `etl_row_count` (run 4). `max(run_id)` went from 4 back to 3. Warehouse data: 0 rows lost |
+| **Achieved RTO** = T_restored - T_failure | **6 min 14 s** |
 | Restore method | pgAdmin Restore, custom format, clean + if exists |
-| Notes / problems hit | |
+| Notes / problems hit | Windows does not allow `:` in file names, so the backup name uses `0459` instead of the full `now()` timestamp. A first test backup (04:58 UTC) went to the wrong folder and was not used. About 2 minutes of the RTO went to opening the Restore dialog and setting its options before the restore started. T_restored is the `now()` taken after pgAdmin reported the restore finished. Screenshots are in `drill_screenshots/`. |
 
 Neon also keeps its own history (the Free plan restore window is 6 hours), so a branch could
 be restored to just before the `DROP` with almost no data lost. The drill deliberately uses our
