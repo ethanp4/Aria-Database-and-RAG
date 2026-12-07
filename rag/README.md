@@ -53,11 +53,13 @@ docker compose up --build django
 
 `POST /api/chat/stream/` accepts `{"message":"..."}` (max 1000 characters) and returns server-sent events:
 
-1. `sources`: `{"sources": [{"title", "heading", "path"}, ...]}` (the citations; an order-records source has `"path": "orders"`)
+1. `sources`: `{"sources": [{"title", "heading", "path"}, ...]}` (the citations, one item per document with its headings joined by ` · `: exactly the sources the model was given; an order-records source has `"path": "orders"`)
 2. `token`: `{"text": "..."}`, repeated as the model streams
 3. `suggestions` (refusals only, optional): `{"suggestions": [{"title", "question"}, ...]}`, up to 3 "Did you mean" document titles; the UI re-asks `question` when one is clicked. Never sent when the question is answered, including when order records answer it
 4. `done` (`{"refused": true}` when no relevant source was found) or `error`
 
+- Every response carries `X-Aria-Account`: `guest` or `<account id>|<role>|<url-encoded username>`, who the session is signed in as now (`assistant:ask` sends it too). The Ask Aria page compares it with the identity it was rendered for and stops sending, with a reload notice, when another tab signed in as someone else.
+- **What the model sees:** the best 3 sources that passed the gate (`MAX_PROMPT_SOURCES` in `chatbot/views.py`), each excerpt cut to about 700 characters at a sentence end. Retrieval, scoring and the refusal decision are unchanged; this only shortens the prompt (speed).
 - Requires a logged-in session (401 otherwise). It is a session-authenticated POST, so the browser must send the `X-CSRFToken` header (value from the `csrftoken` cookie), or Django returns 403.
 - Customer accounts retrieve `shared/` and `customer/` documents only. Staff and admin can also retrieve `support/` documents. Scoping is enforced server-side in `chatbot/retrieval.py` (`allowed_source_prefixes`), in every search branch.
 - **Refusal (invariant 6):** chunks whose hybrid score (see [Retrieval](#retrieval)) is below `ARIA_RAG_MIN_SIMILARITY` (default 0.41) are discarded. If none remain and the question brings no order records, the endpoint refuses and points the user to the support team without calling the model. It may add up to 3 "Did you mean" titles of documents scoring at least `ARIA_RAG_SUGGEST_FLOOR` (default 0.30): titles only, never their text. Re-check both with `manage.py rag_eval` after changing the embedding model, chunking, retrieval, or documents.
@@ -101,6 +103,20 @@ Before, with the old 10 documents, only 19 of the 55 answerable questions had th
 Threshold calibration (after): in-scope questions' best score was ≥ 0.435, out-of-scope ≤ 0.377 ("Can you recommend a stock to buy?" matches the product catalogue guide's "stock"). 0.41 sits in the middle of that gap; at 0.35 that question passes. The suggestion floor 0.30 sits below the threshold by about the width of that gap, so near-misses get "Did you mean" titles while 10 of the 12 off-topic questions (best ≤ 0.27) get none; the weather question (0.31) is offered the wetsuit thickness guide and the stock question (0.377) the catalogue guide, titles only. All 32 "Did you mean" questions answer from their own document. The held-out miss was "Can I talk to a human?" (best 0.24): it is refused, and the refusal itself offers a person.
 
 **With the chat model** (`--with-model --category exact`, Ollama `qwen3:4b-instruct` on CPU, same 18 retrieved source sets): answers citing a retrieved source title went from 13/18 with the previous instructions to 16/18 with the current ones (which add the order-records rule). The two misses cite a near-variant of the title, or none. Vague category, current instructions: 3/6. Every answer stayed within its excerpts, and none claimed an action.
+
+### Short answers (2026-12-07, task 13)
+
+The instructions now ask for at most 3 short sentences (~60 words), the direct answer first, no quoted passages or "derived from" lines, and one citation; every earlier rule stays (answer only from the excerpts, refuse and offer support, no actions, plus: never mention risk scores or internal costs). `ARIA_LLM_MAX_TOKENS` went from 1024 to 350, and the model gets the best 3 sources trimmed to ~700 characters (it was up to 5 whole chunks). Before/after on the same index (`all-minilm:l6-v2`, Ollama `qwen3:4b-instruct` on CPU):
+
+| Check | Before | After |
+|---|---|---|
+| `rag_eval` (74 questions): hit@3 / must-refuse refused / false refusals / decisions / scope leaks | 59/59, 12/12, 0/59, 71/71, 0 | 59/59, 12/12, 0/59, 71/71, 0 (retrieval unchanged) |
+| `rag_eval --questions holdout.yaml` (16) | 10/11, 5/5, 1/11, 15/16, 0 | same |
+| "Did you mean" questions answering from their own document | 32/32 | 32/32 |
+| `--with-model --category vague` (6): answers citing a retrieved source | 3/6, mean 234 words | 6/6, mean 48 words |
+| `--with-model --category exact` (18): answers citing a retrieved source | 16/18 (recorded above) | 16/18, mean 35 words (misses: regulator servicing, "can Ask Aria cancel" — the latter correctly says it cannot act) |
+
+No answer claimed an action. Refusals happen before the model is called, so they cannot change with the prompt (must-refuse 12/12 and 5/5 above). Latency on the local stack is in `docs/performance-and-scale.md` (Ask Aria latency).
 
 Caveats: the threshold and weights were tuned on the same 70 questions (the held-out set checks that), and four document titles or passages were reworded during tuning because the eval showed they didn't say what they cover (warranty, privacy, damaged items, staff restocking).
 

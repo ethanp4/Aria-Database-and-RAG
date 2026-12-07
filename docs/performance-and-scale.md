@@ -365,3 +365,35 @@ instances plus Neon at 1-2 CU around the clock; check current pricing (docs/depl
   to checkout (threads wait on I/O, so more threads or async payment confirmation may be needed).
   Emails used the console backend. The chatbot (LLM calls) was not part of the load mix; its own limits
   are one open stream per account and per-account rate limits.
+
+## 11. Ask Aria latency (policy answers)
+
+Shoppers reported policy answers taking 15-30 s (one took ~72 s) on the local stack. Task 13
+(2026-12-07) changed what reaches the model, not retrieval or the refusal gate: at most 3 sources,
+each cut to ~700 characters; answers asked to be at most 3 short sentences; `ARIA_LLM_MAX_TOKENS`
+1024 -> 350; Ollama gets `keep_alive: 30m` and `num_ctx: 2048`. The page also shows a typing
+indicator at once and renders tokens as they stream (checked in the browser: the answer text grew in
+11-14 steps before the stream ended).
+
+Measured with a stdlib script that signs in as the E2E customer and calls `/api/chat/stream/` for 5
+policy questions in a row (return window, snorkel refunds, shipping cost, warranty, wetsuit exchange).
+Laptop CPU, Ollama `qwen3:4b-instruct` (Q4_K_M, no GPU), dev server, DB `aria_seed`. Time to first
+token (TTFT) and total are wall clock per question; the means exclude nothing.
+
+| Run | Mean TTFT | Mean total | Q2-Q5 TTFT | Q2-Q5 total | Mean words |
+|---|---|---|---|---|---|
+| Before (model cold for Q1) | 16.7 s | 26.4 s | 13.1 s | 23.1 s | 89 |
+| After, model warm | 2.4 s | 6.0 s | 2.9 s | 6.9 s | 36 |
+| After, model unloaded first (cold Q1: 39.0 s TTFT, model load) | 13.0 s | 17.1 s | 6.5 s | 11.0 s | 37 |
+
+The two "after" runs differ mostly by the cold load and by other load on the laptop; on both, warm
+questions finish in roughly half (or less) of the time they took before, and answers are ~60% shorter.
+The first question after the model is unloaded still pays the load (~30-40 s on this CPU):
+`keep_alive: 30m` keeps it loaded between questions, and `manage.py warm_models` can preload it.
+
+Production does not use a laptop CPU model: chat answers come from the Claude API
+(`claude-haiku-5-5`, `effort: low`, `max_tokens` 350, cached instructions block), a hosted model
+that is expected to be much faster than a 4B model on a laptop CPU (not measured here: no API key in
+this environment; use the live smoke test in rag/README.md), and embeddings come from fastembed
+in-process. These local numbers are an upper bound for development,
+not a production estimate.
