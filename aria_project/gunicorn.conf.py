@@ -14,8 +14,10 @@ bind = f"0.0.0.0:{os.environ.get('PORT', '8000')}"   # Render sets PORT; Azure u
 workers = int(os.environ.get('WEB_CONCURRENCY', '2'))
 worker_class = 'gthread'
 threads = int(os.environ.get('GUNICORN_THREADS', '4'))
-# a request may run this long before the worker is restarted (a chat stream is capped at ~60 s
-# per model attempt, see ARIA_CLAUDE_TIMEOUT / ARIA_AZURE_OPENAI_TIMEOUT)
+# with gthread workers this is the worker's heartbeat timeout (the main loop keeps the worker
+# alive while threads stream), not a per-request limit. A chat stream is bounded by its provider:
+# Azure by ARIA_AZURE_OPENAI_DEADLINE_SECONDS (90 s wall clock); Claude only by ARIA_CLAUDE_TIMEOUT
+# per socket wait and attempt (no overall deadline)
 timeout = int(os.environ.get('GUNICORN_TIMEOUT', '120'))
 graceful_timeout = 30
 keepalive = int(os.environ.get('GUNICORN_KEEPALIVE', '5'))

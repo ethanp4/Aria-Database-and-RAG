@@ -34,6 +34,7 @@ The `anthropic` and `fastembed` packages are imported lazily, so a missing optio
 only fails when that provider is selected; Ollama and Azure OpenAI use urllib only. Providers are
 read-only text generators: no tools, no function calling, no database access (invariant 5).
 """
+import http.client
 import json
 import os
 import re
@@ -41,7 +42,7 @@ import threading
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
@@ -205,11 +206,12 @@ class ClaudeChatProvider:
 # `api-key`, body {"stream": true, ...}; the answer comes back as server-sent events, one
 # `data: {json}` line per chunk (choices[0].delta.content), ending with `data: [DONE]`.
 #
-# api-version: 2024-10-21 is the latest GA *dated* release of the data-plane inference API
-# (Microsoft Learn, "Azure OpenAI image and audio REST API reference (2024-10-21)",
-# https://learn.microsoft.com/azure/foundry/openai/reference, page dated 2026-05-19, checked
-# 2026-12-07; the API-specs table there lists dated GA 2024-10-21 next to the newer `v1` API,
-# which drops api-version). Override with ARIA_AZURE_OPENAI_API_VERSION.
+# api-version: 2024-10-21. Microsoft Learn's "Azure OpenAI image and audio REST API reference
+# (2024-10-21)" (https://learn.microsoft.com/azure/foundry/openai/reference, page dated
+# 2026-05-19, checked 2026-12-07) calls it "the GA release of the Azure OpenAI data plane
+# inference specification". The same page's API-specs table lists the data plane as `v1` (GA) /
+# `v1 preview`, the newer API that drops api-version; this provider uses the dated path.
+# Override with ARIA_AZURE_OPENAI_API_VERSION.
 #
 # Token cap: `max_tokens`. The v1 reference (learn.microsoft.com/rest/api/microsoft-foundry/
 # azureopenai/chat, checked 2026-12-07) marks it deprecated in favour of `max_completion_tokens`
@@ -221,12 +223,42 @@ AZURE_HOST_SUFFIXES = ('.openai.azure.com', '.cognitiveservices.azure.com')
 AZURE_KEY_ENV = 'ARIA_AZURE_OPENAI_API_KEY'
 AZURE_TEMPERATURE = 0.2          # grounded, repeatable answers
 AZURE_MAX_ATTEMPTS = 3           # like the Claude client's max_retries=2
-AZURE_RETRY_STATUSES = frozenset({408, 429, 500, 502, 503, 504})
+AZURE_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
 AZURE_MAX_RETRY_WAIT = 4.0       # seconds; a longer Retry-After gives up instead of holding the worker
-_AZURE_RESOURCE = re.compile(r'^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$')
-_AZURE_DEPLOYMENT = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
-_AZURE_API_VERSION = re.compile(r'^\d{4}-\d{2}-\d{2}(?:-preview)?$')
-_AZURE_ERROR_CODE = re.compile(r'^[A-Za-z_]{1,40}$')
+AZURE_MAX_LINE = 65536           # bytes per SSE line; a longer one is refused, not buffered
+_AZURE_RESOURCE = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?')
+_AZURE_DEPLOYMENT = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}')
+_AZURE_API_VERSION = re.compile(r'\d{4}-\d{2}-\d{2}(?:-preview)?')
+_AZURE_ERROR_CODE = re.compile(r'[A-Za-z_]{1,40}')
+
+
+class _RefuseRedirects(HTTPRedirectHandler):
+    """Never follow a redirect: urllib would re-send the `api-key` header to the Location host,
+    past the endpoint allow-list. Returning None makes urllib raise HTTPError with the 3xx code."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+# the only way Azure requests are sent (tests patch _azure_urlopen)
+_AZURE_OPENER = build_opener(_RefuseRedirects)
+
+
+def _azure_urlopen(request, timeout):
+    # the URL was built from azure_endpoint(): https on an Azure OpenAI host (bandit B310)
+    return _AZURE_OPENER.open(request, timeout=timeout)  # nosec B310
+
+
+def _clock():
+    return time.monotonic()
+
+
+def _azure_deployment():
+    return (settings.ARIA_AZURE_OPENAI_DEPLOYMENT or '').strip()
+
+
+def _azure_api_version():
+    return (settings.ARIA_AZURE_OPENAI_API_VERSION or '').strip()
 
 
 def azure_endpoint(value):
@@ -246,7 +278,7 @@ def azure_endpoint(value):
         raise ValueError('ARIA_AZURE_OPENAI_ENDPOINT must be just https://<resource>.openai.azure.com/')
     host = parts.hostname or ''
     for suffix in AZURE_HOST_SUFFIXES:
-        if host.endswith(suffix) and _AZURE_RESOURCE.match(host[:-len(suffix)]):
+        if host.endswith(suffix) and _AZURE_RESOURCE.fullmatch(host[:-len(suffix)]):
             return f'https://{host}'
     raise ValueError('ARIA_AZURE_OPENAI_ENDPOINT must be on *.openai.azure.com or *.cognitiveservices.azure.com')
 
@@ -258,10 +290,14 @@ def _azure_config_errors():
         azure_endpoint(settings.ARIA_AZURE_OPENAI_ENDPOINT)
     except ValueError as exc:
         errors.append(str(exc))
-    if not _AZURE_DEPLOYMENT.match(settings.ARIA_AZURE_OPENAI_DEPLOYMENT or ''):
+    if not _AZURE_DEPLOYMENT.fullmatch(_azure_deployment()):
         errors.append('ARIA_AZURE_OPENAI_DEPLOYMENT must be a deployment name (letters, digits, . _ -)')
-    if not _AZURE_API_VERSION.match(settings.ARIA_AZURE_OPENAI_API_VERSION or ''):
+    if not _AZURE_API_VERSION.fullmatch(_azure_api_version()):
         errors.append('ARIA_AZURE_OPENAI_API_VERSION must look like 2024-10-21')
+    deadline = settings.ARIA_AZURE_OPENAI_DEADLINE_SECONDS
+    if not 0 < deadline < settings.ARIA_CHAT_STREAM_LOCK_SECONDS:
+        errors.append('ARIA_AZURE_OPENAI_DEADLINE_SECONDS must be above 0 and below '
+                      'ARIA_CHAT_STREAM_LOCK_SECONDS (the one-stream-per-account lock)')
     if not os.environ.get(AZURE_KEY_ENV, '').strip():
         errors.append(f'{AZURE_KEY_ENV} is not set')
     return errors
@@ -298,27 +334,53 @@ def _azure_error_code(error):
         code = body['error']['code']
     except Exception:  # no body, not JSON, other shape: the status code alone is enough
         return ''
-    return f' ({code})' if isinstance(code, str) and _AZURE_ERROR_CODE.match(code) else ''
+    return f' ({code})' if isinstance(code, str) and _AZURE_ERROR_CODE.fullmatch(code) else ''
 
 
-def _open_azure(request, timeout):
-    """urlopen() with up to AZURE_MAX_ATTEMPTS tries on throttling, server errors and network
-    failures. Every failure becomes ProviderUnavailable naming the status or the error type only:
-    the request carries the API key, so no message ever includes the request or its headers."""
-    # the URL was built from azure_endpoint(): https on an Azure OpenAI host (bandit B310)
+class AzureDeadlinePassed(ProviderUnavailable):
+    """ARIA_AZURE_OPENAI_DEADLINE_SECONDS ran out (a ProviderUnavailable like any other failure)."""
+
+    def __init__(self):
+        super().__init__('Azure OpenAI deadline passed (ARIA_AZURE_OPENAI_DEADLINE_SECONDS)')
+
+
+def _remaining(deadline):
+    left = deadline - _clock()
+    if left <= 0:
+        raise AzureDeadlinePassed()
+    return left
+
+
+def _open_azure(request, timeout, deadline):
+    """Open the request, with up to AZURE_MAX_ATTEMPTS tries, all before `deadline` (a _clock()
+    value). Every failure becomes ProviderUnavailable naming the status or the error type only:
+    the request carries the API key, so no message ever includes the request or its headers.
+
+    Retried: 429 and 5xx (Azure answered without generating), and URLError, which urllib raises
+    while connecting and sending the request. Not retried: an OSError (read timeout, reset) while
+    waiting for the response, because the request was sent and the model may already be generating
+    a billed answer; and any 3xx (redirects are refused, see _RefuseRedirects)."""
     for attempt in range(1, AZURE_MAX_ATTEMPTS + 1):
         try:
-            return urlopen(request, timeout=timeout)  # nosec B310
+            # each socket operation may wait at most until the deadline
+            return _azure_urlopen(request, min(timeout, _remaining(deadline)))
         except HTTPError as exc:
             status, code = exc.code, _azure_error_code(exc)
             delay = _azure_retry_delay(exc.headers, attempt)
             exc.close()
+            if 300 <= status < 400:
+                raise ProviderUnavailable(f'Azure OpenAI answered with a redirect (HTTP {status}); '
+                                          f'not followed') from None
             if status not in AZURE_RETRY_STATUSES or attempt == AZURE_MAX_ATTEMPTS or delay > AZURE_MAX_RETRY_WAIT:
                 raise ProviderUnavailable(f'Azure OpenAI request failed: HTTP {status}{code}') from None
-        except (URLError, OSError) as exc:  # connection refused, DNS, TLS, timeout
+        except URLError as exc:  # connect/send phase: DNS, refused, TLS, connect timeout
             if attempt == AZURE_MAX_ATTEMPTS:
                 raise ProviderUnavailable(f'Azure OpenAI request failed: {type(exc).__name__}') from None
             delay = _azure_retry_delay(None, attempt)
+        except (OSError, http.client.HTTPException) as exc:  # after the request was sent
+            raise ProviderUnavailable(f'Azure OpenAI request failed: {type(exc).__name__}') from None
+        if delay >= _remaining(deadline):
+            raise AzureDeadlinePassed()
         time.sleep(delay)
     raise ProviderUnavailable('Azure OpenAI request failed')  # not reached
 
@@ -333,11 +395,14 @@ class AzureOpenAIChatProvider:
     name = 'azure'
 
     def stream(self, system, messages, max_tokens):
+        # wall clock for the whole answer: retries, waits and every line read (a stream of
+        # keep-alive comments or a slow trickle of tokens must not hold the thread and the lock)
+        deadline = _clock() + settings.ARIA_AZURE_OPENAI_DEADLINE_SECONDS
         if errors := _azure_config_errors():
             raise ProviderUnavailable('Azure OpenAI is not configured: ' + '; '.join(errors))
         url = (f'{azure_endpoint(settings.ARIA_AZURE_OPENAI_ENDPOINT)}/openai/deployments/'
-               f'{quote(settings.ARIA_AZURE_OPENAI_DEPLOYMENT, safe="")}/chat/completions'
-               f'?api-version={quote(settings.ARIA_AZURE_OPENAI_API_VERSION, safe="")}')
+               f'{quote(_azure_deployment(), safe="")}/chat/completions'
+               f'?api-version={quote(_azure_api_version(), safe="")}')
         system_text = '\n\n'.join(_system_blocks(system))
         request = Request(url, method='POST', data=json.dumps({
             'messages': [*([{'role': 'system', 'content': system_text}] if system_text else []), *messages],
@@ -350,21 +415,40 @@ class AzureOpenAIChatProvider:
             'Accept': 'text/event-stream',
             'api-key': os.environ[AZURE_KEY_ENV].strip(),
         })
-        with _open_azure(request, settings.ARIA_AZURE_OPENAI_TIMEOUT) as response:
-            yield from _azure_events(response)
+        with _open_azure(request, settings.ARIA_AZURE_OPENAI_TIMEOUT, deadline) as response:
+            yield from _azure_events(response, deadline)
 
 
-def _azure_events(response):
+def _azure_lines(response, deadline):
+    """The stream's lines, each at most AZURE_MAX_LINE bytes, checking the deadline before every
+    read (comments and blank lines included)."""
+    while True:
+        _remaining(deadline)
+        raw = response.readline(AZURE_MAX_LINE + 1)
+        if not raw:
+            return
+        if len(raw) > AZURE_MAX_LINE:
+            raise ProviderUnavailable('Azure OpenAI sent an over-long stream line')
+        yield raw
+
+
+def _azure_events(response, deadline):
     """Text chunks from Azure's SSE stream. Ends cleanly only on a finish_reason or [DONE]: a cut
     connection must not pass for a complete answer, and a content-filter stop is an error, so
     the visitor gets the standard failure message instead of a half answer (the page replaces
-    any text already shown when the error event arrives; Ask Aria wording discards it)."""
+    any text already shown when the error event arrives; Ask Aria wording discards it).
+
+    Once a `stop`/`length` finish_reason has arrived the answer is complete: a connection that
+    drops (or the deadline passing) before [DONE] then ends the stream normally. Filter flags are
+    checked on every chunk as it arrives, so one seen before the drop has already raised."""
     finished = False
     try:
-        for raw in response:
+        for raw in _azure_lines(response, deadline):
             line = raw.decode('utf-8').strip()
             if not line.startswith('data:'):
                 continue  # blank separators, `: keep-alive` comments, event:/id: lines
+            # Azure sends each chunk as one `data:` line, never a multi-line data event; one would
+            # fail closed below (its first line alone is not valid JSON: JSONDecodeError)
             data = line[len('data:'):].strip()
             if data == '[DONE]':
                 break
@@ -390,8 +474,17 @@ def _azure_events(response):
                     finished = True
                 elif reason is not None:  # tool_calls / function_call: never requested
                     raise ProviderUnavailable(f'Azure OpenAI stopped unexpectedly: {reason}'[:80])
-    # read timeouts and dropped connections are OSErrors; bad JSON or shapes are ValueError/etc.
-    except (OSError, ValueError, AttributeError, TypeError) as exc:
+    except AzureDeadlinePassed:
+        if finished:
+            return  # the complete answer arrived; only [DONE] was late
+        raise
+    # read timeouts and dropped connections are OSErrors (or http.client's IncompleteRead)
+    except (OSError, http.client.HTTPException) as exc:
+        if finished:
+            return  # the complete answer arrived; the connection dropped before [DONE]
+        raise ProviderUnavailable(f'Azure OpenAI stream failed: {type(exc).__name__}') from None
+    # bad JSON or shapes: fail closed even after a finish_reason
+    except (ValueError, AttributeError, TypeError) as exc:
         raise ProviderUnavailable(f'Azure OpenAI stream failed: {type(exc).__name__}') from None
     if not finished:
         raise ProviderUnavailable('Azure OpenAI stream ended before the answer was complete')

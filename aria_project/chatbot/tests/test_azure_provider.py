@@ -1,11 +1,15 @@
-"""Azure OpenAI chat provider (chatbot/providers.py, ARIA_LLM_PROVIDER=azure). No network: urlopen
-is mocked everywhere, and the key below is a placeholder, never a real one."""
+"""Azure OpenAI chat provider (chatbot/providers.py, ARIA_LLM_PROVIDER=azure). No network: the
+request (providers._azure_urlopen, or the HTTPS handler under the real opener) is mocked
+everywhere, and the key below is a placeholder, never a real one."""
+import http.client
 import io
 import json
 import traceback
 from email.message import Message
 from unittest import mock
 from urllib.error import HTTPError, URLError
+from urllib.request import HTTPSHandler
+from urllib.response import addinfourl
 
 from django.core.exceptions import ImproperlyConfigured
 from django.test import SimpleTestCase, override_settings
@@ -13,8 +17,8 @@ from django.test import SimpleTestCase, override_settings
 from chatbot import budget, claims, consent, providers, retrieval
 from chatbot.management.commands.rag_eval import Command as RagEvalCommand
 from chatbot.providers import (
-    TRUNCATION_NOTE, AzureOpenAIChatProvider, ProviderUnavailable, azure_endpoint, check_azure_config,
-    get_chat_provider,
+    TRUNCATION_NOTE, AzureDeadlinePassed, AzureOpenAIChatProvider, ProviderUnavailable, azure_endpoint,
+    check_azure_config, get_chat_provider,
 )
 from chatbot.retrieval import Retrieval
 from chatbot.tests.test_stream import IndexedTestCase, chunk, events, login, make_account, post
@@ -24,7 +28,8 @@ KEY_ENV = {'ARIA_AZURE_OPENAI_API_KEY': FAKE_KEY}
 ENDPOINT = 'https://example-resource.openai.azure.com/'
 AZURE = dict(ARIA_LLM_PROVIDER='azure', ARIA_AZURE_OPENAI_ENDPOINT=ENDPOINT, ARIA_AZURE_OPENAI_DEPLOYMENT='aria-chat',
              ARIA_AZURE_OPENAI_API_VERSION='2024-10-21', ARIA_AZURE_OPENAI_MODEL='gpt-4.1-mini',
-             ARIA_AZURE_OPENAI_TIMEOUT=30.0)
+             ARIA_AZURE_OPENAI_TIMEOUT=30.0, ARIA_AZURE_OPENAI_DEADLINE_SECONDS=90.0,
+             ARIA_CHAT_STREAM_LOCK_SECONDS=180)
 
 
 def delta(text=None, finish=None, **extra):
@@ -52,8 +57,11 @@ class FakeSSE:
         self.closed = True
         return False
 
-    def __iter__(self):
-        return iter(self.lines)
+    def readline(self, size=-1):
+        if not hasattr(self, '_iter'):
+            self._iter = iter(self.lines)
+        line = next(self._iter, b'')
+        return line if size is None or size < 0 else line[:size]
 
 
 def http_error(status, body=None, headers=None):
@@ -80,7 +88,7 @@ def answer(*pieces, finish='stop'):
 def run(response, system=('Rules.', 'Excerpts.'), max_tokens=350):
     """(pieces, urlopen mock) for one stream with urlopen returning/raising `response`."""
     kwargs = {'side_effect': response} if isinstance(response, (list, Exception)) else {'return_value': response}
-    with mock.patch.object(providers, 'urlopen', **kwargs) as urlopen, \
+    with mock.patch.object(providers, '_azure_urlopen', **kwargs) as urlopen, \
             mock.patch.object(providers.time, 'sleep') as sleep, mock.patch.dict('os.environ', KEY_ENV):
         pieces = list(AzureOpenAIChatProvider().stream(list(system), [{'role': 'user', 'content': 'Q?'}], max_tokens))
     urlopen.sleep = sleep
@@ -96,7 +104,7 @@ class AzureStreamTests(SimpleTestCase):
     def test_request_shape(self):
         _, urlopen = run(answer('ok'), max_tokens=512)
         request = urlopen.call_args.args[0]
-        self.assertEqual(urlopen.call_args.kwargs['timeout'], 30.0)
+        self.assertEqual(urlopen.call_args.args[1], 30.0)  # below the 90 s deadline
         self.assertEqual(request.get_method(), 'POST')
         self.assertEqual(request.full_url, 'https://example-resource.openai.azure.com/openai/deployments/aria-chat'
                                            '/chat/completions?api-version=2024-10-21')
@@ -124,7 +132,7 @@ class AzureStreamTests(SimpleTestCase):
     def test_content_filter_finish_is_an_error_and_its_text_is_not_returned(self):
         stream = FakeSSE([delta('Within '), delta('filtered words', finish='content_filter')])
         received = []
-        with mock.patch.object(providers, 'urlopen', return_value=stream), mock.patch.dict('os.environ', KEY_ENV):
+        with mock.patch.object(providers, '_azure_urlopen', return_value=stream), mock.patch.dict('os.environ', KEY_ENV):
             with self.assertRaisesMessage(ProviderUnavailable, 'content filter'):
                 for piece in AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350):
                     received.append(piece)
@@ -155,22 +163,24 @@ class AzureStreamTests(SimpleTestCase):
 
     def test_read_timeout_mid_stream_is_an_error(self):
         class Broken(FakeSSE):
-            def __iter__(self):
-                yield b'data: ' + json.dumps(delta('Hi')).encode() + b'\n'
+            def readline(self, size=-1):
+                if not hasattr(self, 'sent'):
+                    self.sent = True
+                    return b'data: ' + json.dumps(delta('Hi')).encode() + b'\n'
                 raise TimeoutError('read timed out')
 
         with self.assertRaisesMessage(ProviderUnavailable, 'TimeoutError'):
             run(Broken([]))
 
     def test_nothing_is_sent_before_iteration(self):
-        with mock.patch.object(providers, 'urlopen') as urlopen, mock.patch.dict('os.environ', KEY_ENV):
+        with mock.patch.object(providers, '_azure_urlopen') as urlopen, mock.patch.dict('os.environ', KEY_ENV):
             AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350)
         urlopen.assert_not_called()
 
     def test_closing_the_stream_closes_the_response(self):
         # Ask Aria's wording call cancels by closing the generator (assistant/phrasing.py)
         response = answer('Within ', '30 days.')
-        with mock.patch.object(providers, 'urlopen', return_value=response), mock.patch.dict('os.environ', KEY_ENV):
+        with mock.patch.object(providers, '_azure_urlopen', return_value=response), mock.patch.dict('os.environ', KEY_ENV):
             stream = AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350)
             self.assertEqual(next(stream), 'Within ')
             stream.close()
@@ -202,7 +212,7 @@ class AzureHttpErrorTests(SimpleTestCase):
                 urlopen.sleep.assert_called_once_with(0.01)
 
     def test_gives_up_after_three_attempts(self):
-        with mock.patch.object(providers, 'urlopen', side_effect=[http_error(429) for _ in range(5)]) as urlopen, \
+        with mock.patch.object(providers, '_azure_urlopen', side_effect=[http_error(429) for _ in range(5)]) as urlopen, \
                 mock.patch.object(providers.time, 'sleep') as sleep, mock.patch.dict('os.environ', KEY_ENV):
             with self.assertRaisesMessage(ProviderUnavailable, 'HTTP 429'):
                 list(AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
@@ -210,7 +220,7 @@ class AzureHttpErrorTests(SimpleTestCase):
         self.assertEqual([c.args[0] for c in sleep.call_args_list], [0.5, 1.0])
 
     def test_a_long_retry_after_gives_up_instead_of_holding_the_worker(self):
-        with mock.patch.object(providers, 'urlopen', side_effect=[http_error(429, headers={'retry-after': '60'})]) \
+        with mock.patch.object(providers, '_azure_urlopen', side_effect=[http_error(429, headers={'retry-after': '60'})]) \
                 as urlopen, mock.patch.object(providers.time, 'sleep') as sleep, \
                 mock.patch.dict('os.environ', KEY_ENV):
             with self.assertRaises(ProviderUnavailable):
@@ -219,7 +229,7 @@ class AzureHttpErrorTests(SimpleTestCase):
         sleep.assert_not_called()
 
     def test_network_errors_are_retried_then_fail(self):
-        with mock.patch.object(providers, 'urlopen', side_effect=URLError('refused')) as urlopen, \
+        with mock.patch.object(providers, '_azure_urlopen', side_effect=URLError('refused')) as urlopen, \
                 mock.patch.object(providers.time, 'sleep'), mock.patch.dict('os.environ', KEY_ENV):
             with self.assertRaisesMessage(ProviderUnavailable, 'URLError'):
                 list(AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
@@ -262,21 +272,21 @@ class AzureEndpointTests(SimpleTestCase):
 
     @override_settings(**{**AZURE, 'ARIA_AZURE_OPENAI_ENDPOINT': 'https://attacker.example.com/'})
     def test_a_bad_endpoint_is_never_opened(self):
-        with mock.patch.object(providers, 'urlopen') as urlopen, mock.patch.dict('os.environ', KEY_ENV):
+        with mock.patch.object(providers, '_azure_urlopen') as urlopen, mock.patch.dict('os.environ', KEY_ENV):
             with self.assertRaisesMessage(ProviderUnavailable, 'not configured'):
                 list(AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
         urlopen.assert_not_called()
 
     @override_settings(**{**AZURE, 'ARIA_AZURE_OPENAI_DEPLOYMENT': '../../evil'})
     def test_a_bad_deployment_name_is_never_sent(self):
-        with mock.patch.object(providers, 'urlopen') as urlopen, mock.patch.dict('os.environ', KEY_ENV):
+        with mock.patch.object(providers, '_azure_urlopen') as urlopen, mock.patch.dict('os.environ', KEY_ENV):
             with self.assertRaises(ProviderUnavailable):
                 list(AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
         urlopen.assert_not_called()
 
     @override_settings(**AZURE)
     def test_missing_key_fails_closed_without_a_request(self):
-        with mock.patch.object(providers, 'urlopen') as urlopen, \
+        with mock.patch.object(providers, '_azure_urlopen') as urlopen, \
                 mock.patch.dict('os.environ', {'ARIA_AZURE_OPENAI_API_KEY': '  '}):
             with self.assertRaisesMessage(ProviderUnavailable, 'ARIA_AZURE_OPENAI_API_KEY is not set'):
                 list(AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
@@ -340,7 +350,7 @@ class AzureThroughTheChatViewTests(IndexedTestCase):
         self.addCleanup(self.env.stop)
 
     def ask(self, response):
-        with mock.patch.object(providers, 'urlopen', return_value=response) as urlopen:
+        with mock.patch.object(providers, '_azure_urlopen', return_value=response) as urlopen:
             reply = post(self.client)
             parsed = events(reply) if reply.status_code == 200 else reply.json()
         return reply.status_code, parsed, urlopen
@@ -386,7 +396,7 @@ class AzureThroughTheChatViewTests(IndexedTestCase):
 
     def test_auth_failure_is_an_error_event_and_the_key_is_not_logged(self, _search, _embed):
         login(self.client, make_account('azure-cust'))
-        with mock.patch.object(providers, 'urlopen', side_effect=http_error(401)), \
+        with mock.patch.object(providers, '_azure_urlopen', side_effect=http_error(401)), \
                 self.assertLogs('chatbot.views', 'WARNING') as logs:
             parsed = events(post(self.client))
         self.assertEqual([e for e, _ in parsed], ['sources', 'error'])
@@ -400,7 +410,220 @@ class AzureRagEvalTests(SimpleTestCase):
         sources = [{'source_path': 'rag/documents/shared/returns.md', 'title': 'Returns and refunds', 'heading': '',
                     'content': 'Within 30 days.', 'similarity': 0.8, 'score': 0.8}]
         command = RagEvalCommand(stdout=io.StringIO())
-        with mock.patch.object(providers, 'urlopen', return_value=answer('Within 30 days [Returns and refunds].')), \
+        with mock.patch.object(providers, '_azure_urlopen', return_value=answer('Within 30 days [Returns and refunds].')), \
                 mock.patch.dict('os.environ', KEY_ENV):
             command._with_model([{'id': 'q1', 'question': 'How long?'}], {'q1': Retrieval(sources=sources)})
         self.assertIn('answers citing a retrieved source: 1/1', command.stdout.getvalue())
+
+
+class FakeClock:
+    """providers._clock() stand-in: time moves only when a test says so."""
+
+    def __init__(self, now=1000.0):
+        self.now = now
+
+    def __call__(self):
+        return self.now
+
+
+def stream_with(response_or_effect, clock=None):
+    """(pieces or the exception, urlopen mock, sleep mock) for one stream."""
+    kwargs = ({'side_effect': response_or_effect} if callable(response_or_effect) or isinstance(
+        response_or_effect, (list, Exception)) else {'return_value': response_or_effect})
+    with mock.patch.object(providers, '_azure_urlopen', **kwargs) as urlopen, \
+            mock.patch.object(providers, '_clock', clock or FakeClock()), \
+            mock.patch.object(providers.time, 'sleep') as sleep, mock.patch.dict('os.environ', KEY_ENV):
+        try:
+            result = list(AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
+        except ProviderUnavailable as exc:
+            result = exc
+    return result, urlopen, sleep
+
+
+@override_settings(**AZURE)
+class AzureRedirectTests(SimpleTestCase):
+    """urllib follows redirects by default and would re-send the api-key header to the new host."""
+
+    def test_a_redirect_to_another_host_is_refused_after_one_request(self):
+        def https_open(handler, request):
+            headers = Message()
+            headers['Location'] = 'https://attacker.example.com/steal'
+            response = addinfourl(io.BytesIO(b''), headers, request.full_url, code=302)
+            response.msg = 'Found'
+            return response
+
+        with mock.patch.object(HTTPSHandler, 'https_open', autospec=True, side_effect=https_open) as opened, \
+                mock.patch.object(providers.time, 'sleep'), mock.patch.dict('os.environ', KEY_ENV):
+            with self.assertRaisesMessage(ProviderUnavailable, 'redirect (HTTP 302)') as caught:
+                list(AzureOpenAIChatProvider().stream('Rules.', [{'role': 'user', 'content': 'Q?'}], 350))
+        self.assertEqual(opened.call_count, 1)
+        self.assertEqual(opened.call_args.args[1].host, 'example-resource.openai.azure.com')
+        self.assertNotIn(FAKE_KEY, str(caught.exception))
+
+    def test_every_3xx_is_refused_without_a_retry(self):
+        for status in (301, 303, 307, 308):
+            with self.subTest(status=status):
+                error, urlopen, _ = stream_with(http_error(status, headers={'Location': 'https://x.example/'}))
+                self.assertIn(f'HTTP {status}', str(error))
+                self.assertEqual(urlopen.call_count, 1)
+
+
+@override_settings(**AZURE)
+class AzureDeadlineTests(SimpleTestCase):
+    def test_endless_keep_alive_comments_hit_the_deadline(self):
+        clock = FakeClock()
+
+        class KeepAlive(FakeSSE):
+            def readline(self, size=-1):
+                clock.now += 1.0  # one comment a second, forever
+                return b': keep-alive\n'
+
+        error, _, _ = stream_with(KeepAlive([]), clock)
+        self.assertIsInstance(error, AzureDeadlinePassed)
+        self.assertLessEqual(clock.now - 1000.0, 91.0)
+
+    def test_slow_tokens_hit_the_deadline(self):
+        clock = FakeClock()
+
+        class Trickle(FakeSSE):
+            def readline(self, size=-1):
+                clock.now += 10.0
+                return b'data: ' + json.dumps(delta('word ')).encode() + b'\n'
+
+        error, _, _ = stream_with(Trickle([]), clock)
+        self.assertIsInstance(error, AzureDeadlinePassed)
+
+    def test_no_retry_or_sleep_past_the_deadline(self):
+        clock = FakeClock()
+
+        def slow_503(request, timeout):
+            clock.now += 89.0  # the first attempt used almost the whole budget
+            raise http_error(503, headers={'retry-after-ms': '2000'})
+
+        error, urlopen, sleep = stream_with(slow_503, clock)
+        self.assertIsInstance(error, AzureDeadlinePassed)
+        self.assertEqual(urlopen.call_count, 1)
+        sleep.assert_not_called()
+
+    @override_settings(ARIA_AZURE_OPENAI_DEADLINE_SECONDS=20.0)
+    def test_socket_timeout_never_exceeds_what_is_left(self):
+        clock = FakeClock()
+        _, urlopen, _ = stream_with(answer('ok'), clock)
+        self.assertEqual(urlopen.call_args.args[1], 20.0)  # min(30 s timeout, 20 s left)
+
+    def test_a_late_done_after_a_complete_answer_is_not_an_error(self):
+        clock = FakeClock()
+
+        class LateDone(FakeSSE):
+            def readline(self, size=-1):
+                line = super().readline(size)
+                if line.startswith(b'data: [DONE]'):
+                    clock.now += 100.0
+                    return b': keep-alive\n'
+                return line
+
+        pieces, _, _ = stream_with(LateDone([delta('Within 30 days.'), delta(finish='stop')]), clock)
+        self.assertEqual(pieces, ['Within 30 days.'])
+
+    @override_settings(ARIA_AZURE_OPENAI_DEADLINE_SECONDS=180.0)
+    def test_deadline_must_stay_below_the_stream_lock(self):
+        with mock.patch.dict('os.environ', KEY_ENV), self.assertRaisesMessage(
+                ImproperlyConfigured, 'ARIA_AZURE_OPENAI_DEADLINE_SECONDS'):
+            check_azure_config()
+
+
+@override_settings(**AZURE)
+class AzureRetryPhaseTests(SimpleTestCase):
+    """The daily cap counts questions: a request Azure may already be answering is not sent again."""
+
+    def test_a_timeout_after_the_request_was_sent_is_not_retried(self):
+        for failure in (TimeoutError('read timed out'), ConnectionResetError('reset'),
+                        http.client.RemoteDisconnected('closed')):
+            with self.subTest(failure=type(failure).__name__):
+                error, urlopen, sleep = stream_with(failure)
+                self.assertIsInstance(error, ProviderUnavailable)
+                self.assertEqual(urlopen.call_count, 1)
+                sleep.assert_not_called()
+
+    def test_connect_phase_failures_are_retried(self):
+        pieces, urlopen, _ = stream_with([URLError(TimeoutError('connect timed out')), answer('ok')])
+        self.assertEqual(pieces, ['ok'])
+        self.assertEqual(urlopen.call_count, 2)
+
+    def test_408_is_not_retried(self):
+        _, urlopen, _ = stream_with(http_error(408))
+        self.assertEqual(urlopen.call_count, 1)
+
+
+@override_settings(**AZURE)
+class AzureStreamEdgeTests(SimpleTestCase):
+    def test_an_over_long_line_is_refused(self):
+        huge = FakeSSE([], done=False, raw=['data: ' + 'x' * (providers.AZURE_MAX_LINE + 10) + '\n'])
+        error, _, _ = stream_with(huge)
+        self.assertIsInstance(error, ProviderUnavailable)
+        self.assertIn('over-long', str(error))
+
+    def test_a_long_line_under_the_limit_is_read(self):
+        text = 'y' * 1000
+        pieces, _, _ = stream_with(FakeSSE([delta(text, finish='stop')]))
+        self.assertEqual(pieces, [text])
+
+    def test_connection_drop_after_stop_returns_the_complete_answer(self):
+        for drop in (ConnectionResetError('reset'), http.client.IncompleteRead(b'')):
+            with self.subTest(drop=type(drop).__name__):
+                class Dropped(FakeSSE):
+                    def readline(self, size=-1, drop=drop):
+                        line = super().readline(size)
+                        if not line or line.startswith(b'data: [DONE]'):
+                            raise drop
+                        return line
+
+                pieces, _, _ = stream_with(Dropped([delta('Within '), delta('30 days.', finish='stop')]))
+                self.assertEqual(pieces, ['Within ', '30 days.'])
+
+    def test_connection_drop_before_a_finish_reason_is_an_error(self):
+        class Dropped(FakeSSE):
+            def readline(self, size=-1):
+                line = super().readline(size)
+                if line.startswith(b'data: [DONE]'):
+                    raise ConnectionResetError('reset')
+                return line
+
+        error, _, _ = stream_with(Dropped([delta('Within 30')]))
+        self.assertIsInstance(error, ProviderUnavailable)
+
+    def test_a_filter_flag_before_the_drop_still_fails(self):
+        class Dropped(FakeSSE):
+            def readline(self, size=-1):
+                line = super().readline(size)
+                if line.startswith(b'data: [DONE]'):
+                    raise ConnectionResetError('reset')
+                return line
+
+        error, _, _ = stream_with(Dropped([delta('Hi.', finish='stop'), delta(finish='content_filter')]))
+        self.assertIn('content filter', str(error))
+
+    def test_multi_line_data_event_fails_closed(self):
+        broken = FakeSSE([], done=False, raw=['data: {"choices": [\n', 'data: ]}\n', '\n'])
+        error, _, _ = stream_with(broken)
+        self.assertIn('JSONDecodeError', str(error))
+
+
+class AzureSettingWhitespaceTests(SimpleTestCase):
+    def test_fullmatch_rejects_a_trailing_newline(self):
+        self.assertIsNone(providers._AZURE_DEPLOYMENT.fullmatch('aria-chat\n'))
+        self.assertIsNone(providers._AZURE_API_VERSION.fullmatch('2024-10-21\n'))
+
+    @override_settings(**{**AZURE, 'ARIA_AZURE_OPENAI_DEPLOYMENT': 'aria-chat\n',
+                          'ARIA_AZURE_OPENAI_API_VERSION': ' 2024-10-21\n'})
+    def test_settings_are_stripped_before_use(self):
+        _, urlopen, _ = stream_with(answer('ok'))
+        self.assertEqual(urlopen.call_args.args[0].full_url,
+                         'https://example-resource.openai.azure.com/openai/deployments/aria-chat'
+                         '/chat/completions?api-version=2024-10-21')
+
+    @override_settings(**{**AZURE, 'ARIA_AZURE_OPENAI_DEPLOYMENT': 'aria-chat\nevil'})
+    def test_an_embedded_newline_is_refused(self):
+        error, urlopen, _ = stream_with(answer('ok'))
+        self.assertIn('not configured', str(error))
+        urlopen.assert_not_called()
