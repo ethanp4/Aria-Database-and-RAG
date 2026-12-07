@@ -626,7 +626,7 @@ body:has(> .ask-aria-fab) > .aria-footer { padding-bottom: calc(24px + 52px + 24
 .page-link { min-width: var(--tap); min-height: var(--tap); display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm) !important; }
 
 /* ---------- stepper (checkout progress) ---------- */
-.aria-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; list-style: none; padding: 0; margin: 0; }
+.aria-steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; list-style: none; padding: 0; margin: 0; }
 .aria-steps li {
   display: flex; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 2px solid var(--color-border-control);
   font-size: var(--text-body-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;

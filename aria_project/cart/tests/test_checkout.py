@@ -207,6 +207,18 @@ class CheckoutTests(TestCase):
         r = self.client.post(CHECKOUT, guest_data(str(uuid.uuid4()), **{'ship-region': 'ZZ'}))
         self.assertContains(r, 'Use the 2-letter province or state code')
 
+    def test_progress_steps_match_the_real_flow(self):
+        # C-M12: checkout is one page ("Place order" charges), so there is no Review step
+        login(self.client, self.alice)
+        self.add_to_cart()
+        cart = self.client.get(reverse('cart:detail'))
+        self.assertContains(cart, 'aria-label="Checkout progress, step 1 of 3: Cart"')
+        checkout = self.client.get(CHECKOUT)
+        self.assertContains(checkout, 'aria-label="Checkout progress, step 2 of 3: Checkout"')
+        for page in (cart, checkout):
+            self.assertNotContains(page, '<li>Review</li>')
+            self.assertContains(page, '<li>Done</li>')
+
     def test_checkout_declined_rerenders_with_message_and_keeps_cart(self):
         self.add_to_cart()
         token = str(uuid.uuid4())
