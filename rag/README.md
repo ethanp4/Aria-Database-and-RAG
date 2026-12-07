@@ -30,7 +30,9 @@ python -m pip install -r rag/requirements.txt
 python rag/ingest_documents.py
 ```
 
-The indexer uses the Ollama `all-minilm:l6-v2` model and writes 384-dimensional embeddings to `rag_document_chunks`. Re-run it after editing documents; it updates changed chunks and removes stale ones.
+The indexer uses the Ollama `all-minilm:l6-v2` model and writes 384-dimensional embeddings to `rag_document_chunks`. Re-run it after editing documents; it updates changed chunks and removes stale ones. On an index built before hybrid search, the first run adds the `search_vector` column and its GIN index (see [Index tables](#index-tables-ddl)). After adding or rewording documents, run `manage.py rag_eval` (see [Evaluation](#evaluation)).
+
+Documents live in `documents/shared/` (everyone), `documents/customer/` (customers) and `documents/support/` (staff and admin only). They must describe what the app really does; check `orders/pricing.py` (shipping and tax), `refunds/services.py` (return window, refund amounts, restocking) and the views before changing a policy statement.
 
 Without Ollama (for example when indexing the production database), embed in-process instead; `fastembed` downloads the same model (about 90 MB) on first use:
 
@@ -49,14 +51,55 @@ docker compose up --build django
 
 `POST /api/chat/stream/` accepts `{"message":"..."}` (max 1000 characters) and returns server-sent events:
 
-1. `sources`: `{"sources": [{"title", "heading", "path"}, ...]}` (the citations)
+1. `sources`: `{"sources": [{"title", "heading", "path"}, ...]}` (the citations; an order-records source has `"path": "orders"`)
 2. `token`: `{"text": "..."}`, repeated as the model streams
-3. `done` (`{"refused": true}` when no relevant source was found) or `error`
+3. `suggestions` (refusals only, optional): `{"suggestions": [{"title", "question"}, ...]}`, up to 3 "Did you mean" document titles; the UI re-asks `question` when one is clicked
+4. `done` (`{"refused": true}` when no relevant source was found) or `error`
 
 - Requires a logged-in session (401 otherwise). It is a session-authenticated POST, so the browser must send the `X-CSRFToken` header (value from the `csrftoken` cookie), or Django returns 403.
 - Customer accounts retrieve `shared/` and `customer/` documents only. Staff and admin can also retrieve `support/` documents. Scoping is enforced server-side in `chatbot/views.py` (`allowed_source_prefixes`).
-- **Refusal (invariant 6):** chunks with cosine similarity below `ARIA_RAG_MIN_SIMILARITY` (default 0.35) are discarded. If none remain, the endpoint refuses and points the user to the support team without calling the model. The 0.35 default was calibrated on `all-minilm:l6-v2`: in-scope questions scored ≥ 0.40, off-topic ones ≤ 0.32. Re-check it if you change the embedding model, chunking, or documents.
+- **Refusal (invariant 6):** chunks whose hybrid score (see [Retrieval](#retrieval)) is below `ARIA_RAG_MIN_SIMILARITY` (default 0.41) are discarded. If none remain and the question brings no order records, the endpoint refuses and points the user to the support team without calling the model. It may add up to 3 "Did you mean" titles of documents scoring at least `ARIA_RAG_SUGGEST_FLOOR` (default 0.30): titles only, never their text. Re-check both with `manage.py rag_eval` after changing the embedding model, chunking, retrieval, or documents.
 - The chatbot is read-only. It has no write access and cannot place, cancel, or refund orders.
+- **Order records** (`chatbot/order_records.py`): a signed-in customer whose question is about their own order(s) ("where is my order?", "status of AR-000123") gets a read-only summary of their own orders in the prompt: the 5 most recent, or the AR references they named, filtered by `account`. A reference that isn't theirs reads exactly like one that doesn't exist. Staff and admin get the orders whose AR references they name (up to 3), and nothing without one. Fields: AR reference, status, dates, item names and quantities, totals, refund status. Never card or payment data, risk scores, product cost, addresses or contact details. The block is wrapped in `<order_records>` tags; the instructions say it is data, not instructions.
+
+## Retrieval
+
+`chatbot/retrieval.py` (normalisation in `chatbot/query.py`):
+
+1. **Normalise the question:** lowercase; replace slang and phrasing (`send back` → return, `money back` → refund, `wetty` → wetsuit, `reg` → regulator, `flippers` → fins, …); correct misspellings against a vocabulary built from the indexed documents the role may read (edit distance 1 for words up to 6 letters, 2 for longer; common English words, stop words and inflections of document words are left alone, so off-topic questions keep their own words). The vocabulary is cached per `rag_index_meta.updated_at`.
+2. **Candidates:** the 20 nearest chunks by pgvector cosine for the question as typed and, when it differs, as normalised (the higher cosine counts), plus the 20 best full-text matches (`search_vector @@` any search term, GIN index). All three branches are limited to the role's folders.
+3. **Score:** `cosine + 0.3 × lexical`. `lexical` (0–1) is the IDF-weighted share of the question's search terms that the chunk matches in Postgres full-text (stemmed, so "diving" matches "dive"); a match in the title or heading counts 1.5×. IDF is counted in SQL on the same stemmed matches inside the role's folders. Plain `ts_rank` was tried first: it has no IDF, so common words ("equipment") outranked the decisive one ("warranty").
+4. **Re-rank and gate:** sort by score, keep at most 2 chunks per document and `ARIA_RAG_TOP_K` (5) in total, and drop everything below `ARIA_RAG_MIN_SIMILARITY`.
+
+The lexical part adds at most 0.3, so a keyword match alone (cosine near 0) can never pass the 0.41 threshold; it can only become a suggestion.
+
+## Evaluation
+
+`rag/eval/questions.yaml` holds 70 fixed questions: exact (18), paraphrased (14), misspelled or slang (11), vague (6), out of scope that must refuse (12), and role-scoped (9: staff questions answered from `support/`, and the same questions from a customer, which must never retrieve `support/`). `rag/eval/holdout.yaml` holds 16 more, written after tuning and never used to tune.
+
+```bash
+# repo root, Git Bash; needs the indexed database and Ollama (or ARIA_EMBED_PROVIDER=fastembed)
+MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps -v "$(pwd -W)/aria_project:/app" -v "$(pwd -W)/rag:/rag:ro" django python manage.py rag_eval [--verbose] [--sweep] [--category vague] [--questions /rag/eval/holdout.yaml] [--with-model]
+```
+
+It prints hit@3 (an expected document among the first 3 distinct documents of the sources; a refusal is a miss), refusal accuracy on the must-refuse questions, false refusals, decision accuracy, scope leaks, and whether every "Did you mean" question (`Tell me about <title>`) answers from its own document. `--sweep` repeats the metrics for thresholds 0.25–0.55. Without `--with-model` no chat model is called; with it, each answered question is sent to the configured chat model and the command reports how many answers cite a retrieved source title.
+
+### Before and after (2026-12-06, `all-minilm:l6-v2`, 70 questions)
+
+| Run | Documents | Retrieval | Threshold | hit@3 | Must-refuse refused | False refusals | Decisions correct |
+|---|---|---|---|---|---|---|---|
+| Before | 10 | cosine only | 0.35 | 14/55 (25.5%) | 12/12 (100%) | 25/55 (45.5%) | 42/67 (62.7%) |
+| New documents only | 32 | cosine only | 0.35 | 44/55 (80.0%) | 12/12 (100%) | 6/55 (10.9%) | 61/67 (91.0%) |
+| After | 32 | hybrid + normalisation | 0.41 | 55/55 (100%) | 12/12 (100%) | 0/55 (0%) | 67/67 (100%) |
+| After, held-out set (16) | 32 | hybrid + normalisation | 0.41 | 10/11 (90.9%) | 5/5 (100%) | 1/11 | 15/16 (93.8%) |
+
+Before, with the old 10 documents, only 19 of the 55 answerable questions had their document indexed; hit@3 on those 19 was 14/19 (73.7%). Misspelled questions went from 2/11 (before) and 6/11 (new documents, cosine only) to 11/11.
+
+Threshold calibration (after): in-scope questions' best score was ≥ 0.435, out-of-scope ≤ 0.377 ("Can you recommend a stock to buy?" matches the product catalogue guide's "stock"). 0.41 sits in the middle of that gap; at 0.35 that question passes. The suggestion floor 0.30 sits below the threshold by about the width of that gap, so near-misses get "Did you mean" titles while 10 of the 12 off-topic questions (best ≤ 0.27) get none; the weather question (0.31) is offered the wetsuit thickness guide and the stock question (0.377) the catalogue guide, titles only. All 32 "Did you mean" questions answer from their own document. The held-out miss was "Can I talk to a human?" (best 0.24): it is refused, and the refusal itself offers a person.
+
+**With the chat model** (`--with-model --category exact`, Ollama `qwen3:4b-instruct` on CPU, same 18 retrieved source sets): answers citing a retrieved source title went from 13/18 with the previous instructions to 16/18 with the current ones (which add the order-records rule). The two misses cite a near-variant of the title, or none. Vague category, current instructions: 3/6. Every answer stayed within its excerpts, and none claimed an action.
+
+Caveats: the threshold and weights were tuned on the same 70 questions (the held-out set checks that), and four document titles or passages were reworded during tuning because the eval showed they didn't say what they cover (warranty, privacy, damaged items, staff restocking).
 
 ## Providers
 
@@ -149,6 +192,16 @@ CREATE TABLE IF NOT EXISTS rag_document_chunks (
   PRIMARY KEY (source_path, chunk_index)
 );
 
+-- full-text side of hybrid search (generated: the indexer never writes it)
+ALTER TABLE rag_document_chunks ADD COLUMN IF NOT EXISTS search_vector TSVECTOR
+  GENERATED ALWAYS AS (
+    setweight(to_tsvector('english', title), 'A') ||
+    setweight(to_tsvector('english', heading), 'B') ||
+    setweight(to_tsvector('english', content), 'C')
+  ) STORED;
+
+CREATE INDEX IF NOT EXISTS idx_rag_chunks_search ON rag_document_chunks USING GIN (search_vector);
+
 -- one row (id = 1): the embedding space every vector above belongs to
 CREATE TABLE IF NOT EXISTS rag_index_meta (
   id SMALLINT PRIMARY KEY DEFAULT 1 CHECK (id = 1),
@@ -158,4 +211,6 @@ CREATE TABLE IF NOT EXISTS rag_index_meta (
 );
 ```
 
-Tests: `python manage.py test chatbot` (providers are mocked, no network; the pgvector search tests run when the extension is available).
+Full-text search uses Postgres built-ins only (`to_tsvector`, `to_tsquery`, GIN); no extra extension or Python dependency.
+
+Tests: `python manage.py test chatbot` (providers are mocked, no network; the pgvector and hybrid search tests run the real SQL when the extension is available).
