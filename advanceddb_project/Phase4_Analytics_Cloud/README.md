@@ -10,7 +10,7 @@ our own backup. A Plotly dashboard reads from the warehouse. **All data is synth
 |---|---|
 | `Warehouse_Schema/` | `dw_schema.sql` creates the warehouse (schema `dw`): 5 dimensions, 2 facts, the ETL run log. Grain and hierarchies are in its header. `warehouse_schema.png` is the diagram; `.mmd` is its Mermaid source. |
 | `ETL/` | `load_source` loads the Phase 2 tables into schema `src`. `etl.sql` rebuilds `dw` from `src` in one transaction with built-in checks. `run_etl` runs the schema script and the ETL. Each script has a `.sh` and a `.ps1` version. `transformations.md` documents every transformation (what was wrong, what we did, how we checked it) and the row counts. |
-| `Analytics_Dashboard/` | The Plotly dashboard, its screenshots and the explanation of each chart *(in progress)*. |
+| `Analytics_Dashboard/` | `build_dashboard.py` reads the warehouse and writes `dashboard.html` (5 KPI tiles, 4 charts, an explanation of each and 3 recommendations), one PNG per chart in `screenshots/`, and `dashboard_numbers.json`. |
 | `Cloud_Deployment/` | `check_query.sql` (row counts, one total, one known record) and its saved `baseline.txt`. `architecture.png` is the cloud architecture diagram (`.mmd` source). `restore_drill.md` is the backup / break / restore runbook with the RTO/RPO log. |
 | `Technical_Report/` | The technical report *(in progress)*. |
 
@@ -36,7 +36,7 @@ our own backup. A Plotly dashboard reads from the warehouse. **All data is synth
 | pgAdmin 4 | 9.19 | backup and restore drill |
 | Neon CLI (`neon`) | 9.15.0 | linking the project and writing `.env` (optional) |
 | Mermaid CLI (`@mermaid-js/mermaid-cli`) | 11.4.2 | rendering the diagrams (optional, PNGs are committed) |
-| Python + Plotly | *(added with the dashboard)* | the dashboard |
+| Python + Plotly | Python 3.10+, Plotly 7.2.0, Kaleido 1.5.2, psycopg2 2.9.13 | the dashboard and its screenshots |
 
 The ETL is plain SQL
 
@@ -107,4 +107,21 @@ Backups made with pgAdmin are kept on the team laptop, outside the repo. Neon al
 
 ## Dashboard
 
-*(Links and screenshots are added with the dashboard.)*
+Open [`Analytics_Dashboard/dashboard.html`](Analytics_Dashboard/dashboard.html) in a browser.
+To rebuild it from the warehouse, from this folder:
+
+```powershell
+pip install -r .\Analytics_Dashboard\requirements.txt
+python .\Analytics_Dashboard\build_dashboard.py
+```
+
+It reads the same `.env` as the ETL and only reads from the database. The chart explanations
+and recommendations are in the dashboard and in
+[`Analytics_Dashboard/README.md`](Analytics_Dashboard/README.md).
+
+| Chart | KPI |
+|---|---|
+| ![Monthly revenue](Analytics_Dashboard/screenshots/1_monthly_revenue.png) | Revenue and order growth by month |
+| ![Refunded share of revenue by category](Analytics_Dashboard/screenshots/2_category_refunds.png) | Refund rate by product category |
+| ![Delivery time by carrier and shipping method](Analytics_Dashboard/screenshots/3_delivery_time.png) | Average days from shipped to delivered |
+| ![Refund rate by carrier](Analytics_Dashboard/screenshots/4_carrier_refunds.png) | Share of paid orders refunded, by carrier |

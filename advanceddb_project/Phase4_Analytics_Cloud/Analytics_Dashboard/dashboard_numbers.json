@@ -1,0 +1,356 @@
+{
+	"source": {
+		"etl_run_id": 1,
+		"generated_utc": "2026-12-07 03:54 UTC"
+	},
+	"period": "October 2025 to September 2026",
+	"kpis": {
+		"revenue": 160081.36,
+		"paid_orders": 434,
+		"avg_order_value": 368.85,
+		"refunded_orders": 60,
+		"refund_rate_pct": 13.8,
+		"avg_delivery_days": 4.7,
+		"delivered_orders": 429
+	},
+	"monthly": [
+		{
+			"year_month": "2025-10",
+			"label": "October 2025",
+			"revenue": 10691.96,
+			"orders": 30,
+			"avg_order_value": 356.4
+		},
+		{
+			"year_month": "2025-11",
+			"label": "November 2025",
+			"revenue": 9316.27,
+			"orders": 35,
+			"avg_order_value": 266.18
+		},
+		{
+			"year_month": "2025-12",
+			"label": "December 2025",
+			"revenue": 16829.41,
+			"orders": 45,
+			"avg_order_value": 373.99
+		},
+		{
+			"year_month": "2026-01",
+			"label": "January 2026",
+			"revenue": 13908.68,
+			"orders": 32,
+			"avg_order_value": 434.65
+		},
+		{
+			"year_month": "2026-02",
+			"label": "February 2026",
+			"revenue": 8984.76,
+			"orders": 26,
+			"avg_order_value": 345.57
+		},
+		{
+			"year_month": "2026-03",
+			"label": "March 2026",
+			"revenue": 6862.54,
+			"orders": 26,
+			"avg_order_value": 263.94
+		},
+		{
+			"year_month": "2026-04",
+			"label": "April 2026",
+			"revenue": 13419.8,
+			"orders": 31,
+			"avg_order_value": 432.9
+		},
+		{
+			"year_month": "2026-05",
+			"label": "May 2026",
+			"revenue": 14318.64,
+			"orders": 48,
+			"avg_order_value": 298.31
+		},
+		{
+			"year_month": "2026-06",
+			"label": "June 2026",
+			"revenue": 15822.46,
+			"orders": 40,
+			"avg_order_value": 395.56
+		},
+		{
+			"year_month": "2026-07",
+			"label": "July 2026",
+			"revenue": 23570.48,
+			"orders": 59,
+			"avg_order_value": 399.5
+		},
+		{
+			"year_month": "2026-08",
+			"label": "August 2026",
+			"revenue": 11976.97,
+			"orders": 33,
+			"avg_order_value": 362.94
+		},
+		{
+			"year_month": "2026-09",
+			"label": "September 2026",
+			"revenue": 14379.39,
+			"orders": 29,
+			"avg_order_value": 495.84
+		}
+	],
+	"category": [
+		{
+			"category_name": "Masks & Snorkels",
+			"revenue": 11699.89,
+			"refunded_revenue": 1960.82,
+			"refunded_pct": 16.8,
+			"orders": 133,
+			"refunded_orders": 21
+		},
+		{
+			"category_name": "Regulators & Air",
+			"revenue": 20200.68,
+			"refunded_revenue": 2432.21,
+			"refunded_pct": 12.0,
+			"orders": 56,
+			"refunded_orders": 7
+		},
+		{
+			"category_name": "Dive Computers & Instruments",
+			"revenue": 38923.35,
+			"refunded_revenue": 4565.89,
+			"refunded_pct": 11.7,
+			"orders": 77,
+			"refunded_orders": 8
+		},
+		{
+			"category_name": "Safety & Surface Gear",
+			"revenue": 29214.26,
+			"refunded_revenue": 3032.66,
+			"refunded_pct": 10.4,
+			"orders": 227,
+			"refunded_orders": 29
+		},
+		{
+			"category_name": "Buoyancy & Exposure",
+			"revenue": 40710.36,
+			"refunded_revenue": 3180.75,
+			"refunded_pct": 7.8,
+			"orders": 170,
+			"refunded_orders": 18
+		},
+		{
+			"category_name": "Fins & Boots",
+			"revenue": 19332.82,
+			"refunded_revenue": 1263.23,
+			"refunded_pct": 6.5,
+			"orders": 99,
+			"refunded_orders": 8
+		}
+	],
+	"delivery": [
+		{
+			"carrier_name": "Canada Post",
+			"shipping_method": "EXPRESS",
+			"avg_days": 4.71,
+			"delivered_orders": 35
+		},
+		{
+			"carrier_name": "Canada Post",
+			"shipping_method": "PRIORITY",
+			"avg_days": 3.94,
+			"delivered_orders": 17
+		},
+		{
+			"carrier_name": "Canada Post",
+			"shipping_method": "STANDARD",
+			"avg_days": 5.96,
+			"delivered_orders": 108
+		},
+		{
+			"carrier_name": "FedEx",
+			"shipping_method": "EXPRESS",
+			"avg_days": 4.8,
+			"delivered_orders": 15
+		},
+		{
+			"carrier_name": "FedEx",
+			"shipping_method": "PRIORITY",
+			"avg_days": 3.67,
+			"delivered_orders": 9
+		},
+		{
+			"carrier_name": "FedEx",
+			"shipping_method": "STANDARD",
+			"avg_days": 5.28,
+			"delivered_orders": 50
+		},
+		{
+			"carrier_name": "Purolator",
+			"shipping_method": "EXPRESS",
+			"avg_days": 3.16,
+			"delivered_orders": 25
+		},
+		{
+			"carrier_name": "Purolator",
+			"shipping_method": "PRIORITY",
+			"avg_days": 2.0,
+			"delivered_orders": 7
+		},
+		{
+			"carrier_name": "Purolator",
+			"shipping_method": "STANDARD",
+			"avg_days": 4.08,
+			"delivered_orders": 74
+		},
+		{
+			"carrier_name": "UPS",
+			"shipping_method": "EXPRESS",
+			"avg_days": 2.9,
+			"delivered_orders": 21
+		},
+		{
+			"carrier_name": "UPS",
+			"shipping_method": "PRIORITY",
+			"avg_days": 2.67,
+			"delivered_orders": 6
+		},
+		{
+			"carrier_name": "UPS",
+			"shipping_method": "STANDARD",
+			"avg_days": 4.82,
+			"delivered_orders": 62
+		}
+	],
+	"carrier_refunds": [
+		{
+			"carrier_name": "FedEx",
+			"orders": 74,
+			"refunded_orders": 17,
+			"refund_rate_pct": 23.0
+		},
+		{
+			"carrier_name": "Canada Post",
+			"orders": 161,
+			"refunded_orders": 21,
+			"refund_rate_pct": 13.0
+		},
+		{
+			"carrier_name": "UPS",
+			"orders": 90,
+			"refunded_orders": 11,
+			"refund_rate_pct": 12.2
+		},
+		{
+			"carrier_name": "Purolator",
+			"orders": 107,
+			"refunded_orders": 11,
+			"refund_rate_pct": 10.3
+		}
+	],
+	"derived": {
+		"peak_month": {
+			"year_month": "2026-07",
+			"label": "July 2026",
+			"revenue": 23570.48,
+			"orders": 59,
+			"avg_order_value": 399.5
+		},
+		"low_month": {
+			"year_month": "2026-03",
+			"label": "March 2026",
+			"revenue": 6862.54,
+			"orders": 26,
+			"avg_order_value": 263.94
+		},
+		"feb_mar_revenue": 15847.3,
+		"jun_aug_revenue": 51369.91,
+		"jun_aug_share_pct": 32.1,
+		"worst_category": {
+			"category_name": "Masks & Snorkels",
+			"revenue": 11699.89,
+			"refunded_revenue": 1960.82,
+			"refunded_pct": 16.8,
+			"orders": 133,
+			"refunded_orders": 21
+		},
+		"best_category": {
+			"category_name": "Fins & Boots",
+			"revenue": 19332.82,
+			"refunded_revenue": 1263.23,
+			"refunded_pct": 6.5,
+			"orders": 99,
+			"refunded_orders": 8
+		},
+		"fastest_standard": {
+			"carrier_name": "Purolator",
+			"shipping_method": "STANDARD",
+			"avg_days": 4.08,
+			"delivered_orders": 74
+		},
+		"busiest_standard": {
+			"carrier_name": "Canada Post",
+			"shipping_method": "STANDARD",
+			"avg_days": 5.96,
+			"delivered_orders": 108
+		},
+		"standard_gap_days": 1.88,
+		"worst_refund_carrier": {
+			"carrier_name": "FedEx",
+			"orders": 74,
+			"refunded_orders": 17,
+			"refund_rate_pct": 23.0
+		},
+		"best_refund_carrier": {
+			"carrier_name": "Purolator",
+			"orders": 107,
+			"refunded_orders": 11,
+			"refund_rate_pct": 10.3
+		}
+	},
+	"charts": [
+		{
+			"id": "monthly_revenue",
+			"title": "Monthly revenue",
+			"kpi": "Revenue and order growth by month",
+			"shows": "Product revenue (before shipping and tax) for each month, by the day payment was confirmed. July 2026 was the best month at $23,570 from 59 orders; March 2026 was the weakest at $6,863. June to August brought in 32.1% of the year's revenue.",
+			"decision": "When to stock up and staff for the summer peak, and when a promotion is needed to lift slow months."
+		},
+		{
+			"id": "category_refunds",
+			"title": "Refunded share of revenue by category",
+			"kpi": "Refund rate by product category",
+			"shows": "For each category, the share of its revenue on orders that were later refunded. Masks & Snorkels loses 16.8% of its revenue to refunds (21 of 133 orders), against 6.5% for Fins & Boots.",
+			"decision": "Which product lines need better descriptions, sizing guides or a supplier review before we buy more stock."
+		},
+		{
+			"id": "delivery_time",
+			"title": "Delivery time by carrier and shipping method",
+			"kpi": "Service response time: average days from shipped to delivered",
+			"shows": "Average delivery time for each carrier and shipping method, counted once per delivered order. On Standard shipping, Purolator averages 4.08 days while Canada Post, which carries the most Standard orders (108), averages 5.96 days.",
+			"decision": "Which carrier should be the default for each shipping method."
+		},
+		{
+			"id": "carrier_refunds",
+			"title": "Refund rate by carrier",
+			"kpi": "Share of paid orders refunded, by carrier",
+			"shows": "The share of each carrier's orders that ended in a refund. FedEx orders are refunded 23.0% of the time (17 of 74), against 10.3% for Purolator and 13.8% across all orders.",
+			"decision": "Whether a carrier's damage or late-delivery problems are costing us refunds, as input to the carrier choice."
+		}
+	],
+	"recommendations": [
+		{
+			"action": "Make Purolator the default carrier for Standard shipping.",
+			"evidence": "Standard orders reach customers in 4.08 days with Purolator against 5.96 days with Canada Post, which handles the most Standard orders: 1.88 days faster. Purolator also has the lowest refund rate (10.3%), while FedEx has the highest (23.0%), so reduce FedEx volume first."
+		},
+		{
+			"action": "Review Masks & Snorkels before the next reorder.",
+			"evidence": "16.8% of Masks & Snorkels revenue is refunded, the highest of any category and 2.6x the rate for Fins & Boots (6.5%). Add a fit and sizing guide to those product pages and check the refund reasons with the supplier."
+		},
+		{
+			"action": "Order summer stock by May and run a promotion in February and March.",
+			"evidence": "June to August brought in $51,370 (32.1% of revenue), with July 2026 the peak at $23,570. February and March together brought in only $15,847."
+		}
+	]
+}
