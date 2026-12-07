@@ -6,6 +6,7 @@ from decimal import Decimal
 from typing import Protocol
 
 from django.conf import settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.module_loading import import_string
 
 
@@ -95,3 +96,23 @@ class FakeGateway:
 
 def get_gateway() -> PaymentGateway:
     return import_string(settings.ARIA_PAYMENT_GATEWAY)()
+
+
+def check_gateway_allowed():
+    """Refuse to start with FakeGateway unless ARIA_ALLOW_FAKE_GATEWAY is explicitly true.
+
+    Called from PaymentsConfig.ready(), so manage.py commands, runserver and gunicorn all stop
+    before serving. A dedicated setting, not DEBUG: the test runner forces DEBUG=False and
+    production must never accept fake cards just because someone left DEBUG unset.
+    """
+    try:
+        gateway_class = import_string(settings.ARIA_PAYMENT_GATEWAY)
+    except ImportError as exc:
+        raise ImproperlyConfigured(f'ARIA_PAYMENT_GATEWAY {settings.ARIA_PAYMENT_GATEWAY!r} cannot be imported') from exc
+    is_fake = isinstance(gateway_class, type) and issubclass(gateway_class, FakeGateway)
+    if is_fake and not getattr(settings, 'ARIA_ALLOW_FAKE_GATEWAY', False):
+        raise ImproperlyConfigured(
+            'ARIA_PAYMENT_GATEWAY is the FakeGateway (test cards, no real money). Set '
+            'ARIA_ALLOW_FAKE_GATEWAY=true only for local development, tests and demo deployments, '
+            'or configure a real gateway (docs/follow-ups.md).'
+        )

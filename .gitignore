@@ -20,3 +20,6 @@ htmlcov/
 # Phase 3: local venv and model cache
 .venv/
 advanceddb_project/**/model_cache/
+
+# collectstatic output (built into the image)
+aria_project/staticfiles/

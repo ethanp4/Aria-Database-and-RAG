@@ -5,3 +5,7 @@ venv
 **/__pycache__
 **/*.pyc
 pgdata
+**/venv
+**/.venv
+aria_project/staticfiles
+.superpowers

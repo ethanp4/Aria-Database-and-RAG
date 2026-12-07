@@ -1,0 +1,99 @@
+"""Production settings (aria/settings.py), checked in a fresh process with production-like env.
+
+Settings are read once at import, so each case runs `manage.py` in a subprocess with its own
+environment instead of override_settings.
+"""
+import json
+import os
+import subprocess  # nosec B404: runs our own manage.py with a fixed argument list
+import sys
+from pathlib import Path
+
+from django.test import SimpleTestCase
+
+PROJECT = Path(__file__).resolve().parent.parent
+
+PRODUCTION = {
+    'DJANGO_DEBUG': 'false',
+    'DJANGO_SECRET_KEY': 'test-only-' + 'k3y-' * 15,
+    'DJANGO_ALLOWED_HOSTS': 'aria.example.com',
+    'DJANGO_CSRF_TRUSTED_ORIGINS': 'https://aria.example.com',
+    'ARIA_TRUSTED_PROXY_HOPS': '1',
+    'ARIA_ALLOW_FAKE_GATEWAY': 'true',
+    'DATABASE_URL': 'postgresql://app:pw@ep-cool-name-123-pooler.eu-central-1.aws.neon.tech/neondb',
+    'ARIA_EMAIL_BACKEND': 'smtp',
+    'EMAIL_HOST': 'smtp.example.com',
+}
+PRINT_SETTINGS = (
+    'import django, json; django.setup(); from django.conf import settings as s; '
+    'db = s.DATABASES["default"]; '
+    'print(json.dumps({"host": db["HOST"], "name": db["NAME"], "options": db.get("OPTIONS", {}), '
+    '"max_age": db["CONN_MAX_AGE"], "health": db["CONN_HEALTH_CHECKS"], '
+    '"no_ssc": db["DISABLE_SERVER_SIDE_CURSORS"], "cache": s.CACHES["default"]["BACKEND"], '
+    '"proxy": s.SECURE_PROXY_SSL_HEADER, "debug": s.DEBUG, "ssl_redirect": s.SECURE_SSL_REDIRECT, '
+    '"storage": s.STORAGES["staticfiles"]["BACKEND"]}))'
+)
+
+
+def run(args, **env):
+    base = {k: v for k, v in os.environ.items() if not k.startswith(('DJANGO_', 'ARIA_', 'DATABASE_URL'))}
+    base.update(env)
+    return subprocess.run([sys.executable, *args], cwd=PROJECT, env=base, capture_output=True,  # nosec B603
+                          text=True, timeout=120)
+
+
+class DeploySettingsTests(SimpleTestCase):
+    def test_check_deploy_passes_with_production_env(self):
+        result = run(['manage.py', 'check', '--deploy', '--fail-level', 'WARNING'], **PRODUCTION)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_console_email_is_flagged_for_production(self):
+        env = dict(PRODUCTION, ARIA_EMAIL_BACKEND='console')
+        result = run(['manage.py', 'check', '--deploy', '--fail-level', 'WARNING'], **env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('mail.E001', result.stdout + result.stderr)
+
+    def test_secret_key_is_required_without_debug(self):
+        env = dict(PRODUCTION, DJANGO_SECRET_KEY='')
+        result = run(['manage.py', 'check'], **env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('DJANGO_SECRET_KEY is required', result.stderr)
+
+    def test_fake_gateway_needs_the_opt_in(self):
+        env = dict(PRODUCTION, ARIA_ALLOW_FAKE_GATEWAY='false')
+        result = run(['manage.py', 'check'], **env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('ARIA_ALLOW_FAKE_GATEWAY', result.stderr)
+
+    def settings_for(self, **env):
+        result = run(['-c', PRINT_SETTINGS], DJANGO_SETTINGS_MODULE='aria.settings', **env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout)
+
+    def test_neon_pooled_database_url(self):
+        s = self.settings_for(**PRODUCTION)
+        self.assertEqual(s['host'], 'ep-cool-name-123-pooler.eu-central-1.aws.neon.tech')
+        self.assertEqual(s['name'], 'neondb')
+        self.assertEqual(s['options'], {'sslmode': 'require'})  # default when the URL has none
+        self.assertTrue(s['no_ssc'])  # PgBouncer transaction mode
+        self.assertEqual((s['max_age'], s['health']), (60, True))
+        self.assertEqual(s['cache'], 'django.core.cache.backends.db.DatabaseCache')
+        self.assertEqual(s['proxy'], ['HTTP_X_FORWARDED_PROTO', 'https'])
+        self.assertEqual((s['debug'], s['ssl_redirect']), (False, True))
+        self.assertEqual(s['storage'], 'whitenoise.storage.CompressedManifestStaticFilesStorage')
+
+    def test_direct_host_keeps_server_side_cursors_and_explicit_sslmode(self):
+        url = 'postgresql://app:pw@ep-cool-name-123.eu-central-1.aws.neon.tech/neondb?sslmode=verify-full'
+        s = self.settings_for(**dict(PRODUCTION, DATABASE_URL=url))
+        self.assertFalse(s['no_ssc'])
+        self.assertEqual(s['options'], {'sslmode': 'verify-full'})
+
+    def test_no_proxy_header_trusted_by_default(self):
+        s = self.settings_for(**dict(PRODUCTION, ARIA_TRUSTED_PROXY_HOPS='0'))
+        self.assertIsNone(s['proxy'])
+
+    def test_debug_development_defaults(self):
+        s = self.settings_for(DJANGO_DEBUG='true', ARIA_ALLOW_FAKE_GATEWAY='true')
+        self.assertEqual(s['cache'], 'django.core.cache.backends.locmem.LocMemCache')
+        self.assertFalse(s['ssl_redirect'])
+        self.assertEqual(s['storage'], 'django.contrib.staticfiles.storage.StaticFilesStorage')

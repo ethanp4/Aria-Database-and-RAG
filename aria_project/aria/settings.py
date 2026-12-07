@@ -13,6 +13,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 from pathlib import Path
 import environ
 from django.contrib.messages import constants as message_constants
+from django.core.exceptions import ImproperlyConfigured
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -22,22 +23,55 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 env = environ.Env()
 environ.Env.read_env(BASE_DIR.parent / '.env')
 
-# Quick-start development settings - unsuitable for production
-# See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
+# Deployment checklist: docs/deploy.md. Production runs with DJANGO_DEBUG unset (False);
+# local development (compose, .env.example) and CI set DJANGO_DEBUG=true explicitly.
+DEBUG = env.bool('DJANGO_DEBUG', default=False)
 
 # SECURITY WARNING: keep the secret key used in production secret!
-# The defaults below are for local development only; production sets
-# DJANGO_SECRET_KEY, DJANGO_DEBUG=False and DJANGO_ALLOWED_HOSTS.
-SECRET_KEY = env(
-    'DJANGO_SECRET_KEY',
-    default='django-insecure-bb&hx6pbv_bu_+xx&nuqr7x72b@f=*r$-5lb=na$(9v6o8gd)9',
-)
+# The insecure fallback exists only with DEBUG on; without DEBUG the key is required.
+SECRET_KEY = env('DJANGO_SECRET_KEY', default='')
+if not SECRET_KEY:
+    if not DEBUG:
+        raise ImproperlyConfigured('DJANGO_SECRET_KEY is required when DJANGO_DEBUG is off '
+                                   '(set DJANGO_DEBUG=true for local development)')
+    SECRET_KEY = 'django-insecure-bb&hx6pbv_bu_+xx&nuqr7x72b@f=*r$-5lb=na$(9v6o8gd)9'
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = env.bool('DJANGO_DEBUG', default=True)
-
-# comma-separated, e.g. DJANGO_ALLOWED_HOSTS=aria.azurewebsites.net,localhost
+# comma-separated, e.g. DJANGO_ALLOWED_HOSTS=aria.example.com,aria-web.onrender.com
 ALLOWED_HOSTS = env.list('DJANGO_ALLOWED_HOSTS', default=[])
+# full origins incl. scheme, e.g. https://aria.example.com (needed for POSTs over HTTPS)
+CSRF_TRUSTED_ORIGINS = env.list('DJANGO_CSRF_TRUSTED_ORIGINS', default=[])
+
+# --- reverse proxy (Azure Container Apps / Render terminate TLS in front of the container) ---
+# Number of proxies that append to X-Forwarded-For. 0 (default) = trust nothing from the
+# proxy headers: the rate limiter uses REMOTE_ADDR and X-Forwarded-Proto is ignored.
+ARIA_TRUSTED_PROXY_HOPS = env.int('ARIA_TRUSTED_PROXY_HOPS', default=0)
+# optional: only requests whose REMOTE_ADDR is in these networks count as from the proxy
+ARIA_TRUSTED_PROXY_CIDRS = env.list('ARIA_TRUSTED_PROXY_CIDRS', default=[])
+if ARIA_TRUSTED_PROXY_HOPS > 0:
+    # the proxy talks plain HTTP to the container and says what the browser used
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+# --- HTTPS and browser security headers (on by default whenever DEBUG is off) ---
+ARIA_HTTPS = env.bool('ARIA_HTTPS', default=not DEBUG)
+SECURE_SSL_REDIRECT = ARIA_HTTPS
+SESSION_COOKIE_SECURE = ARIA_HTTPS
+CSRF_COOKIE_SECURE = ARIA_HTTPS
+# HSTS: one year by default in production; lower DJANGO_HSTS_SECONDS (e.g. 3600) for a first
+# deploy on a new domain. No preload: that is a one-way commitment for the whole domain.
+SECURE_HSTS_SECONDS = env.int('DJANGO_HSTS_SECONDS', default=31536000 if ARIA_HTTPS else 0)
+SECURE_HSTS_INCLUDE_SUBDOMAINS = env.bool('DJANGO_HSTS_INCLUDE_SUBDOMAINS', default=ARIA_HTTPS)
+SECURE_HSTS_PRELOAD = False
+# security.W021 asks for HSTS preload; we deliberately don't (see above), so `check --deploy`
+# stays clean for the warnings that matter
+SILENCED_SYSTEM_CHECKS = ['security.W021']
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+SECURE_CROSS_ORIGIN_OPENER_POLICY = 'same-origin'
+SESSION_COOKIE_HTTPONLY = True
+# the chat and Ask Aria scripts read the csrftoken cookie for the X-CSRFToken header, so it
+# stays readable by JavaScript (Django's default); the session cookie is HttpOnly
+CSRF_COOKIE_HTTPONLY = False
+X_FRAME_OPTIONS = 'DENY'
 
 
 # Application definition
@@ -74,7 +108,12 @@ MESSAGE_TAGS = {
 }
 
 MIDDLEWARE = [
+    # answers GET /healthz before host validation and the HTTPS redirect (platform probes
+    # call the container directly by IP over HTTP); see core/health.py
+    'core.health.HealthCheckMiddleware',
     'django.middleware.security.SecurityMiddleware',
+    # serves collected static files from the app process (no separate web server or bucket)
+    'whitenoise.middleware.WhiteNoiseMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -112,8 +151,16 @@ WSGI_APPLICATION = 'aria.wsgi.application'
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
 
-DATABASES = {
-    'default': {
+# Production (Neon): DATABASE_URL, e.g.
+#   postgresql://user:pass@ep-xxx-pooler.region.aws.neon.tech/neondb?sslmode=require
+# Use the pooled (-pooler) host for the app and the direct host for migrations, see docs/deploy.md.
+# Local development: DB_NAME, DB_USER, DB_PASSWORD, DB_HOST, DB_PORT (as before).
+DATABASE_URL = env('DATABASE_URL', default='')
+if DATABASE_URL:
+    _db = env.db_url_config(DATABASE_URL)
+    _db.setdefault('OPTIONS', {}).setdefault('sslmode', env('DB_SSLMODE', default='require'))
+else:
+    _db = {
         'ENGINE': 'django.db.backends.postgresql',
         'NAME': env('DB_NAME'),
         'USER': env('DB_USER'),
@@ -121,7 +168,32 @@ DATABASES = {
         'HOST': env('DB_HOST'),
         'PORT': env('DB_PORT', default='5433'),
     }
-}
+    if env('DB_SSLMODE', default=''):
+        _db['OPTIONS'] = {'sslmode': env('DB_SSLMODE')}
+# keep connections open between requests (Neon's TLS handshake is not free) and check them
+# before reuse, so a connection Neon closed while scaled to zero is replaced, not an error
+_db['CONN_MAX_AGE'] = env.int('DB_CONN_MAX_AGE', default=60)
+_db['CONN_HEALTH_CHECKS'] = True
+# PgBouncer in transaction mode (Neon's -pooler host) can't keep a server-side cursor open
+# across statements; Django then fetches .iterator() results client-side instead.
+_db['DISABLE_SERVER_SIDE_CURSORS'] = env.bool(
+    'DB_DISABLE_SERVER_SIDE_CURSORS', default='-pooler' in (_db.get('HOST') or ''))
+DATABASES = {'default': _db}
+
+# Cache: rate limits (core/ratelimit.py), analytics and popular-products results. Several
+# app instances must share it, so production uses the database (`manage.py createcachetable`
+# in the release step; no new dependency). locmem is per process: fine for dev and tests.
+ARIA_CACHE_BACKEND = env('ARIA_CACHE_BACKEND', default='locmem' if DEBUG else 'database')
+if ARIA_CACHE_BACKEND == 'database':
+    CACHES = {'default': {
+        'BACKEND': 'django.core.cache.backends.db.DatabaseCache',
+        'LOCATION': 'aria_cache',
+        'OPTIONS': {'MAX_ENTRIES': 20000},
+    }}
+elif ARIA_CACHE_BACKEND == 'locmem':
+    CACHES = {'default': {'BACKEND': 'django.core.cache.backends.locmem.LocMemCache'}}
+else:
+    raise ImproperlyConfigured(f'ARIA_CACHE_BACKEND must be locmem or database, not {ARIA_CACHE_BACKEND!r}')
 
 OLLAMA_BASE_URL = env('OLLAMA_BASE_URL', default='http://ollama:11434').rstrip('/')
 OLLAMA_CHAT_MODEL = env('OLLAMA_CHAT_MODEL', default='qwen3:4b-instruct')
@@ -183,20 +255,46 @@ USE_TZ = True
 
 STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']    # so {% static 'css/base.css' %} resolves
+# `manage.py collectstatic` writes here (the Dockerfile runs it at build time)
+STATIC_ROOT = env('DJANGO_STATIC_ROOT', default=str(BASE_DIR / 'staticfiles'))
+# WhiteNoise serves STATIC_ROOT. Without DEBUG: hashed file names (cache forever) and
+# pre-compressed copies; with DEBUG (dev, tests) plain storage, so no collectstatic is needed.
+STORAGES = {
+    'default': {'BACKEND': 'django.core.files.storage.FileSystemStorage'},
+    'staticfiles': {'BACKEND': 'django.contrib.staticfiles.storage.StaticFilesStorage' if DEBUG
+                    else 'whitenoise.storage.CompressedManifestStaticFilesStorage'},
+}
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 
-MAILERS = {
-    'default': {
-        'BACKEND': 'django.core.mail.backends.console.EmailBackend',
-    },
-}
+# console (default): emails are printed to the log; development only (`check --deploy` flags it).
+# smtp: any SMTP relay (e.g. the transactional provider chosen for production), docs/deploy.md.
+ARIA_EMAIL_BACKEND = env('ARIA_EMAIL_BACKEND', default='console')
+if ARIA_EMAIL_BACKEND == 'smtp':
+    MAILERS = {'default': {
+        'BACKEND': 'django.core.mail.backends.smtp.EmailBackend',
+        'OPTIONS': {
+            'host': env('EMAIL_HOST'),
+            'port': env.int('EMAIL_PORT', default=587),
+            'username': env('EMAIL_HOST_USER', default=''),
+            'password': env('EMAIL_HOST_PASSWORD', default=''),
+            'use_tls': env.bool('EMAIL_USE_TLS', default=True),
+            'timeout': env.int('EMAIL_TIMEOUT', default=10),
+        },
+    }}
+elif ARIA_EMAIL_BACKEND == 'console':
+    MAILERS = {'default': {'BACKEND': 'django.core.mail.backends.console.EmailBackend'}}
+else:
+    raise ImproperlyConfigured(f'ARIA_EMAIL_BACKEND must be console or smtp, not {ARIA_EMAIL_BACKEND!r}')
 
-DEFAULT_FROM_EMAIL = 'orders@aria.example'
+DEFAULT_FROM_EMAIL = env('DEFAULT_FROM_EMAIL', default='orders@aria.example')
 
 # Payments (TEMPORARY fake gateway until Stripe; see docs/follow-ups.md)
 ARIA_PAYMENT_GATEWAY = env('ARIA_PAYMENT_GATEWAY', default='payments.gateway.FakeGateway')
+# Startup guard (payments/apps.py): the app refuses to start with FakeGateway unless this is
+# true. Set in compose, .env.example and CI; a demo deployment must opt in on purpose.
+ARIA_ALLOW_FAKE_GATEWAY = env.bool('ARIA_ALLOW_FAKE_GATEWAY', default=False)
 
 # --- Analytics dashboards (analytics/) ---
 # Results are cached per tab + filters; there is no invalidation, the TTL bounds staleness.
@@ -217,3 +315,17 @@ ANALYTICS_REFUND_PROMISE_HOURS = 48
 ANALYTICS_TARGET_MARGIN_PCT = env.int('ANALYTICS_TARGET_MARGIN_PCT', default=30)
 ANALYTICS_MARGIN_FLOOR_PCT = env.int('ANALYTICS_MARGIN_FLOOR_PCT', default=15)
 ANALYTICS_DECLINE_ALERT_PCT = env.float('ANALYTICS_DECLINE_ALERT_PCT', default=5.0)
+
+# --- logging ---
+# Without DEBUG, Django's default config prints nothing for errors (it mails admins, which
+# isn't configured). Containers log to stdout/stderr, so send warnings and errors there.
+if not DEBUG:
+    LOGGING = {
+        'version': 1,
+        'disable_existing_loggers': False,
+        'formatters': {'plain': {'format': '%(asctime)s %(levelname)s %(name)s %(message)s'}},
+        'handlers': {'console': {'class': 'logging.StreamHandler', 'formatter': 'plain'}},
+        'root': {'handlers': ['console'], 'level': env('ARIA_LOG_LEVEL', default='WARNING')},
+        # bots probing random Host headers would fill the log with tracebacks (they get a 400)
+        'loggers': {'django.security.DisallowedHost': {'handlers': [], 'propagate': False}},
+    }

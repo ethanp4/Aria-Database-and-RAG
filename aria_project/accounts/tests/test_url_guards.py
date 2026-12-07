@@ -33,6 +33,8 @@ API_LOGIN = 'api_login'    # JSON API for any logged-in account: anonymous -> 40
 
 POLICY = {
     'core:home': PUBLIC,
+    # platform health probe: no auth, reveals only ok/unavailable (core/health.py)
+    'core:healthz': PUBLIC,
     # contact our dive staff: guests and customers (staff/admin use the console)
     'core:contact': STOREFRONT,
     'core:contact_sent': STOREFRONT,
