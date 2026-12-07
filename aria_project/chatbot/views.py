@@ -3,6 +3,8 @@
 SSE events: sources {sources:[{title, heading, path}]}, token {text}*, then done {} or error
 {message}. A refusal (invariant 6) is sources {sources: []}, token REFUSAL, optionally
 suggestions {suggestions:[{title, question}]}, then done {refused: true}; the model is never called.
+Order records alone (no policy chunk passed) answer only narrow order-status questions; a
+customer with no orders gets the fixed NO_ORDERS message (also done {refused: true}, no model).
 """
 import json
 import logging
@@ -24,6 +26,10 @@ MAX_QUESTION_LENGTH = 1000
 REFUSAL = (
     "I couldn't find that in Aria's policy documents, so I won't guess. "
     "Please contact our support team and a staff member will help you."
+)
+NO_ORDERS = (
+    "I can't find any orders on your account. If you checked out as a guest, use Find my order "
+    "with your order number and email, or contact our support team and a staff member will help you."
 )
 # Stable across requests, so it is the cacheable prefix of the prompt (see providers.py).
 SYSTEM_INSTRUCTIONS = (
@@ -65,6 +71,20 @@ def _stream_refusal(suggestions=()):
             'suggestions': [{'title': s['title'], 'question': s['question']} for s in suggestions],
         })
     yield _sse('done', {'refused': True})
+
+
+def _stream_no_orders():
+    # deterministic: a customer with no orders asked about their order; the model is not called
+    yield _sse('sources', {'sources': []})
+    yield _sse('token', {'text': NO_ORDERS})
+    yield _sse('done', {'refused': True})
+
+
+def _records_may_answer(question, retrieval, orders):
+    """With no policy chunk above the threshold, order records alone may answer only a narrow
+    order-status question with nothing off-topic in it (invariant 6); otherwise refuse."""
+    return (orders is not None and order_records.is_status_question(question)
+            and not order_records.off_topic_words(question, retrieval.vocabulary))
 
 
 def _stream_answer(question, sources, orders=None):
@@ -122,8 +142,10 @@ def stream_chat(request):
         logger.warning('chat retrieval failed: %s', type(exc).__name__ if isinstance(exc, DatabaseError) else exc)
         return JsonResponse({'error': 'The assistant is unavailable. Please try again later.'}, status=503)
 
-    if not retrieval.sources and orders is None:
+    if not retrieval.sources and not _records_may_answer(question, retrieval, orders):
         response = StreamingHttpResponse(_stream_refusal(retrieval.suggestions), content_type='text/event-stream')
+    elif not retrieval.sources and orders.empty:
+        response = StreamingHttpResponse(_stream_no_orders(), content_type='text/event-stream')
     else:
         response = StreamingHttpResponse(
             _stream_answer(question, retrieval.sources, orders),

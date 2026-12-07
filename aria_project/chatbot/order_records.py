@@ -10,6 +10,10 @@ Fields: AR reference, status, dates, item names and quantities, totals, refund s
 card or payment data, risk scores, product cost, addresses or contact details. The text goes
 into the prompt inside <order_records> tags as data, never instructions (views.py says so).
 Reads only; nothing here can change an order or a refund (invariant 5).
+
+Invariant 6: records alone (no policy chunk passed the threshold) may answer only a narrow
+order-status question (is_status_question) with no off-topic words left over
+(off_topic_words); anything else is refused by the view without calling the model.
 """
 import re
 from dataclasses import dataclass
@@ -19,6 +23,8 @@ from django.utils import timezone
 from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF
 from orders.models import Order
 from refunds.customer import status_label
+
+from .query import STOP_WORDS
 
 MAX_RECENT_ORDERS = 5
 MAX_REFERENCES = 3
@@ -31,12 +37,36 @@ _ORDER_TALK = re.compile(
     r"|\bdid\s+(?:i|we)\s+(?:order|buy|purchase)\b",
     re.IGNORECASE,
 )
+# narrow order-status phrasings that order records alone may answer
+_STATUS = re.compile(
+    r"\bwhere(?:'?s|\s+is|\s+are)\s+(?:my|our)\b"
+    r"|\bstatus\b"
+    r"|\btrack(?:ing)?\b"
+    r"|\bwhen\s+will\s+(?:my|our|it|they)\b.*\b(?:arrive|ship|come|get\s+here|be\s+delivered|be\s+shipped)\b"
+    r"|\bwhat\s+did\s+(?:i|we)\s+(?:order|buy|purchase)\b"
+    r"|\b(?:has|have|did|is|was)\s+(?:my|our)\s+(?:order|orders|package|parcel|shipment|delivery|refund)\b"
+    r"|\b(?:show|list)\s+(?:me\s+)?(?:my|our)\s+(?:recent\s+|last\s+|latest\s+)?orders?\b"
+    r"|\bmy\s+(?:recent|last|latest)\s+orders?\b",
+    re.IGNORECASE,
+)
+_WORD = re.compile(r'[a-z]+')
+# words an order-status question may use that the policy documents may not contain
+STATUS_WORDS = frozenset("""
+order orders ordered package packages parcel parcels shipment shipments delivery deliveries delivered
+deliver refund refunds refunded purchase purchases purchased bought track tracking tracked status
+arrive arrived arriving ship shipped shipping come coming get here placed recent last latest week
+weeks month months day days yesterday today tonight tomorrow monday tuesday wednesday thursday friday
+saturday sunday summarise summarize summary details detail show list tell about info update
+already yet still where when what which whats wheres happened happening going through processed
+approved progress number
+""".split())
 
 
 @dataclass(frozen=True)
 class OrderRecords:
     text: str    # the delimited block for the prompt
     source: dict  # the citation shown with the answer (sources SSE event)
+    empty: bool = False  # a customer with no orders at all
 
 
 def references(question):
@@ -51,6 +81,22 @@ def references(question):
 
 def is_order_question(question):
     return bool(references(question)) or bool(_ORDER_TALK.search(question))
+
+
+def is_status_question(question):
+    """An AR reference or a narrow order-status phrasing ("where is my order", "track my parcel")."""
+    return bool(references(question)) or bool(_STATUS.search(question))
+
+
+def off_topic_words(question, vocabulary):
+    """Words that are not order-status words, stop words, or words of the policy documents
+    ("capital", "france", "bitcoin"). Any of them -> don't answer from order records alone."""
+    text = _REFERENCE.sub(' ', question.lower())
+    return sorted({
+        word for word in _WORD.findall(text)
+        if len(word) > 2 and word not in STATUS_WORDS and word not in STOP_WORDS
+        and word not in vocabulary.words and not vocabulary.is_word_form(word)
+    })
 
 
 def _clean(text):
@@ -98,7 +144,7 @@ def lookup(question, account):
         if not wanted:
             orders = _orders(mine, MAX_RECENT_ORDERS)
             if not orders:
-                return _records(title, ['This account has no orders.'], 'No orders')
+                return _records(title, ['This account has no orders.'], 'No orders', empty=True)
             return _records(title, ['Most recent orders on the signed-in customer\'s account, newest first:']
                             + [_summary(o) for o in orders], ', '.join(o.reference for o in orders))
         found = {o.pk: o for o in _orders(mine.filter(pk__in=wanted))}
@@ -117,6 +163,6 @@ def lookup(question, account):
     return _records(title, blocks, ', '.join(f'AR-{i:06d}' for i in wanted))
 
 
-def _records(title, blocks, heading):
+def _records(title, blocks, heading, empty=False):
     text = '<order_records>\n' + '\n\n'.join(blocks) + '\n</order_records>'
-    return OrderRecords(text=text, source={'title': title, 'heading': heading, 'path': 'orders'})
+    return OrderRecords(text=text, source={'title': title, 'heading': heading, 'path': 'orders'}, empty=empty)

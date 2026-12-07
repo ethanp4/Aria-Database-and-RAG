@@ -12,7 +12,7 @@ Aria never stores your full card number. The payment provider keeps the card det
 
 ## Declined payments
 
-If your card issuer declines the payment, checkout shows "Payment declined" and no order is placed. You have not been charged. Your checkout details are kept so you can try another card. The order status for a declined attempt is **Payment failed**. Contact your card issuer if you don't know why a card was declined; Aria is not told the reason.
+If your card issuer declines the payment, checkout shows "Payment declined" and the order is not confirmed. You have not been charged. Your checkout details are kept so you can try another card. The order status for a declined attempt is **Payment failed**. Contact your card issuer if you don't know why a card was declined; Aria is not told the reason.
 
 ## Payment timeouts and errors
 

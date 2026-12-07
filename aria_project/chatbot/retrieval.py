@@ -42,11 +42,13 @@ class Retrieval:
     candidates: every scored chunk before the threshold, best first (for the eval).
     suggestions: [{'title', 'path', 'question'}] offered with a refusal (never answer material).
     query: the normalised question used for full-text search.
+    vocabulary: the role's document vocabulary (views.py uses it to spot off-topic words).
     """
     sources: list
     candidates: list = field(default_factory=list)
     suggestions: list = field(default_factory=list)
     query: str = ''
+    vocabulary: Vocabulary = None  # of the documents this role may read (order-records gate)
 
 
 def allowed_source_prefixes(account):
@@ -135,7 +137,9 @@ def _search_chunks(vectors, terms, prefixes, limit):
     terms are lowercase [a-z0-9] words (query.Vocabulary.search_terms), so joining them with
     ' | ' or appending ':AB' is always valid tsquery syntax; user text is never parsed as
     tsquery operators. Each term's IDF weight is counted here, on stemmed matches inside the
-    caller's folders (GIN index), so "dive" also counts the chunks that say "diving".
+    caller's folders, so "dive" also counts the chunks that say "diving". The count scans the
+    scoped chunks once per term (a few hundred rows today); the GIN index serves the
+    full-text candidate branch.
     """
     first, second = json.dumps(vectors[0]), json.dumps(vectors[-1])
     with connection.cursor() as cursor:
@@ -245,4 +249,5 @@ def retrieve(question, account):
     ranked = _rank([chunk for chunk in chunks if chunk['source_path'].startswith(tuple(prefixes))])
     sources = _sources(ranked, settings.ARIA_RAG_MIN_SIMILARITY, settings.ARIA_RAG_TOP_K)
     suggestions = [] if sources else _suggestions(ranked, settings.ARIA_RAG_SUGGEST_FLOOR)
-    return Retrieval(sources=sources, candidates=ranked, suggestions=suggestions, query=query)
+    return Retrieval(sources=sources, candidates=ranked, suggestions=suggestions, query=query,
+                     vocabulary=vocabulary)
