@@ -8,7 +8,7 @@ from django.test import RequestFactory, SimpleTestCase, TestCase
 from django.urls import reverse
 from django.views import defaults
 
-from core.templatetags.aria_ui import width_class
+from core.templatetags.aria_ui import segment_class, width_class
 from products.models import Product
 
 INLINE_SCRIPT = re.compile(r'<script(?![^>]*\bsrc=)(?![^>]*type="application/json")([^>]*)>', re.I)
@@ -82,3 +82,12 @@ class NoInlineCodeInTemplatesTests(SimpleTestCase):
         self.assertEqual(width_class(None), 'u-w-0')
         self.assertEqual(width_class(140), 'u-w-100')
         self.assertEqual(width_class(-3), 'u-w-0')
+
+    def test_segment_class_never_sums_above_100(self):
+        for parts in ([100 / 3] * 3, [33.5, 33.5, 33], [12.5] * 8, [0.5] * 200, [99.9, 0.1]):
+            total = sum(int(segment_class(p).removeprefix('u-w-')) for p in parts)
+            self.assertLessEqual(total, 100, parts)
+        self.assertEqual(segment_class(42.9), 'u-w-42')
+        self.assertEqual(segment_class(None), 'u-w-0')
+        self.assertEqual(segment_class(140), 'u-w-100')
+        self.assertEqual(segment_class(-3), 'u-w-0')

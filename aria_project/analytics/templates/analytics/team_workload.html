@@ -27,7 +27,7 @@
         <p class="console-muted">{{ decided|intcomma }} decision{{ decided|pluralize }} · {{ label|lower }}</p>
         {% if decided %}
         <div class="analytics-segbar" role="img" aria-label="{% for s in split %}{{ s.label }} {{ s.pct|default:0 }}%{% if not forloop.last %}, {% endif %}{% endfor %}">
-            {% for s in split %}{% if s.n %}<span class="analytics-segbar__part analytics-segbar__part--{{ s.tone }} {{ s.pct|width_class }}"></span>{% endif %}{% endfor %}
+            {% for s in split %}{% if s.n %}<span class="analytics-segbar__part analytics-segbar__part--{{ s.tone }} {{ s.pct|segment_class }}"></span>{% endif %}{% endfor %}
         </div>
         {% endif %}
         <ul class="analytics-outcomes">

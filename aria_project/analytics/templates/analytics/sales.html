@@ -17,7 +17,7 @@
         <p class="console-muted">{{ attempts|intcomma }} checkout attempt{{ attempts|pluralize }} that reached payment</p>
         {% if attempts %}
         <div class="analytics-segbar" role="img" aria-label="{% for r in funnel %}{{ r.label }} {{ r.pct|default:0 }}%{% if not forloop.last %}, {% endif %}{% endfor %}">
-            {% for r in funnel %}{% if r.n %}<span class="analytics-segbar__part analytics-segbar__part--{{ r.tone }} {{ r.pct|width_class }}"></span>{% endif %}{% endfor %}
+            {% for r in funnel %}{% if r.n %}<span class="analytics-segbar__part analytics-segbar__part--{{ r.tone }} {{ r.pct|segment_class }}"></span>{% endif %}{% endfor %}
         </div>
         {% endif %}
         <ul class="analytics-outcomes">

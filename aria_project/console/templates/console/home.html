@@ -44,7 +44,7 @@
             </div>
             {% if awaiting %}
             <div class="wait-bar" aria-hidden="true">
-                {% for b in buckets %}{% if b.count %}<span class="wait-bar__seg wait-bar__seg--{{ b.level }} {{ b.pct|floatformat:2|width_class }}"></span>{% endif %}{% endfor %}
+                {% for b in buckets %}{% if b.count %}<span class="wait-bar__seg wait-bar__seg--{{ b.level }} {{ b.pct|segment_class }}"></span>{% endif %}{% endfor %}
             </div>
             {% endif %}
             <ul class="wait-legend">
