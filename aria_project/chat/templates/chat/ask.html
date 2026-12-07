@@ -86,9 +86,10 @@
                 </ul>
             </div>
 
-            <ol class="sf-conversation" id="ask-conversation" aria-label="Conversation">
-                <li class="sf-bubble sf-bubble--assistant">
-                    <p class="sf-bubble__who">Aria · AI assistant</p>
+            {# Conversation (task 13): bubbles with direction, Aria left, you right; a polite live log #}
+            <ol class="sf-conversation" id="ask-conversation" role="log" aria-live="polite" aria-label="Conversation with Aria">
+                <li class="sf-bubble sf-bubble--assistant" data-sender="aria">
+                    <p class="sf-bubble__who"><span class="sf-avatar" aria-hidden="true">A</span><span>Aria</span><span class="visually-hidden">:</span></p>
                     <p class="sf-bubble__text">{% if username %}Hi {{ username }}. {% endif %}Ask about gear, sizing or an order.</p>
                 </li>
             </ol>
@@ -112,11 +113,16 @@
                   data-browse-url="{% url 'products:browse' %}" data-help-url="{{ help_url }}"
                   data-help-label="{% if is_staff_viewer %}Staff order list{% else %}Talk to Aria staff{% endif %}"
                   data-signed-in="{{ username|yesno:'1,0' }}" data-can-shop="{{ can_shop|yesno:'1,0' }}"
-                  data-consent="{{ ai_consent|yesno:'1,0' }}"
+                  data-consent="{{ ai_consent|yesno:'1,0' }}" data-identity="{{ aria_identity }}"
                   data-provider-label="{{ ai_provider.label }}" data-provider-where="{{ ai_provider.where }}"
                   {% if context_product %}data-product-id="{{ context_product.pk }}" data-product-url="{% url 'products:detail' context_product.pk %}"{% endif %}
                   novalidate>
                 {% csrf_token %}
+                {# another tab signed in as someone else (or out): nothing more is sent until reload #}
+                <div class="ask-stale" id="ask-stale" role="alert" hidden>
+                    <p id="ask-stale-text"></p>
+                    <button type="button" class="btn btn-primary" id="ask-stale-reload">Reload Ask Aria</button>
+                </div>
                 <div class="aria-field">
                     <div class="aria-field__body">
                         <label for="ask-message">Your question</label>
@@ -130,6 +136,7 @@
                     <button class="btn btn-secondary" type="button" id="ask-stop" hidden>Stop · Esc</button>
                 </div>
                 <p id="ask-status" class="sf-ask-status" role="status"></p>
+                <p class="ask-disclaimer">Aria explains only — it never changes orders or refunds.</p>
                 <p id="ask-voice-note" hidden>Hands busy with a tape measure? Speak instead. Every spoken reply also appears here as text. Your browser turns speech into text (some, such as Chrome, use their own online speech service); Aria’s servers never receive audio.</p>
                 <noscript><p>Ask Aria needs JavaScript. You can <a href="{% url 'products:browse' %}">browse the catalogue</a> or <a href="{% url 'core:contact' %}">contact our dive staff</a>.</p></noscript>
                 <p>Chats are kept for 90 days, then anonymized.</p>

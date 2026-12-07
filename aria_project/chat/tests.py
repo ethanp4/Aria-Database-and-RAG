@@ -98,8 +98,10 @@ class AskAriaShoppingPageTests(TestCase):
         # E2E A4: a slow model ended with no AI wording and no message; pin the timeout text
         # and the fallback for a stream that ends without a phrasing event
         source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
-        self.assertIn('AI wording unavailable — the answer above is from Aria’s catalogue', source)
-        self.assertIn("timeout: 'The AI took too long", source)
+        # task 13: a single muted line, and only when the shopper asked for AI wording
+        self.assertIn("el('p', 'ask-note', 'AI wording unavailable: '", source)
+        self.assertIn("timeout: 'the AI took too long.'", source)
+        self.assertIn('var refine = Boolean(opts.refine);', source)
         self.assertIn("if (!worded && !consentAsked) { wordingUnavailable('unavailable'); }", source)
 
     def test_feature_card_lists_what_aria_cannot_check(self):
@@ -147,3 +149,60 @@ class AskAriaShoppingPageTests(TestCase):
         response = self.client.get(reverse('products:detail', args=[product.pk]))
         self.assertContains(response, f'href="{ASK}?product={product.pk}">Ask Aria about fit</a>')
         self.assertContains(response, 'id="size-guide"')
+
+
+class AskAriaConversationTests(TestCase):
+    """Task 13: bubbles with direction, one disclaimer, and the stale-tab identity check."""
+
+    def login_as(self, username, role=ROLE_CUSTOMER):
+        account = Account.objects.create(username=username, password_hash='h', account_type=role)
+        session = self.client.session
+        session['account_id'] = account.account_id
+        session['username'] = account.username
+        session.save()
+        return account
+
+    def source(self):
+        return (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+
+    def test_transcript_is_a_polite_log_with_a_visible_sender(self):
+        response = self.client.get(ASK)
+        self.assertContains(response, 'role="log" aria-live="polite"')
+        self.assertContains(response, '<span class="sf-avatar" aria-hidden="true">A</span><span>Aria</span>')
+
+    def test_one_explains_only_line_under_the_input(self):
+        response = self.client.get(ASK)
+        self.assertContains(response, 'Aria explains only — it never changes orders or refunds.', count=1)
+        self.assertNotIn('It hasn’t changed any order or refund', self.source())
+
+    def test_page_identity_matches_the_endpoint_header(self):
+        from chatbot.views import identity
+        account = self.login_as('andres.roy')
+        response = self.client.get(ASK)
+        self.assertContains(response, f'data-identity="{identity(account)}"')
+        header = self.client.post(reverse('assistant:ask'), data='{"message": "do you sell fins"}',
+                                  content_type='application/json')['X-Aria-Account']
+        self.assertEqual(header, identity(account))
+
+    def test_guest_page_identity(self):
+        self.assertContains(self.client.get(ASK), 'data-identity="guest"')
+
+    def test_stale_tab_notice_is_in_the_page_and_wired(self):
+        response = self.client.get(ASK)
+        self.assertContains(response, 'id="ask-stale" role="alert" hidden')
+        source = self.source()
+        self.assertIn("response.headers.get('X-Aria-Account')", source)
+        self.assertIn('in another tab — reload to continue.', source)
+
+    def test_double_send_and_single_reply_guards(self):
+        source = self.source()
+        self.assertIn('if (!question || state.controller || state.stale) { return; }', source)
+        self.assertIn('DOUBLE_SEND_MS', source)
+        # one Aria bubble per question: later steps reuse it
+        self.assertEqual(source.count("bubble('assistant')"), 1)
+
+    def test_sources_are_one_closed_disclosure(self):
+        source = self.source()
+        self.assertIn("el('details', 'ask-sources')", source)
+        self.assertIn("'Sources (' + items.length + ')'", source)
+        self.assertNotIn('box.open = true', source)

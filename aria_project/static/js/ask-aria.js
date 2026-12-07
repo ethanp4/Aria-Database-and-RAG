@@ -9,6 +9,13 @@
 //
 // All server and catalogue text is inserted with textContent, never as HTML (product names are
 // untrusted data). Esc or Stop ends listening or an answer in progress and keeps the draft.
+//
+// Conversation layout (task 13): message bubbles with direction (the shopper's on the right,
+// Aria's on the left), consecutive messages from one sender grouped, each with a visible "You" /
+// "Aria" caption. One question gets exactly one Aria bubble: assistant:ask answers it, or hands it
+// to chatbot:stream in the same bubble. Sources sit in one closed "Sources (N)" disclosure.
+// Both endpoints send X-Aria-Account; if it no longer matches the identity this page was rendered
+// for (another tab signed in or out), the page stops sending until it is reloaded.
 (function () {
   'use strict';
 
@@ -36,11 +43,15 @@
 
   var UNDO_SECONDS = 30;
   var MSG_UNAVAILABLE = 'Aria is unavailable right now. Please try again later, or talk to our staff.';
+  var DOUBLE_SEND_MS = 1500;
   var state = {
     controller: null,
     consent: data.consent === '1',
     productId: data.productId ? parseInt(data.productId, 10) : null,
     speakReplies: false,
+    voiceTurn: false,   // the current question came by voice: show its spoken line too
+    stale: false,       // another tab changed who is signed in: nothing more is sent
+    lastSent: { question: '', at: 0 },
     signedIn: data.signedIn === '1',
     canShop: data.canShop === '1'
   };
@@ -81,17 +92,51 @@
 
   function words(text) { return text.trim() ? text.trim().split(/\s+/).length : 0; }
 
-  function bubble(kind, who) {
+  // sender caption: always present (visible on the first message of a group, visually hidden
+  // on the ones that follow), so the sender is never conveyed by side or colour alone
+  function whoLabel(sender) {
+    var who = el('p', 'sf-bubble__who');
+    if (sender === 'aria') {
+      var avatar = el('span', 'sf-avatar', 'A');
+      avatar.setAttribute('aria-hidden', 'true');
+      who.appendChild(avatar);
+    }
+    who.appendChild(el('span', null, sender === 'aria' ? 'Aria' : 'You'));
+    var colon = el('span', 'visually-hidden', ':');
+    who.appendChild(colon);
+    return who;
+  }
+
+  function bubble(kind) {
+    var sender = kind === 'user' ? 'user' : 'aria';
     var li = el('li', 'sf-bubble sf-bubble--' + kind);
-    li.appendChild(el('p', 'sf-bubble__who', who));
+    li.dataset.sender = sender;
+    var previous = conversation.lastElementChild;
+    if (previous && previous.dataset.sender === sender) { li.classList.add('sf-bubble--grouped'); }
+    li.appendChild(whoLabel(sender));
     conversation.appendChild(li);
     reveal(li);
     return li;
   }
 
   function resetBubble(li, kind) {
-    li.className = 'sf-bubble sf-bubble--' + (kind || 'assistant');
+    var grouped = li.classList.contains('sf-bubble--grouped');
+    li.className = 'sf-bubble sf-bubble--' + (kind || 'assistant') + (grouped ? ' sf-bubble--grouped' : '');
     while (li.childNodes.length > 1) { li.removeChild(li.lastChild); }
+  }
+
+  // "Aria is typing": shown in Aria's bubble the moment a question is sent (CSS keeps it still
+  // under prefers-reduced-motion)
+  function typing(li) {
+    var dots = el('p', 'sf-typing');
+    dots.appendChild(el('span', 'visually-hidden', 'Aria is typing'));
+    for (var i = 0; i < 3; i += 1) {
+      var dot = el('span', 'sf-typing__dot');
+      dot.setAttribute('aria-hidden', 'true');
+      dots.appendChild(dot);
+    }
+    li.appendChild(dots);
+    return dots;
   }
 
   function heading(li, eyebrow, title, subtitle) {
@@ -119,9 +164,16 @@
     parent.appendChild(p);
   }
 
-  // every spoken line is also shown as text ("Spoken reply", Figma script 2104:45)
+  // every spoken line is also shown as text ("Spoken reply", Figma script 2104:45) — but only in
+  // a voice conversation (replies read aloud, or the question came by voice); otherwise the line
+  // is kept for TTS and not rendered
   function spokenReply(li, text, speakNow) {
+    li.dataset.spoken = text;
     var box = li.querySelector('.ask-spoken');
+    if (!state.speakReplies && !state.voiceTurn) {
+      if (box) { box.remove(); }
+      return;
+    }
     if (!box) {
       box = el('div', 'ask-spoken');
       box.appendChild(el('p', 'ask-spoken__label', 'Spoken reply'));
@@ -135,6 +187,7 @@
   // --- busy / stop -----------------------------------------------------------------------
 
   function setBusy(busy, label) {
+    if (state.stale) { return; }
     send.disabled = busy;
     voiceButton.disabled = busy;
     stopButton.hidden = !busy;
@@ -221,6 +274,50 @@
 
   function urlFor(template, id) { return template.replace(/0\/$/, id + '/'); }
 
+  // --- identity (stale tab) ------------------------------------------------------------------
+
+  // X-Aria-Account: 'guest' or '<id>|<role>|<url-encoded username>' (chatbot/views.py identity())
+  function identityName(value) {
+    var parts = (value || '').split('|');
+    if (parts.length < 3) { return ''; }
+    try { return decodeURIComponent(parts[2]); } catch (e) { return parts[2]; }
+  }
+
+  // true when the response is for the identity this page was rendered for
+  function sameIdentity(response) {
+    var now = response.headers.get('X-Aria-Account');
+    if (now === null || now === data.identity) { return true; }
+    markStale(now);
+    return false;
+  }
+
+  function markStale(now) {
+    state.stale = true;
+    var name = identityName(now);
+    var notice = document.getElementById('ask-stale');
+    document.getElementById('ask-stale-text').textContent = name
+      ? 'You’re now signed in as ' + name + ' in another tab — reload to continue.'
+      : 'You signed out in another tab — reload to continue.';
+    notice.hidden = false;
+    send.disabled = true;
+    voiceButton.disabled = true;
+    stopButton.hidden = true;
+    send.textContent = 'Ask Aria';
+    setStatus('');
+    document.querySelectorAll('[data-ask]').forEach(function (chip) { chip.disabled = true; });
+    announce(document.getElementById('ask-stale-text').textContent);
+  }
+
+  // the answer came back for someone else: show nothing of it in this tab
+  function staleReply(li, question) {
+    resetBubble(li, 'refusal');
+    li.appendChild(el('p', 'sf-bubble__text', 'Not answered: the account signed in has changed. Reload the page to continue.'));
+    input.value = input.value || question;
+  }
+
+  var reloadButton = document.getElementById('ask-stale-reload');
+  if (reloadButton) { reloadButton.addEventListener('click', function () { window.location.reload(); }); }
+
   // --- consent (AI-09) ------------------------------------------------------------------------
 
   function setConsent(value) {
@@ -285,6 +382,7 @@
   // --- answers ------------------------------------------------------------------------------
 
   function priceText(p) {
+    if (p.price_label) { return p.price_label; }
     return p.on_sale ? 'Sale $' + p.price + ' ' + p.currency + ' (was $' + p.list_price + ')'
       : '$' + p.price + ' ' + p.currency;
   }
@@ -297,25 +395,45 @@
   function productList(products) {
     var list = el('ul', 'ask-products');
     list.setAttribute('aria-label', 'Products');
+    // one row per product: its sizes or compatibility verdict sit inside the row (task 13)
     products.forEach(function (p) {
-      var item = el('li', 'ask-product');
-      item.appendChild(link(p.name, p.url, 'ask-product__name'));
+      var item = el('li', 'ask-product' + (p.tone === 'warning' ? ' ask-product--warning' : ''));
+      item.appendChild(link(p.label || p.name, p.url, 'ask-product__name'));
       var meta = el('p', 'ask-product__meta');
       meta.appendChild(el('span', null, priceText(p)));
       meta.appendChild(stockBadge(p));
       item.appendChild(meta);
+      (p.detail || []).forEach(function (line) {
+        var detail = el('p', 'ask-product__detail', line);
+        if (p.tone === 'warning') { detail.insertBefore(el('span', 'ask-product__flag', 'Check: '), detail.firstChild); }
+        item.appendChild(detail);
+      });
       list.appendChild(item);
     });
     return list;
   }
 
-  function sources(li, titles) {
-    if (!titles || !titles.length) { return; }
-    li.appendChild(el('p', 'visually-hidden', 'Sources:'));
-    var list = el('ul', 'sf-sources');
-    list.setAttribute('aria-label', 'Cited sources');
-    titles.forEach(function (title) { list.appendChild(el('li', 'sf-source', 'Source · ' + title)); });
-    li.appendChild(list);
+  // one closed "Sources (N)" disclosure per answer; items are strings (catalogue answers) or
+  // {title, heading} (policy answers, already one per document from the server)
+  function sources(li, items) {
+    if (!items || !items.length) { return; }
+    var box = el('details', 'ask-sources');
+    box.appendChild(el('summary', null, 'Sources (' + items.length + ')'));
+    var list = el('ul', 'ask-sources__list');
+    items.forEach(function (item) {
+      var row = el('li');
+      if (typeof item === 'string') {
+        row.textContent = item;
+      } else {
+        row.appendChild(el('span', 'ask-sources__title', item.title));
+        if (item.heading && item.heading !== item.title) {
+          row.appendChild(el('span', 'ask-sources__heading', item.heading));
+        }
+      }
+      list.appendChild(row);
+    });
+    box.appendChild(list);
+    li.appendChild(box);
   }
 
   // manual size guide (2104:39): choose a size from the chart; no AI needed
@@ -367,7 +485,9 @@
   function copyText(answer) {
     var lines = [answer.title, answer.subtitle];
     answer.cards.forEach(function (c) { lines.push(c.heading + ': ' + c.lines.join(' ')); });
-    answer.products.forEach(function (p) { lines.push(p.name + ' · ' + priceText(p) + ' · ' + p.stock_label); });
+    answer.products.forEach(function (p) {
+      lines.push([p.label || p.name, priceText(p), p.stock_label].concat(p.detail || []).join(' · '));
+    });
     if (answer.note) { lines.push(answer.note); }
     return lines.filter(Boolean).join('\n');
   }
@@ -375,7 +495,8 @@
   function renderAnswer(li, answer, question, opts) {
     resetBubble(li, answer.kind === 'cant_check' || answer.kind === 'out_of_scope' ? 'refusal' : 'assistant');
     li.classList.add('ask-answer');
-    heading(li, answer.eyebrow, answer.title, answer.subtitle);
+    // no eyebrow ("Ask Aria · Answer"): the bubble's caption already says it is Aria
+    heading(li, null, answer.title, answer.subtitle);
     answer.cards.forEach(function (c) { li.appendChild(card(c.heading, c.lines, c.tone)); });
     if (answer.products.length) { li.appendChild(productList(answer.products)); }
     if (answer.size_guide) { sizeGuide(li, answer.size_guide, answer.kind === 'clarify'); }
@@ -393,11 +514,14 @@
         if (!send.disabled) { ask(choice.question); }
       }));
     });
-    if (answer.kind === 'answer' && answer.refine && !state.consent) {
+    // AI wording only when the shopper asks for it (task 13): never automatically
+    if (answer.kind === 'answer' && answer.refine && !(opts && opts.refined)) {
       var refine = button('Explain this answer with AI', 'btn btn-secondary', function () {
+        if (state.controller || state.stale) { return; }
         refine.remove();
+        if (state.consent) { ask(question, { reuse: li, refine: true }); return; }
         consentPanel(li, answer.size_guide ? 'size' : 'catalogue', function () {
-          ask(question, { reuse: li });
+          ask(question, { reuse: li, refine: true });
         }, function () {
           var chart = li.querySelector('details.ask-guide');
           if (chart) { chart.open = true; reveal(chart); }
@@ -406,14 +530,13 @@
         });
       });
       row.appendChild(refine);
-      li.appendChild(el('p', 'ask-note', 'AI wording is optional. Permission comes next, before anything is sent.'));
     }
     if (answer.kind === 'answer' && navigator.clipboard) {
       row.appendChild(button('Copy answer', 'btn btn-link', function () {
         navigator.clipboard.writeText(copyText(answer)).then(function () { setStatus('Answer copied.'); });
       }));
     }
-    if (answer.kind === 'cant_check' || answer.kind === 'out_of_scope' || answer.kind === 'sign_in') {
+    if (answer.kind === 'cant_check' || answer.kind === 'out_of_scope' || answer.kind === 'sign_in' || answer.human) {
       humanHelp(li);
     }
     if (!opts || !opts.deferSpeech) { spokenReply(li, answer.spoken); }
@@ -595,7 +718,7 @@
     if (!state.consent) {
       resetBubble(li, 'assistant');
       li.appendChild(el('p', 'sf-bubble__text', 'This is a policy question. Aria’s AI model writes policy answers from Aria’s documents.'));
-      consentPanel(li, 'policy', function () { ask(question, { reuse: li }); }, function () {
+      consentPanel(li, 'policy', function () { ask(question, { reuse: li, policy: true }); }, function () {
         resetBubble(li, 'assistant');
         li.appendChild(el('p', 'sf-bubble__text', 'Without the AI service I can’t answer policy questions. Our team can help.'));
         humanHelp(li);
@@ -605,12 +728,14 @@
       return Promise.resolve();
     }
     resetBubble(li, 'assistant');
-    var text = el('p', 'sf-bubble__text', 'Looking through Aria’s policies…');
+    var dots = typing(li);
+    var text = el('p', 'sf-bubble__text');
     li.appendChild(text);
     var cited = [], suggestions = [], started = false, finished = false;
 
     function fail(message, refused) {
-      li.className = 'sf-bubble sf-bubble--refusal';
+      resetBubble(li, 'refusal');
+      li.appendChild(text);
       text.textContent = message;
       if (suggestions.length) { showSuggestions(li, suggestions); }
       if (refused !== false) { humanHelp(li); }
@@ -622,7 +747,8 @@
       if (name === 'sources') {
         cited = payload.sources || [];
       } else if (name === 'token') {
-        if (!started) { text.textContent = ''; started = true; }
+        // tokens render as they arrive: the typing dots give way to the first one
+        if (!started) { dots.remove(); started = true; }
         text.textContent += payload.text || '';
       } else if (name === 'suggestions') {
         suggestions = payload.suggestions || [];
@@ -631,10 +757,9 @@
         if (payload.refused) {
           fail(text.textContent, true);
         } else {
-          sources(li, cited.map(function (s) { return s.heading ? s.title + ' · ' + s.heading : s.title; }));
-          li.appendChild(el('p', 'ask-note', 'Aria explains only. It hasn’t changed any order or refund.'));
+          sources(li, cited);
           spokenReply(li, 'Here’s what Aria’s policy says. The details are on screen.');
-          announce('Answer ready. ' + text.textContent);
+          announce('Answer ready.');
         }
       } else if (name === 'error') {
         finished = true;
@@ -643,6 +768,11 @@
     }
 
     return postJson(data.streamUrl, { message: question }, state.controller && state.controller.signal).then(function (response) {
+      if (!sameIdentity(response)) {
+        if (response.body) { response.body.cancel(); }
+        staleReply(li, question);
+        return;
+      }
       if (response.status === 409) { setConsent(false); return runPolicy(li, question); }
       if (response.status === 401 || response.status === 403) { fail('Your session has ended. Please sign in again.', false); return; }
       if (!response.ok || !response.body) {
@@ -658,57 +788,73 @@
   }
 
   function showSuggestions(li, suggestions) {
-    var usable = suggestions.filter(function (s) { return s && typeof s.title === 'string' && typeof s.question === 'string'; });
+    var usable = suggestions.filter(function (s) {
+      return s && typeof s.title === 'string' && s.title.trim() && typeof s.question === 'string';
+    }).slice(0, 3);
+    // the heading exists only together with at least one suggestion
     if (!usable.length) { return; }
-    li.appendChild(el('p', 'ask-note', 'Did you mean:'));
-    var list = el('ul', 'sf-sources');
-    list.setAttribute('aria-label', 'Suggested topics');
-    usable.slice(0, 3).forEach(function (s) {
+    var group = el('div', 'ask-suggest');
+    var headingId = 'ask-suggest-' + Math.random().toString(36).slice(2);
+    var title = el('p', 'ask-note', 'Did you mean:');
+    title.id = headingId;
+    group.appendChild(title);
+    var list = el('ul', 'ask-suggest__list');
+    list.setAttribute('aria-labelledby', headingId);
+    usable.forEach(function (s) {
       var item = el('li');
-      item.appendChild(button(s.title, 'btn btn-secondary btn-sm', function () { if (!send.disabled) { ask(s.question); } }));
+      // a policy-document title: ask the policy chatbot directly (it is not a catalogue question)
+      item.appendChild(button(s.title, 'btn btn-secondary btn-sm', function () {
+        if (!send.disabled) { ask(s.question, { policy: true }); }
+      }));
       list.appendChild(item);
     });
-    li.appendChild(list);
+    group.appendChild(list);
+    li.appendChild(group);
   }
 
   // --- ask --------------------------------------------------------------------------------------
 
+  // Aria's bubble shows a typing indicator at once; the live log holds its announcements until
+  // the answer is in (aria-busy), and focus stays where the shopper left it
   function waiting(li) {
     resetBubble(li, 'assistant');
-    heading(li, 'Ask Aria · Checking', 'Checking the catalogue', 'Stop any time · Esc');
-    var bar = el('div', 'ask-progress');
-    bar.setAttribute('role', 'progressbar');
-    bar.setAttribute('aria-label', 'Checking');
-    bar.appendChild(el('div', 'ask-progress__fill'));
-    li.appendChild(bar);
-    li.setAttribute('aria-busy', 'true');
+    typing(li);
+    conversation.setAttribute('aria-busy', 'true');
     spokenReply(li, 'Checking.');
-    announce('Checking the catalogue. Stop available.');
+    announce('Aria is checking. Stop available.');
   }
 
   function ask(question, opts) {
     opts = opts || {};
-    question = question.trim();
-    if (!question || state.controller) { return; }
+    question = (question || '').trim();
+    // one question at a time, never twice: Enter + click, a double click, or a voice confirm
+    // racing a typed send all land here; the second call is dropped
+    if (!question || state.controller || state.stale) { return; }
+    var now = Date.now();
+    if (!opts.reuse && question === state.lastSent.question && now - state.lastSent.at < DOUBLE_SEND_MS) { return; }
+    state.lastSent = { question: question, at: now };
+    if (!opts.reuse) { state.voiceTurn = Boolean(opts.byVoice); }
     capture.hidden = true;
     voice.cancelSpeech();
     if (!opts.reuse) {
-      var userLi = bubble('user', 'You');
+      var userLi = bubble('user');
       userLi.appendChild(el('p', 'sf-bubble__text', question));
     }
-    var li = opts.reuse || bubble('assistant', 'Aria · AI assistant');
+    // exactly one Aria bubble per question: every later step (policy hand-off, consent, AI
+    // wording, retry) reuses it
+    var li = opts.reuse || bubble('assistant');
     input.value = '';
     waiting(li);
     state.controller = new AbortController();
     setBusy(true);
-    var refine = state.consent;
+    var refine = Boolean(opts.refine);
     var answer = null, policy = false, worded = false, consentAsked = false;
 
     function onEvent(name, payload) {
       if (name === 'facts') {
         answer = payload.answer;
         if (answer.kind === 'policy') { policy = true; return; }
-        renderAnswer(li, answer, question, { deferSpeech: refine && answer.refine });
+        renderAnswer(li, answer, question, { deferSpeech: refine && answer.refine, refined: refine });
       } else if (name === 'phrasing') {
         // the model's wording is only ever this labelled card; the headline and the spoken
         // line stay the deterministic answer (a checked model line can still be wrong)
@@ -723,58 +869,71 @@
       if (name === 'phrasing' || name === 'phrasing_unavailable') { worded = true; }
     }
 
-    // every AI-wording request ends with a visible outcome, even if the stream ended without one
+    // asked-for AI wording always ends with a visible outcome: here, one muted line
     function wordingUnavailable(reason) {
       var why = {
-        unchecked: 'The AI wording didn’t match the catalogue facts, so it isn’t shown.',
-        timeout: 'The AI took too long, so Aria stopped waiting.',
-        busy: 'Aria is still wording your previous answer, so this one wasn’t sent to the AI.'
-      }[reason] || 'Aria’s AI service isn’t responding.';
-      li.insertBefore(card('AI wording unavailable — the answer above is from Aria’s catalogue',
-        [why + ' The facts above come straight from the catalogue.'], 'warning'),
-      li.querySelector('.ask-actions'));
+        unchecked: 'it didn’t match the catalogue facts.',
+        timeout: 'the AI took too long.',
+        busy: 'your previous answer is still being worded.'
+      }[reason] || 'the AI service isn’t responding.';
+      li.insertBefore(el('p', 'ask-note', 'AI wording unavailable: ' + why + ' The answer above is from Aria’s catalogue.'),
+        li.querySelector('.ask-actions'));
       announce('AI wording unavailable. The answer above is from Aria’s catalogue.');
     }
 
-    postJson(data.assistUrl, { message: question, product_id: state.productId, refine: refine },
-      state.controller.signal).then(function (response) {
-      if (response.status === 429 || response.status === 400) {
-        return response.json().catch(function () { return {}; }).then(function (body) {
-          plainError(li, body.error || MSG_UNAVAILABLE);
-          input.value = question;
+    function viaAssistant() {
+      return postJson(data.assistUrl, { message: question, product_id: state.productId, refine: refine },
+        state.controller.signal).then(function (response) {
+        if (!sameIdentity(response)) {
+          if (response.body) { response.body.cancel(); }
+          staleReply(li, question);
+          return;
+        }
+        if (response.status === 429 || response.status === 400) {
+          return response.json().catch(function () { return {}; }).then(function (body) {
+            plainError(li, body.error || MSG_UNAVAILABLE);
+            input.value = question;
+          });
+        }
+        if (!response.ok || !response.body) { modelDown(li, question); return; }
+        return readEvents(response, onEvent).then(function () {
+          if (!answer) { modelDown(li, question); return; }
+          if (policy) {
+            if (!state.signedIn) { modelDown(li, question); return; }
+            return runPolicy(li, question);
+          }
+          if (refine && answer.refine) {
+            if (!worded && !consentAsked) { wordingUnavailable('unavailable'); }
+            spokenReply(li, answer.spoken);
+          }
         });
-      }
-      if (!response.ok || !response.body) { modelDown(li, question); return; }
-      return readEvents(response, onEvent).then(function () {
-        if (!answer) { modelDown(li, question); return; }
-        if (policy) {
-          if (!state.signedIn) { modelDown(li, question); return; }
-          return runPolicy(li, question);
-        }
-        if (refine && answer.refine) {
-          if (!worded && !consentAsked) { wordingUnavailable('unavailable'); }
-          spokenReply(li, answer.spoken);
-        }
       });
-    }).catch(function (error) {
+    }
+
+    // "Did you mean" titles and policy consent retries go straight to the policy chatbot
+    (opts.policy && state.signedIn ? runPolicy(li, question) : viaAssistant()).catch(function (error) {
       if (error && error.name === 'AbortError') { stopped(li, question); } else { modelDown(li, question); }
     }).then(function () {
-      li.removeAttribute('aria-busy');
+      conversation.removeAttribute('aria-busy');
       state.controller = null;
       setBusy(false);
     });
   }
 
+  function submitDraft() {
+    if (!send.disabled) { ask(input.value); }
+  }
+
   form.addEventListener('submit', function (event) {
     event.preventDefault();
-    if (!send.disabled) { ask(input.value); }
+    submitDraft();
   });
 
   // Enter sends, Shift+Enter adds a new line
   input.addEventListener('keydown', function (event) {
     if (event.key === 'Enter' && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      if (!send.disabled) { ask(input.value); }
+      if (!event.repeat) { submitDraft(); }
     }
   });
 
@@ -821,7 +980,7 @@
     document.getElementById('ask-capture-yes').focus();
   }
 
-  document.getElementById('ask-capture-yes').addEventListener('click', function () { ask(input.value); });
+  document.getElementById('ask-capture-yes').addEventListener('click', function () { ask(input.value, { byVoice: true }); });
   document.getElementById('ask-capture-edit').addEventListener('click', function () {
     capture.hidden = true;
     input.focus();

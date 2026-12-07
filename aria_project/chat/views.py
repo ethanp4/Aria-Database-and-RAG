@@ -14,7 +14,8 @@ from django.shortcuts import render
 from django.views.decorators.http import require_GET
 
 from chatbot import consent
-from chatbot.views import MAX_QUESTION_LENGTH
+from accounts.permissions import current_account
+from chatbot.views import MAX_QUESTION_LENGTH, identity
 from products.models import Product
 
 FIT_PROMPT = 'Which wetsuit fits '
@@ -38,4 +39,6 @@ def ask_view(request):
         'prefill': prefill,
         'ai_consent': consent.has_consent(request),
         'ai_provider': consent.provider_info(),
+        # the page compares this with X-Aria-Account on every answer (stale-tab check)
+        'aria_identity': identity(current_account(request)),
     })
