@@ -25,7 +25,7 @@ from products.models import Category, Product, Promotion
 from products.services import PricingError, SaleAlreadyOver, SaleInput, StalePrice, create_sale, end_sale, set_price
 from refunds.models import Refund
 
-from . import business, pricing, workload
+from . import business, pricing, rollups, workload
 from .filters import COMPARES, COUNTRIES, PERIODS, Filters
 from .forms import SaleForm, SetPriceForm
 
@@ -72,7 +72,11 @@ def tab_data(tab, f):
     f.comparison_missing from it so the labels match the cached figures."""
     def build():
         business.apply_comparison_coverage(f)
-        return {**TAB_INFO[tab][2](f), 'comparison_missing': f.comparison_missing}
+        data = {**TAB_INFO[tab][2](f), 'comparison_missing': f.comparison_missing}
+        if tab == 'operations':
+            # the pipeline's status snapshot: how many days are live and when it was refreshed
+            data.update(status_live_days=rollups.STATUS_LIVE_DAYS, status_refreshed_at=rollups.refreshed_at())
+        return data
     extra = str(cache.get(PRICING_GENERATION_KEY, 0)) if tab == 'pricing' else ''
     data = cached(f.cache_key(tab, extra), build, settings.ANALYTICS_CACHE_SECONDS)
     f.comparison_missing = data.get('comparison_missing', False)

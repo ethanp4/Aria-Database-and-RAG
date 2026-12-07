@@ -83,6 +83,15 @@ def coverage(f=None):
     return result
 
 
+def refreshed_at():
+    """When the rollups were last refreshed, or None (disabled or never built). The Operations
+    tab shows it next to the status snapshot, so a stopped nightly job is visible."""
+    if not getattr(settings, 'ARIA_ANALYTICS_ROLLUPS', True):
+        return None
+    state = RollupState.objects.filter(key=STATE_KEY).values('first_day', 'refreshed_at').first()
+    return state['refreshed_at'] if state and state['first_day'] else None
+
+
 def split(start, end, covered):
     """Whole days of [start, end) inside the covered range come from the rollups; the rest
     (a partial first day, today, days outside the coverage) from the raw tables."""

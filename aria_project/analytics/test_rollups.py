@@ -356,6 +356,31 @@ class RollupEqualsRawTests(RollupFixture):
         self.assertEqual(raw, rolled)
 
 
+class OperationsSnapshotLabelTests(RollupFixture):
+    """B-M5 / C-M3: the pipeline caption says how many days are live (rollups.STATUS_LIVE_DAYS)
+    and when the status snapshot was last refreshed, so a stopped nightly job is visible."""
+
+    def page(self):
+        from django.core.cache import cache
+        from orders.tests.test_views import login
+        cache.clear()
+        admin = Account.objects.create(username='snap-admin', password_hash='x', account_type='admin')
+        login(self.client, admin)
+        return self.client.get('/analytics/operations/')
+
+    def test_caption_names_the_live_days_and_the_last_refresh(self):
+        call_command('refresh_analytics_rollups', '--rebuild', '--no-warm', verbosity=0)
+        refreshed = RollupState.objects.get().refreshed_at
+        page = self.page()
+        self.assertContains(page, f'orders placed over {rollups.STATUS_LIVE_DAYS} days ago as of the last refresh')
+        self.assertContains(page, timezone.localtime(refreshed).strftime('%b %-d'))
+
+    def test_never_refreshed_says_everything_is_live(self):
+        RollupState.objects.all().delete()
+        page = self.page()
+        self.assertContains(page, 'all counted live (no daily refresh yet)')
+
+
 class WarmTabsTests(RollupFixture):
     """C-I4: the daily rollup job leaves every admin tab's default view in the cache."""
 
