@@ -90,7 +90,7 @@ _POLICY = re.compile(
 
 # words that make a sizing-looking question a service request ("wrong size, I'm 178 cm, can I exchange it?")
 _POLICY_ACTION = re.compile(
-    r'(?:cancel\w*|refund\w*|exchang\w*|return(?:s|ed|ing)?|damaged|defective|faulty|broken)', re.I)
+    r'\b(?:cancel\w*|refund\w*|exchang\w*|return(?:s|ed|ing)?|damaged|defective|faulty|broken)\b', re.I)
 
 _NUM = r'(\d{1,3}(?:\.\d{1,2})?)'
 _CM = re.compile(_NUM + r'\s*cm\b', re.I)
