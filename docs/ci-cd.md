@@ -24,7 +24,9 @@ The four jobs run in parallel. A newer push to the same branch or PR cancels the
   migration. Migrations are the only way the schema changes (see CLAUDE.md), so a missing one
   is a build failure.
 - `coverage run ... manage.py test --noinput` with branch coverage, measuring app code only
-  (migrations, tests (`tests.py`, `tests/`, `test_*.py`) and `manage.py` are omitted).
+  (migrations, test modules (`tests.py`, `tests/`, and the `test_*.py` files in `analytics/`, `core/`,
+  `products/`, `refunds/`) and `manage.py` are omitted). `payments/test_cards.py` is production code (the
+  test-card list used by the cart) and is measured.
 - The coverage report is printed in the log and uploaded as the `coverage-report` artifact
   (HTML + `coverage.xml`, kept 14 days), even when tests fail.
 - No coverage threshold is enforced yet (currently about 95%). See open decisions.
@@ -40,7 +42,10 @@ relies on the same behaviour). Keep the BOM if you edit the file.
 | `bandit` full report (`--exit-zero`) | no | Every finding, including low severity, is visible in the log. The accepted low-severity hits are listed below. |
 | `bandit -ll -ii` (medium+ severity **and** medium+ confidence) | **yes** | Medium/high findings in a payments app are worth stopping for; low ones are mostly noise and would train people to ignore red builds. |
 
-Bandit scans `aria_project/` and skips tests (`tests/`, `tests.py`, `test_*.py`) and migrations. If a
+Bandit scans `aria_project/` and skips test modules (`tests/`, `tests.py`, and the `test_*.py` files in `analytics/`, `core/`, `products/`,
+`refunds/`) and migrations. The exclude deliberately does not use a bare `*/test_*.py`, which would also skip
+`payments/test_cards.py`: that is production code (imported by `cart/forms.py` and `cart/views.py`) and is
+scanned. A new `test_*.py` in another app is therefore scanned until added to the exclude. If a
 medium+ finding is a genuine false positive, silence that one line with `# nosec BXXX` and a reason
 (on the line above, so bandit does not read the reason as test ids), not by loosening the threshold.
 
@@ -82,11 +87,11 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/repo" -w /repo \
     pip install -q --root-user-action=ignore -r requirements.txt -r requirements-dev.txt &&
     ruff check . &&
     pip-audit -r requirements.txt --strict &&
-    bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py,*/test_*.py" -ll -ii -q &&
+    bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py,*/analytics/test_*.py,*/core/test_*.py,*/products/test_*.py,*/refunds/test_*.py" -ll -ii -q &&
     cd aria_project &&
     python manage.py check &&
     python manage.py makemigrations --check --dry-run &&
-    coverage run --branch --source=. --omit="*/migrations/*,*/tests/*,*/tests.py,*/test_*.py,manage.py" manage.py test --noinput &&
+    coverage run --branch --source=. --omit="*/migrations/*,*/tests/*,*/tests.py,*/analytics/test_*.py,*/core/test_*.py,*/products/test_*.py,*/refunds/test_*.py,manage.py" manage.py test --noinput &&
     coverage report --skip-covered'
 ```
 

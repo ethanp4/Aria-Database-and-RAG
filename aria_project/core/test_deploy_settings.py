@@ -75,6 +75,7 @@ class DeploySettingsTests(SimpleTestCase):
             with self.subTest(hosts=hosts):
                 result = run(['manage.py', 'check'], **dict(dev, DJANGO_ALLOWED_HOSTS=hosts))
                 self.assertEqual(result.returncode, 0, result.stderr)
+        # nosec B104: a test input that the settings must reject, not a bind address
         for hosts in ('aria.example.com', 'localhost,demo.example.com', '*', '0.0.0.0'):
             with self.subTest(hosts=hosts):
                 result = run(['manage.py', 'check'], **dict(dev, DJANGO_ALLOWED_HOSTS=hosts))
