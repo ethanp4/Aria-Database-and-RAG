@@ -281,7 +281,8 @@ def customers(f):
         params.extend(p)
     with connection.cursor() as cursor:
         cursor.execute(
-            'SELECT COUNT(*), COUNT(*) FILTER (WHERE s.n >= 2), COUNT(*) FILTER (WHERE s.joined >= %s) '
+            # bandit B608 false positive: the inserted SQL is Django-compiled querysets; values are bound
+            'SELECT COUNT(*), COUNT(*) FILTER (WHERE s.n >= 2), COUNT(*) FILTER (WHERE s.joined >= %s) '  # nosec B608
             'FROM (SELECT u.account_id, SUM(u.n) AS n, MIN(u.joined) AS joined '
             f'FROM ({" UNION ALL ".join(sqls)}) u GROUP BY u.account_id) s',
             [cur.start, *params])

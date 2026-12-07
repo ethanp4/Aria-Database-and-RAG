@@ -37,12 +37,27 @@ relies on the same behaviour). Keep the BOM if you edit the file.
 | Check | Fails the build? | Why |
 |---|---|---|
 | `pip-audit -r requirements.txt --strict` | **yes** | A known CVE in a pinned runtime package has a clear fix (bump the pin). `--strict` also fails if a package can't be audited, so nothing is skipped silently. |
-| `bandit` full report (`--exit-zero`) | no | Every finding, including low severity, is visible in the log. Today the only hits are two low-severity B105 "hardcoded password" false positives: the `FakeGateway` test tokens `tok_decline` / `tok_timeout_authorize` in `payments/gateway.py`. |
+| `bandit` full report (`--exit-zero`) | no | Every finding, including low severity, is visible in the log. The accepted low-severity hits are listed below. |
 | `bandit -ll -ii` (medium+ severity **and** medium+ confidence) | **yes** | Medium/high findings in a payments app are worth stopping for; low ones are mostly noise and would train people to ignore red builds. |
 
-Bandit scans `aria_project/` and skips tests and migrations. If a medium+ finding is a
-genuine false positive, silence that one line with `# nosec BXXX` and a reason, not by
-loosening the threshold.
+Bandit scans `aria_project/` and skips tests (`tests/`, `tests.py`, `test_*.py`) and migrations. If a
+medium+ finding is a genuine false positive, silence that one line with `# nosec BXXX` and a reason
+(on the line above, so bandit does not read the reason as test ids), not by loosening the threshold.
+
+Accepted findings (verification sweep, 2026-12-07; pip-audit 2.9.0 found no known vulnerabilities in
+the pinned requirements nor in the 53 packages actually installed in the app image):
+
+| Finding | Where | Why accepted |
+|---|---|---|
+| B608 SQL string building (medium, silenced) | `analytics/queries.py` `customers()`, `analytics/rollups.py` `_insert_customers()`, `seed_business` `_reset()` | The interpolated parts are Django-compiled querysets (values stay bound parameters) or a model's own quoted table name; no request input reaches them. |
+| B105 hardcoded password (low) | `payments/gateway.py` `tok_decline`, `tok_timeout_authorize` | FakeGateway test-card tokens, not secrets. |
+| B105 hardcoded password (low) | `aria/settings.py` development `SECRET_KEY` | Used only with `DJANGO_DEBUG=true` and local-only `ALLOWED_HOSTS`; production refuses to start without `DJANGO_SECRET_KEY`. |
+| B105 hardcoded password (low) | `core/health.py` `TOKEN_HEADER` | The name of the request header, not a token. |
+| B311 `random` (low) | `core/seed/generate.py` | Seeded, reproducible synthetic data, not security use. |
+
+Test files used to be scanned when named `test_*.py` (the old exclude only matched `tests/` and
+`tests.py`): a `'0.0.0.0'` host string in `core/test_deploy_settings.py` (B104) and the three B608
+lines above made the blocking step fail before this sweep.
 
 pip-audit needs network access to the PyPI/OSV vulnerability databases; a rare outage there
 can fail the job. Re-run it rather than disabling it.
@@ -67,7 +82,7 @@ MSYS_NO_PATHCONV=1 docker run --rm -v "$(pwd -W):/repo" -w /repo \
     pip install -q --root-user-action=ignore -r requirements.txt -r requirements-dev.txt &&
     ruff check . &&
     pip-audit -r requirements.txt --strict &&
-    bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py" -ll -ii -q &&
+    bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py,*/test_*.py" -ll -ii -q &&
     cd aria_project &&
     python manage.py check &&
     python manage.py makemigrations --check --dry-run &&

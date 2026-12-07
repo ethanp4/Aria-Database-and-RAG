@@ -137,9 +137,9 @@ jobs:
         run: pip-audit -r requirements.txt --strict
       - name: bandit (all findings, report only)
         # shows every finding, including low-severity ones, without failing the build
-        run: bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py" --exit-zero
+        run: bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py,*/test_*.py" --exit-zero
       - name: bandit (medium+ severity and confidence, blocking)
-        run: bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py" -ll -ii -q
+        run: bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py,*/test_*.py" -ll -ii -q
 
   docker:
     name: Docker build

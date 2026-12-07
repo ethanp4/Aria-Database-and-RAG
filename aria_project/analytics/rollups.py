@@ -216,7 +216,8 @@ def _insert_customers(first, last):
     sql, params = qs.query.sql_with_params()
     table = DailyCustomerRollup._meta.db_table
     with connection.cursor() as cursor:
-        cursor.execute(f'INSERT INTO {table} (day, ship_country, account_id, orders, joined) '
+        # bandit B608 false positive: table is the model's own name, sql a Django-compiled queryset
+        cursor.execute(f'INSERT INTO {table} (day, ship_country, account_id, orders, joined) '  # nosec B608
                        f'SELECT s.day, s.ship_country, s.account_id, s.n, s.joined FROM ({sql}) s', params)
         return cursor.rowcount
 
