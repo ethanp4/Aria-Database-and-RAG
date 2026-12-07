@@ -138,8 +138,8 @@ env vars), never in the image or the repo:
 | `ARIA_AZURE_OPENAI_DEPLOYMENT` | no | the deployment name in Azure AI Foundry; default `aria-chat` |
 | `ARIA_AZURE_OPENAI_API_VERSION` | no | default `2024-10-21`, the latest GA dated data-plane inference version on Microsoft Learn (checked 2026-12-07; chatbot/providers.py cites the page) |
 | `ARIA_AZURE_OPENAI_MODEL` | no | the model behind the deployment, shown to visitors before they consent; default `gpt-4.1-mini`. Change it if you redeploy another model |
-| `ARIA_AZURE_OPENAI_TIMEOUT` | no | seconds one socket operation may wait; default `60` (never more than what is left of the deadline) |
-| `ARIA_AZURE_OPENAI_DEADLINE_SECONDS` | no | wall-clock limit for one whole Azure answer (retries and streaming included); default `90`. Must be below `ARIA_CHAT_STREAM_LOCK_SECONDS`, or the app stops at startup |
+| `ARIA_AZURE_OPENAI_TIMEOUT` | no | seconds one socket operation may wait; default `60`. It is clamped to what is left of the deadline when the request opens, but a single read that starts near the deadline can still wait up to this long past it, so `ARIA_AZURE_OPENAI_DEADLINE_SECONDS` + this must stay below `ARIA_CHAT_STREAM_LOCK_SECONDS` (checked at startup) |
+| `ARIA_AZURE_OPENAI_DEADLINE_SECONDS` | no | wall-clock limit for one whole Azure answer (retries and streaming included), checked before every read; default `90`. Deadline + `ARIA_AZURE_OPENAI_TIMEOUT` must be below `ARIA_CHAT_STREAM_LOCK_SECONDS` (90 + 60 < 180), or the app stops at startup |
 | `ARIA_ALLOW_FAKE_GATEWAY` | no | `true` **only for a demo deployment** (see below) |
 | `ARIA_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | no | `smtp` and the relay's settings. The default `console` only logs emails, and `check --deploy` reports it (mail.E001) |
 | `WEB_CONCURRENCY`, `GUNICORN_THREADS` | no | processes × threads; default 2 × 4. Each process holds the embedding model (~100–200 MB RAM). Keep processes at about the container's vCPU count (docs/performance-and-scale.md) |
@@ -539,8 +539,10 @@ request was sent is not retried, because Azure may already be generating (and bi
 a `Retry-After` over 4 seconds fails at once instead of holding the worker. Redirects are never
 followed (urllib would re-send the `api-key` header to the new host). The whole answer, retries and
 streaming included, must finish within `ARIA_AZURE_OPENAI_DEADLINE_SECONDS` (default 90 s, wall
-clock), which must stay below `ARIA_CHAT_STREAM_LOCK_SECONDS` (180): a stalled or trickling stream
-frees its gunicorn thread and the account's stream lock in time. Every failure becomes the normal
+clock), checked before every read; one read that starts just before it can still wait up to
+`ARIA_AZURE_OPENAI_TIMEOUT` (60 s), so deadline + timeout must stay below
+`ARIA_CHAT_STREAM_LOCK_SECONDS` (180) and a stalled or trickling stream frees its gunicorn thread and
+the account's stream lock in time. Every failure becomes the normal
 "could not complete the response" message; an answer whose finish reason already arrived is kept
 even if the connection drops before the closing `[DONE]`. A `content_filter` stop from Azure's
 content filter is treated as a failure too: the page replaces any text already shown with that

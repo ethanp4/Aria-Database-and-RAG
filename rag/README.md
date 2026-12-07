@@ -143,7 +143,7 @@ Caveats: the threshold and weights were tuned on the same 70 questions (the held
 | `ARIA_AZURE_OPENAI_API_VERSION` | dated api-version | `2024-10-21` (latest GA, checked 2026-12-07) | same |
 | `ARIA_AZURE_OPENAI_MODEL` | the deployment's model, shown before consent | `gpt-4.1-mini` | same |
 | `ARIA_AZURE_OPENAI_TIMEOUT` | seconds one socket operation may wait | `60` | same |
-| `ARIA_AZURE_OPENAI_DEADLINE_SECONDS` | wall clock for one whole answer; below `ARIA_CHAT_STREAM_LOCK_SECONDS` | `90` | same |
+| `ARIA_AZURE_OPENAI_DEADLINE_SECONDS` | wall clock for one whole answer, checked before every read (one read can still wait up to `ARIA_AZURE_OPENAI_TIMEOUT` past it); deadline + timeout must be below `ARIA_CHAT_STREAM_LOCK_SECONDS` | `90` | same |
 | `ARIA_AZURE_OPENAI_API_KEY` | secret | empty | set in the host's secret store |
 
 - **Claude (production chat):** streams with the official `anthropic` SDK. It uses the small, cheap Haiku model at `effort: low` with a bounded `max_tokens`. The stable instructions block of the system prompt is marked for prompt caching, and the per-question excerpts follow it. Current Claude models reject sampling parameters, so no `temperature` is sent; the prompt keeps answers grounded instead. The key is read from the `ANTHROPIC_API_KEY` environment variable only. Never put it in the repo; `.env` is git-ignored.

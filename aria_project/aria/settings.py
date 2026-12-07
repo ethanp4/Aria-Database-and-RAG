@@ -292,8 +292,8 @@ ARIA_AZURE_OPENAI_API_VERSION = env('ARIA_AZURE_OPENAI_API_VERSION', default='20
 # the model behind the deployment, named to visitors before they consent (chatbot/consent.py)
 ARIA_AZURE_OPENAI_MODEL = env('ARIA_AZURE_OPENAI_MODEL', default='gpt-4.1-mini')
 ARIA_AZURE_OPENAI_TIMEOUT = env.float('ARIA_AZURE_OPENAI_TIMEOUT', default=60.0)  # seconds per socket wait
-# wall clock for one whole Azure answer (retries, waits, streaming); must stay below
-# ARIA_CHAT_STREAM_LOCK_SECONDS, checked at startup (chatbot/apps.py)
+# wall clock for one whole Azure answer (retries, waits, streaming); deadline + TIMEOUT (one read
+# can wait a full timeout past it) must stay below ARIA_CHAT_STREAM_LOCK_SECONDS, checked at startup
 ARIA_AZURE_OPENAI_DEADLINE_SECONDS = env.float('ARIA_AZURE_OPENAI_DEADLINE_SECONDS', default=90.0)
 # Ask Aria's optional AI wording of a catalogue answer gives up after this many seconds (wall clock)
 ARIA_PHRASING_TIMEOUT = env.float('ARIA_PHRASING_TIMEOUT', default=20.0)

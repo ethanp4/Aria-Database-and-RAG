@@ -531,6 +531,18 @@ class AzureDeadlineTests(SimpleTestCase):
                 ImproperlyConfigured, 'ARIA_AZURE_OPENAI_DEADLINE_SECONDS'):
             check_azure_config()
 
+    @override_settings(ARIA_AZURE_OPENAI_DEADLINE_SECONDS=130.0, ARIA_AZURE_OPENAI_TIMEOUT=60.0)
+    def test_deadline_plus_one_read_timeout_must_stay_below_the_stream_lock(self):
+        # a read that starts just before the deadline can wait one full timeout: 130 + 60 >= 180
+        with mock.patch.dict('os.environ', KEY_ENV), self.assertRaisesMessage(
+                ImproperlyConfigured, 'ARIA_AZURE_OPENAI_TIMEOUT must stay below'):
+            check_azure_config()
+
+    @override_settings(ARIA_AZURE_OPENAI_DEADLINE_SECONDS=90.0, ARIA_AZURE_OPENAI_TIMEOUT=60.0)
+    def test_the_defaults_fit_under_the_stream_lock(self):
+        with mock.patch.dict('os.environ', KEY_ENV):
+            check_azure_config()  # 90 + 60 < 180
+
 
 @override_settings(**AZURE)
 class AzureRetryPhaseTests(SimpleTestCase):

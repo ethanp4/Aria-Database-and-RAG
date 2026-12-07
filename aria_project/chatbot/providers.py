@@ -294,10 +294,15 @@ def _azure_config_errors():
         errors.append('ARIA_AZURE_OPENAI_DEPLOYMENT must be a deployment name (letters, digits, . _ -)')
     if not _AZURE_API_VERSION.fullmatch(_azure_api_version()):
         errors.append('ARIA_AZURE_OPENAI_API_VERSION must look like 2024-10-21')
-    deadline = settings.ARIA_AZURE_OPENAI_DEADLINE_SECONDS
+    deadline, timeout = settings.ARIA_AZURE_OPENAI_DEADLINE_SECONDS, settings.ARIA_AZURE_OPENAI_TIMEOUT
     if not 0 < deadline < settings.ARIA_CHAT_STREAM_LOCK_SECONDS:
         errors.append('ARIA_AZURE_OPENAI_DEADLINE_SECONDS must be above 0 and below '
                       'ARIA_CHAT_STREAM_LOCK_SECONDS (the one-stream-per-account lock)')
+    # the socket timeout is set once, when the request opens: a read that starts just before the
+    # deadline can still wait one full timeout, so the worst case is deadline + timeout
+    elif not 0 < timeout or deadline + timeout >= settings.ARIA_CHAT_STREAM_LOCK_SECONDS:
+        errors.append('ARIA_AZURE_OPENAI_DEADLINE_SECONDS + ARIA_AZURE_OPENAI_TIMEOUT must stay below '
+                      'ARIA_CHAT_STREAM_LOCK_SECONDS (a read can wait one timeout past the deadline)')
     if not os.environ.get(AZURE_KEY_ENV, '').strip():
         errors.append(f'{AZURE_KEY_ENV} is not set')
     return errors
