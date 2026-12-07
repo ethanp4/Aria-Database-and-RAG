@@ -74,6 +74,8 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   `create_default_accounts`; full business scenario: `seed_business` (`docs/seed-data.md`)
 - RAG index: `python rag/ingest_documents.py` (repo root); retrieval eval: `python manage.py rag_eval`
   (`rag/README.md`)
+- Analytics rollups: `python manage.py refresh_analytics_rollups` (daily job; `docs/deploy.md`)
+- Unlock a sign-in lockout: `python manage.py clear_login_limits --username <u>` (or `--ip`, `--all`)
 - Deploy: `docs/deploy.md` (Neon, Azure Container Apps / Render, release steps)
 - Lint (repo root): `ruff check .` (config `ruff.toml`; dev tools in `requirements-dev.txt`).
   No formatter enforced. CI (`.github/workflows/ci.yml`) runs lint, tests with coverage,
