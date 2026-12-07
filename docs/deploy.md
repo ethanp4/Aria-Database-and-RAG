@@ -236,6 +236,7 @@ python manage.py refresh_analytics_rollups
   | When | Command | Why |
   |---|---|---|
   | daily, after midnight site time | `python manage.py refresh_analytics_rollups` | analytics rollups + warm tab caches (below) |
+  | every 15 minutes | `python manage.py sweep_pending_payments --older-than 30m` | closes orders stuck in `PENDING_PAYMENT` (a crash or lost request mid-checkout): voids any authorization it finds, marks the order `PAYMENT_FAILED` and writes an `order_events` row. Never touches confirmed orders, skips rows a running checkout holds, idempotent (`orders/sweep.py`). A void the gateway does not confirm leaves the payment `VOID_FAILED` on the admin **Payment follow-ups** page (`/staff/payments/follow-ups/`). `--dry-run` lists without changing anything |
   | daily | `python manage.py clearsessions` | Django never deletes expired sessions by itself; the `django_session` table grows with every visitor |
   | hourly | `python manage.py shell -c "from django.db import connection; from django.utils import timezone; connection.cursor().execute('DELETE FROM aria_cache WHERE expires < %s', [timezone.now()])"` | optional: `DatabaseCache` deletes an expired row only when that key is read again or when a write finds the table over `MAX_ENTRIES` (it then removes expired rows first, and a third of the live ones if still over). Rate-limit buckets are never read again once their window has passed, so they pile up until a cull; this removes them early. Keys with no timeout (sign-in generations) never expire and stay |
 

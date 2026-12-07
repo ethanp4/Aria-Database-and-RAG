@@ -174,3 +174,49 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f'{self.quantity} x {self.product_id} on order {self.order_id}'
+
+
+class AppendOnlyError(Exception):
+    pass
+
+
+# append-only audit of order changes made outside the checkout itself (the pending-payment sweep,
+# void failures and admin follow-ups). The database rejects UPDATE and DELETE too (trigger in
+# orders migration 0008). actor is null for system jobs.
+class OrderEvent(models.Model):
+    class Action(models.TextChoices):
+        PAYMENT_SWEPT = 'payment_swept', 'Stuck payment closed'
+        VOID_FAILED = 'void_failed', 'Authorization release failed'
+        VOID_RETRIED = 'void_retried', 'Authorization released'
+
+    event_id = models.BigAutoField(primary_key=True)
+    order = models.ForeignKey(Order, on_delete=models.RESTRICT, related_name='events')
+    actor = models.ForeignKey(
+        'accounts.Account', on_delete=models.RESTRICT, null=True, blank=True, related_name='+',
+    )
+    action = models.CharField(max_length=20, choices=Action.choices)
+    from_status = models.CharField(max_length=20, blank=True, default='')
+    to_status = models.CharField(max_length=20)
+    note = models.TextField(blank=True, default='')
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'order_events'
+        indexes = [models.Index(fields=['order', 'at'], name='idx_order_events_order_at')]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(action__in=['payment_swept', 'void_failed', 'void_retried']),
+                name='order_event_action_valid',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.action} on order {self.order_id}'
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise AppendOnlyError('Order events cannot be changed.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise AppendOnlyError('Order events cannot be deleted.')

@@ -5,7 +5,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from django.db import transaction
 from django.utils import timezone
 
-from orders.models import Order, OrderItem
+from orders.models import Order, OrderEvent, OrderItem
 from orders.pricing import SHIPPING_METHODS, UnsupportedTaxRegion, current_prices, quote
 from payments.gateway import GatewayTimeout, get_gateway
 from payments.models import Payment
@@ -81,6 +81,11 @@ class _CaptureFailed(Exception):
     pass
 
 
+# the order left PENDING_PAYMENT while this checkout was still running (closed by the sweep)
+class _NoLongerPending(Exception):
+    pass
+
+
 def _address_fields(prefix, a):
     return {
         f'{prefix}_line1': a.line1, f'{prefix}_line2': a.line2 or None, f'{prefix}_city': a.city,
@@ -144,27 +149,41 @@ def _set_payment_status(payment, status):
     payment.save(update_fields=['status'])
 
 
-# a failed void never changes the outcome; the authorization expires at the gateway
-def _void(gateway, order, ref):
+# True only when the gateway confirmed the release. A failed void never changes the order
+# outcome; the payment is recorded as VOID_FAILED for admin follow-up (payments/views.py)
+def void_authorization(gateway, order_id, ref):
     try:
         result = gateway.void(ref)
     except GatewayTimeout:
-        logger.error('void timed out: order=%s ref=%s', order.pk, ref)
-        return
+        logger.error('void timed out: order=%s ref=%s', order_id, ref)
+        return False
     except Exception:
         # no traceback: gateway exceptions may carry request details
-        logger.error('void raised: order=%s ref=%s', order.pk, ref)
-        return
+        logger.error('void raised: order=%s ref=%s', order_id, ref)
+        return False
     if not result.ok:
-        logger.error('void failed: order=%s ref=%s', order.pk, ref)
+        logger.error('void failed: order=%s ref=%s', order_id, ref)
+        return False
+    return True
 
 
-# release the authorization, then record the outcome; the void can't skip the status update
+def _order_event(order, action, from_status, note='', actor=None):
+    OrderEvent.objects.create(order=order, actor=actor, action=action, from_status=from_status,
+                              to_status=order.status, note=note)
+
+
+# release the authorization, then record the outcome; the void can't skip the status update.
+# payment_status is what a confirmed void leaves (VOIDED or FAILED); an unconfirmed void
+# leaves VOID_FAILED so the hold is followed up instead of looking released
 def _abandon(gateway, order, payment, ref, payment_status, order_status):
-    _void(gateway, order, ref)
+    voided = void_authorization(gateway, order.pk, ref)
     if payment is not None:
-        _set_payment_status(payment, payment_status)
+        _set_payment_status(payment, payment_status if voided else Payment.Status.VOID_FAILED)
+    before = order.status
     _set_status(order, order_status)
+    if not voided:
+        _order_event(order, OrderEvent.Action.VOID_FAILED, before,
+                     note=f'Payment {payment.pk if payment else "-"}: the authorization may still be held.')
 
 
 # a retried checkout (double submit, refresh after success) gets its order back, even when
@@ -247,6 +266,11 @@ def place_order(account, cart_lines, *, contact, shipping, billing, shipping_met
         # committed before the lock so the authorization ref survives a crash in step 3
         payment = new_payment(Payment.Status.AUTHORIZED, auth.ref)
         with transaction.atomic():
+            # the order row first: the pending-payment sweep locks it too, so a swept order is
+            # never confirmed afterwards, and the sweep never closes an order being confirmed
+            current = Order.objects.select_for_update().only('status').get(pk=order.pk)
+            if current.status != Order.Status.PENDING_PAYMENT:
+                raise _NoLongerPending()
             locked = {
                 p.pk: p for p in
                 Product.objects.select_for_update().filter(pk__in=[i[0] for i in items]).order_by('pk')
@@ -282,6 +306,16 @@ def place_order(account, cart_lines, *, contact, shipping, billing, shipping_met
     except OutOfStock:
         _abandon(gateway, order, payment, auth.ref, Payment.Status.VOIDED, Order.Status.OUT_OF_STOCK)
         raise
+    except _NoLongerPending:
+        # closed by the sweep while this request was running: release our authorization unless
+        # the sweep already did (it may have run before our payment row existed); the order
+        # keeps the status the sweep recorded
+        logger.error('order closed during checkout: order=%s ref=%s', order.pk, auth.ref)
+        order.refresh_from_db(fields=['status'])
+        payment.refresh_from_db(fields=['status'])
+        if payment.status == Payment.Status.AUTHORIZED:
+            _abandon(gateway, order, payment, auth.ref, Payment.Status.VOIDED, order.status)
+        raise PaymentFailed('The payment could not be completed.')
     except _CaptureFailed:
         logger.error('capture failed: order=%s ref=%s', order.pk, auth.ref)
         _abandon(gateway, order, payment, auth.ref, Payment.Status.FAILED, Order.Status.PAYMENT_FAILED)
