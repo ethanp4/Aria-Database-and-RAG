@@ -392,6 +392,7 @@ class ProductManagementTests(TestCase):
             'stock_quantity': '8',
             'reorder_level': '3',
             'is_active': 'on',
+            'original_price': '12.50',  # edit only: the price the page was rendered with
         }
         data.update(overrides)
         return data
@@ -545,6 +546,32 @@ class ProductManagementTests(TestCase):
         self.assertEqual(product.stock_quantity, 8)
         self.assertEqual(product.name, 'Ceramic mug')
         self.assertFalse(InventoryMovement.objects.exists())
+
+    # B-I2: admin opened the edit page at 12.50, then Set price made it 9.99: saving must not revert it
+    def test_stale_original_price_is_rejected_without_changes(self):
+        product = self.make_mug(stock=8)
+        Product.objects.filter(pk=product.pk).update(unit_price='9.99')
+
+        response = self.client.post(
+            reverse('products:product_edit', args=[product.product_id]),
+            self.product_data(name='Renamed', original_stock='8'),
+        )
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(
+            response, 'The price changed since you opened this page (now 9.99). Review and save again.')
+        form = response.context['form']
+        self.assertEqual(str(form['unit_price'].value()), '9.99')
+        self.assertEqual(str(form['original_price'].value()), '9.99')
+        product.refresh_from_db()
+        self.assertEqual((str(product.unit_price), product.name), ('9.99', 'Ceramic mug'))
+        self.assertFalse(PriceChange.objects.exists())
+
+    def test_edit_page_carries_price_seen_when_rendered(self):
+        product = self.make_mug(stock=8)
+        response = self.client.get(reverse('products:product_edit', args=[product.product_id]))
+        self.assertContains(response, 'name="original_price"')
+        self.assertEqual(str(response.context['form']['original_price'].value()), '12.50')
 
     def test_edit_without_original_stock_is_rejected(self):
         product = self.make_mug(stock=8)
@@ -890,7 +917,8 @@ class ConsoleProductListTests(TestCase):
         self.login_as('admin')
         url = reverse('products:product_edit', args=[self.product.pk])
         data = {'sku': 'FIN-1', 'name': 'Reef fins', 'unit_price': '99.00', 'cost': '45.00', 'currency': 'CAD',
-                'stock_quantity': '0', 'original_stock': '0', 'reorder_level': '10', 'is_active': 'on',
+                'stock_quantity': '0', 'original_stock': '0', 'original_price': '99.00', 'reorder_level': '10',
+                'is_active': 'on',
                 'image': 'img/photos/fins.png', 'attributes': '{"fitting": "open heel"}',
                 'size_chart': '[{"size": "M", "eu": "40-41"}]'}
         r = self.client.post(url, data)

@@ -129,6 +129,8 @@ class ProductForm(forms.ModelForm):
 
     # stock shown when the edit page was rendered; a mismatch means a sale happened since
     original_stock = forms.IntegerField(widget=forms.HiddenInput)
+    # price shown when the page was rendered; a mismatch means someone (e.g. Set price) changed it since
+    original_price = forms.DecimalField(max_digits=10, decimal_places=2, widget=forms.HiddenInput)
 
     class Meta:
         model = Product
@@ -196,8 +198,10 @@ class ProductForm(forms.ModelForm):
         if self.instance._state.adding:
             self.fields.pop('inventory_reason')
             self.fields.pop('original_stock')
+            self.fields.pop('original_price')
         else:
             self.fields['original_stock'].initial = self.instance.stock_quantity
+            self.fields['original_price'].initial = self.instance.unit_price
         self.fields['cost'].required = False
         # Query the number of products in that category for displaying in the dropdown
         self.fields['category'].queryset = Category.objects.annotate(
@@ -264,6 +268,17 @@ class ProductForm(forms.ModelForm):
             self.data[self.add_prefix('original_stock')] = current_quantity
             raise forms.ValidationError(
                 f'Stock changed since you opened this page (now {current_quantity}). '
+                'Review and save again.'
+            )
+        current_price = self.instance.unit_price
+        original_price = cleaned_data.get('original_price')
+        if original_price is not None and original_price != current_price:
+            # a Set price (or another edit) landed since this page was opened: don't silently revert it
+            self.data = self.data.copy()
+            self.data[self.add_prefix('unit_price')] = current_price
+            self.data[self.add_prefix('original_price')] = current_price
+            raise forms.ValidationError(
+                f'The price changed since you opened this page (now {current_price}). '
                 'Review and save again.'
             )
         if (

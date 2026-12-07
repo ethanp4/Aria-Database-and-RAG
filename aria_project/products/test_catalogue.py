@@ -81,7 +81,7 @@ class ProductFormMinimumTests(TestCase):
     def test_edit_rejects_negative_price(self):
         p = Product.objects.create(sku='MUG-01', name='Mug', unit_price=Decimal('12.50'), stock_quantity=8)
         r = self.client.post(reverse('products:product_edit', args=[p.pk]),
-                             self.data(unit_price='-5.00', original_stock='8'))
+                             self.data(unit_price='-5.00', original_stock='8', original_price='12.50'))
         self.assertEqual(r.status_code, 200)
         self.assertIn('unit_price', r.context['form'].errors)
         p.refresh_from_db()

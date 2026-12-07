@@ -283,7 +283,8 @@ def product_create_view(request):
 
 
 # the row is locked while the form is checked and saved, so a checkout can't commit in
-# between; a form opened before a sale (stale original_stock) is rejected, not saved
+# between; a form opened before a sale (stale original_stock) or before a price change such as
+# Set price (stale original_price) is rejected, not saved
 @role_required(ROLE_ADMIN)
 def product_edit_view(request, product_id):
     product = get_object_or_404(Product, product_id=product_id)
