@@ -58,6 +58,8 @@ docker compose up --build django
 3. `suggestions` (refusals only, optional): `{"suggestions": [{"title", "question"}, ...]}`, up to 3 "Did you mean" document titles; the UI re-asks `question` when one is clicked. Never sent when the question is answered, including when order records answer it
 4. `done` (`{"refused": true}` when no relevant source was found) or `error`
 
+**No-model mode** (`ARIA_LLM_PROVIDER=off`, or the site-wide daily cap `ARIA_LLM_DAILY_CALLS` is used up; `chatbot/budget.py`): an answerable question gets `sources` (the same citations), one `token` with the note ("AI answers are paused for today — here are the policy sections." or "AI answers are switched off on this site — here are the policy sections."), `excerpts` `{"excerpts": [{"title", "heading", "path", "text"}, ...]}` (the trimmed excerpts the model would have been given; an order-records excerpt comes first when the question brought one), then `done` `{"paused": true}`. The model is never called and no consent is asked. Refusals are unchanged: no relevant source still refuses.
+
 - Every response carries `X-Aria-Account`: `guest` or `<account id>|<role>|<url-encoded username>`, who the session is signed in as now (`assistant:ask` sends it too). The Ask Aria page compares it with the identity it was rendered for and stops sending, with a reload notice, when another tab signed in as someone else.
 - **What the model sees:** the best 3 sources that passed the gate (`MAX_PROMPT_SOURCES` in `chatbot/views.py`), each excerpt cut to about 700 characters at a sentence end. Retrieval, scoring and the refusal decision are unchanged; this only shortens the prompt (speed).
 - Requires a logged-in session (401 otherwise). It is a session-authenticated POST, so the browser must send the `X-CSRFToken` header (value from the `csrftoken` cookie), or Django returns 403.
@@ -126,7 +128,8 @@ Caveats: the threshold and weights were tuned on the same 70 questions (the held
 
 | Setting | Values | Default | Production |
 |---|---|---|---|
-| `ARIA_LLM_PROVIDER` | `ollama`, `claude` | `ollama` | `claude` |
+| `ARIA_LLM_PROVIDER` | `ollama`, `claude`, `off` (no chat model; see "No-model mode" above) | `ollama` | `claude` or `off` (docs/deploy.md "Keeping Azure costs low") |
+| `ARIA_LLM_DAILY_CALLS` | chat-model calls for the whole site per UTC day (policy answers + AI wording); `0` = none | `300` | same, or lower |
 | `ARIA_EMBED_PROVIDER` | `ollama`, `fastembed` | `ollama` | `fastembed` |
 | `ARIA_CLAUDE_MODEL` | a Claude model id | `claude-haiku-5-5` | same |
 | `ARIA_LLM_MAX_TOKENS` | integer | `350` (answers are asked for at most 3 short sentences) | same |

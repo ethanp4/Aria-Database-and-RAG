@@ -397,6 +397,10 @@ database needs well under one core for this traffic.
 Rough cost at that size: 2 always-on 2-vCPU replicas on Azure Container Apps or two Render 2-CPU
 instances plus Neon at 1-2 CU around the clock; check current pricing (docs/deploy.md section 7).
 
+This sizing is for real traffic. A demo on a small Azure credit should scale to zero instead
+(min 0, max 2 replicas at 0.5 vCPU / 1 GiB) and accept cold starts: docs/deploy.md section 8,
+"Keeping Azure costs low", explains the trade-off.
+
 ## 9. What remains
 
 - ~~**Operations tab** and **customer counts** read raw orders~~ **done (Task 15)**: both read the daily

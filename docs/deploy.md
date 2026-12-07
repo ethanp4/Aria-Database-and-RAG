@@ -129,7 +129,8 @@ env vars), never in the image or the repo:
 | `ARIA_TRUSTED_PROXY_HOPS` | no | `1` on Azure Container Apps and Render (see below) |
 | `ARIA_TRUSTED_PROXY_CIDRS` | no | optional: the proxy's address range, if the platform documents one (comma-separated; a malformed value stops the app at startup) |
 | `ARIA_CACHE_MAX_ENTRIES` | no | rows the `DatabaseCache` table may hold before Django culls a third (default 100000; see "Rate limits") |
-| `ARIA_LLM_PROVIDER` / `ARIA_EMBED_PROVIDER` | no | `claude` / `fastembed` |
+| `ARIA_LLM_PROVIDER` / `ARIA_EMBED_PROVIDER` | no | `claude` / `fastembed`; `off` instead of `claude` runs with no chat model at all (section 8) |
+| `ARIA_LLM_DAILY_CALLS` | no | chat-model calls for the whole site per UTC day (policy answers + AI wording); default `300`, `0` = none. At the cap Ask Aria answers without the model until 00:00 UTC (section 8) |
 | `ARIA_CLAUDE_MODEL` | no | default `claude-haiku-5-5` |
 | `ARIA_ALLOW_FAKE_GATEWAY` | no | `true` **only for a demo deployment** (see below) |
 | `ARIA_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | no | `smtp` and the relay's settings. The default `console` only logs emails, and `check --deploy` reports it (mail.E001) |
@@ -298,15 +299,19 @@ az containerapp env create -g $RG -n $ENV -l $LOC
 az containerapp create -g $RG -n $APP --environment $ENV \
   --image $ACR.azurecr.io/aria:<sha> --registry-server $ACR.azurecr.io \
   --ingress external --target-port 8000 \
-  --cpu 1.0 --memory 2.0Gi --min-replicas 0 --max-replicas 3 \
+  --cpu 0.5 --memory 1.0Gi --min-replicas 0 --max-replicas 2 \
   --secrets django-secret=<...> database-url=<pooled url> anthropic-key=<...> \
   --env-vars DJANGO_SECRET_KEY=secretref:django-secret DATABASE_URL=secretref:database-url \
     ANTHROPIC_API_KEY=secretref:anthropic-key ARIA_LLM_PROVIDER=claude ARIA_EMBED_PROVIDER=fastembed \
+    WEB_CONCURRENCY=1 ARIA_LLM_DAILY_CALLS=300 \
     ARIA_TRUSTED_PROXY_HOPS=1 DJANGO_ALLOWED_HOSTS=<app>.<env-id>.<region>.azurecontainerapps.io \
     DJANGO_CSRF_TRUSTED_ORIGINS=https://<app>.<env-id>.<region>.azurecontainerapps.io \
     ARIA_ALLOW_FAKE_GATEWAY=true
 ```
 
+- **Size and replicas:** the values above are the low-cost demo setup from section 8 (scale to zero,
+  at most 2 replicas, the smallest size that fits). Real traffic at the 1M transactions/month target
+  needs 2 always-on 2-vCPU replicas instead (docs/performance-and-scale.md section 8).
 - **Direct connection secret:** the release job and the scheduled jobs below use the **direct**
   (non-pooled) Neon string. Store it once as its own secret:
   `az containerapp secret set -g $RG -n $APP --secrets database-url-direct=<direct url>` and, for each
@@ -364,7 +369,157 @@ The biggest hidden cost is **keeping things awake**. Health probes, uptime monit
 cold starts. For real traffic (the 1M transactions/month target), expect an always-on app replica and a
 paid Neon plan.
 
-## 8. Known gaps before real customers
+## 8. Keeping Azure costs low
+
+For a demo or portfolio deployment on a small Azure credit (for example $100). The short version:
+
+- Set budget alerts at $25 / $50 / $75 before creating anything else.
+- Use one Container App with **min replicas 0, max replicas 2, 0.5 vCPU / 1 GiB**, `WEB_CONCURRENCY=1`.
+- Run embeddings in-process (fastembed, already the production setting). Run no model server on Azure.
+- Run the chat model as `ARIA_LLM_PROVIDER=off`, or `claude` with its own budget, capped by `ARIA_LLM_DAILY_CALLS`.
+- Put the database on Neon's free plan. Neon bills separately, not against Azure credit.
+- Check spending once a week (checklist below).
+
+Sources were checked on 2026-12-07; prices and grants change, so check them again before relying on them:
+[Container Apps pricing](https://azure.microsoft.com/en-us/pricing/details/container-apps/),
+[Container Apps CPU/memory sizes](https://learn.microsoft.com/en-us/azure/container-apps/containers),
+[Cost Management budgets](https://learn.microsoft.com/en-us/azure/cost-management-billing/costs/tutorial-acm-create-budgets),
+[Claude models in Microsoft Foundry](https://learn.microsoft.com/en-us/azure/foundry/foundry-models/how-to/use-foundry-models-claude).
+The per-second Container Apps rates did not appear on the pricing page when it was fetched. This
+section therefore gives no dollar figures for compute. Use the
+[Azure pricing calculator](https://azure.microsoft.com/en-us/pricing/calculator/) with the sizes below.
+
+### Budget alerts at $25 / $50 / $75
+
+In the portal: **Cost Management → Budgets → Add**, with the subscription as the scope. Use a monthly
+reset and an amount of $100 (the credit). Add **actual cost** alerts at 25 %, 50 % and 75 %
+($25 / $50 / $75), plus a **forecasted** alert at 100 % that warns early when the month's trend will use
+up the credit. A budget allows up to five thresholds. Add `azure-noreply@microsoft.com` to your safe
+senders.
+
+Know the limits of budgets (from the Cost Management page above):
+
+- A budget only notifies. "Resources aren't affected, and your consumption isn't stopped."
+- Cost data arrives 8-24 hours late, and budgets are evaluated every 24 hours, so an alert can come a
+  day or more after the spending. The app's own daily cap (below) is what stops a runaway chat bill
+  on the same day.
+- A new subscription can take up to 48 hours before budgets can be created.
+
+Credit offers often come with their own spending limit, which disables resources when the credit
+runs out. Whether yours has one, and whether it is on, depends on the offer. Check it under **Cost
+Management + Billing** for your subscription; don't assume it.
+
+### Container Apps: scale to zero, at most 2 replicas, smallest size that fits
+
+```bash
+az containerapp update -g $RG -n $APP --cpu 0.5 --memory 1.0Gi --min-replicas 0 --max-replicas 2 \
+  --set-env-vars WEB_CONCURRENCY=1 GUNICORN_THREADS=4
+```
+
+- **Size.** On the Consumption plan, CPU and memory come in fixed pairs: 0.25 vCPU / 0.5 GiB,
+  0.5 / 1.0, 0.75 / 1.5 and so on. A *Consumption only* environment allows at most 2 vCPU / 4 GiB.
+  Each gunicorn process holds the fastembed model (~100-200 MB) next to Django, so use one process
+  (`WEB_CONCURRENCY=1`) with 4 threads on **0.5 vCPU / 1 GiB**. 0.25 / 0.5 GiB may also fit one
+  process (Render's 512 MB note in section 6), but it has not been measured. Watch the replica's
+  memory metric on the first deploy before going smaller.
+- **Free grant.** The pricing page gives the first 180,000 vCPU-seconds, 360,000 GiB-seconds and
+  2 million requests per subscription per month free. At 0.5 vCPU / 1 GiB, that covers about
+  **100 hours** of one awake replica a month (180,000 / 0.5 = 360,000 s; 360,000 / 1 = 360,000 s).
+  A month has about 730 hours, so `--min-replicas 1` at this size uses up the grant in about four
+  days and pays for the rest of the month. With min 0, the replica only runs while people use the site.
+- **Max 2** caps what a traffic spike or a bot can cost: at most two small replicas, however much
+  traffic arrives. The rate limits (section 3) keep a single client from monopolising them.
+- **Min 0 vs the sizing in docs/performance-and-scale.md section 8.** Task 19 measured about
+  110-115 req/s per **2-vCPU** replica and recommends **min 2 x (2 vCPU, 4 GiB)**, always on, for the
+  1M transactions/month peak. That is the right setup for real traffic, and it is far beyond a $100
+  credit: two always-on 2-vCPU replicas use about 10.5 million vCPU-seconds a month
+  (2 x 2 x 2,628,000 s), against a free grant of 180,000. For a demo the trade-off is:
+
+  | Setting | Cost | What visitors notice |
+  |---|---|---|
+  | **min 0** (recommended here) | nothing while idle; the free grant covers ~100 awake hours at 0.5 vCPU / 1 GiB | the first request after an idle spell waits for a cold start: image pull, container start and `warm_models` loading fastembed. Not measured on Azure yet; expect seconds to tens of seconds and measure it on the first deploy |
+  | min 1 | one replica billed around the clock, beyond the free grant after ~4 days | no cold starts; the database still sleeps if nothing queries it |
+  | min 2 x 2 vCPU (performance doc) | always-on peak capacity | built for the 1M transactions/month target; not for a credit budget |
+
+  A 0.5-vCPU replica handles only a fraction of the measured 2-vCPU throughput, which is plenty for
+  a demo. Before real traffic, follow the performance doc instead.
+- **Things that keep it awake.** Uptime monitors, a short liveness probe on `/healthz`, or a bot hitting
+  the site all stop scale-to-zero, and `/healthz` also wakes Neon. Keep the liveness probe on TCP
+  (section 5) and don't add external pingers to a demo.
+- **Logs.** `az containerapp env create` sends logs to Azure Monitor by default. A Log Analytics
+  workspace (`--logs-destination log-analytics`) can add ingestion charges (the CLI reference says
+  "Extra billing may apply"). Keep `ARIA_LOG_LEVEL=WARNING` (the default).
+- **Registry.** ACR Basic is a fixed monthly fee even with zero traffic (section 7). Delete old image
+  tags now and then.
+- **When the demo is over**, delete the whole resource group (`az group delete -n $RG`). Deleting it
+  is the only way to be sure nothing keeps billing.
+
+### Embeddings: in-process, no extra service
+
+`ARIA_EMBED_PROVIDER=fastembed` runs the embedding model inside the Django container on its CPU, so
+there is no second service to pay for. Build with `--build-arg PRELOAD_EMBED_MODEL=true` so the model is
+in the image. That way a cold start doesn't download it again (`rag/README.md`, "Providers").
+
+### Chat model options
+
+| Option | Cost on a $100 credit | Trade-offs |
+|---|---|---|
+| **(a) Ollama on Container Apps CPU, scale to zero** | a second Container App. `qwen3:4b-instruct` (Q4_K_M) is a 2.5 GB download ([ollama.com](https://ollama.com/library/qwen3:4b-instruct), checked 2026-12-07). With runtime and context it needs about **2 vCPU / 4 GiB**, the largest size a Consumption-only environment allows (our estimate, not measured on Azure). At that size the free grant covers about **25 awake hours** a month (180,000 / 2 vCPU = 90,000 s; 360,000 / 4 GiB = 90,000 s), shared with the web app | **slow**: on a laptop CPU, warm answers took ~6 s and a cold model load ~30-40 s (docs/performance-and-scale.md section 11). A shared cloud vCPU is unlikely to be faster. **Cold starts** stack up: the Ollama app starts, then loads 2.5 GB, on the first question after idle. Needs internal ingress and `OLLAMA_BASE_URL` pointing at it. Bake the model into the image (images up to 8 GB) or it downloads again on every cold start |
+| **(b) GPU (serverless GPU / GPU workload profiles)** | billed per second **on top of** the vCPU and memory charges (pricing page) | **avoid on $100.** A GPU left running, or one that doesn't scale in, can use up the credit quickly |
+| **(c) Claude via Azure AI Foundry** | billed through **Azure Marketplace**, not as Azure compute. Microsoft's Foundry page (updated 2026-11-24) lists as **not supported**: "Azure subscriptions that don't have an active pay-as-you-go billing method (for example, student, free trial, or startup credit–based accounts)" and "Sponsored subscriptions that only use Azure credits". It also says: "If you have an account with a credit card on file, the credit card will be charged instead of Azure Credits." | **Assume the $100 credit does not pay for Claude**, and verify for your own subscription type before deploying. Also, Aria does not use Foundry today. It calls Anthropic's API directly (`ANTHROPIC_API_KEY`, `chatbot/providers.py`), which Anthropic bills, never Azure. Switching to Foundry would need a code change (the SDK's Foundry client and base URL), and nothing for it is built |
+| **(d) `ARIA_LLM_PROVIDER=off`** | **$0** for the model | Ask Aria still answers catalogue questions (size, stock, price, compatibility) and the customer's own order status, without the model. Policy questions get the cited policy sections themselves, with the note "AI answers are switched off on this site — here are the policy sections." No consent question is shown, and refusals (no relevant source) are unchanged |
+
+**Recommendation for the $100 credit:** `off`, or `claude` (the direct Anthropic API) only if you have
+a separate Anthropic budget. In that case also set a low `ARIA_LLM_DAILY_CALLS`. Don't run (a) or (b)
+on the credit.
+
+### The app's own daily cap: `ARIA_LLM_DAILY_CALLS`
+
+Every chat-model call counts against one site-wide number per **UTC day** (default 300): policy
+answers and the optional "Explain this answer with AI" wording. The count is kept in the shared cache, so it
+holds across gunicorn processes and replicas. Each call claims a numbered slot with an atomic
+`cache.add`, so two replicas can't both take the last call (`chatbot/budget.py`). At the cap:
+
+- Policy questions return the cited source excerpts without model wording. The note reads "AI
+  answers are paused for today — here are the policy sections."
+- Catalogue answers keep working. The "Explain this answer with AI" button is not offered.
+- Nothing is an error, consent is not asked, and the model is not called until 00:00 UTC, which is
+  16:00 or 17:00 the previous day in Vancouver.
+- The log gets one warning, `daily chat-model cap reached`, when the last call of the day is taken.
+
+What one call can cost, roughly: the instructions plus at most 3 excerpts of ~700 characters plus the
+question (at most 1,000 characters) is under ~4,000 characters in (very roughly 1,000 tokens), and at
+most `ARIA_LLM_MAX_TOKENS` (350) out (AI wording: at most 220). So 300 calls a day are at most about
+300 k input and 105 k output tokens a day. Multiply by the model's current per-token price on
+Anthropic's pricing page; this guide states no price. The Claude client retries a failed request
+up to twice, and that still counts as one call here. `manage.py rag_eval --with-model` is an operator
+command and does not count against the cap.
+
+### Weekly spend checklist (10 minutes)
+
+1. **Cost Management → Cost analysis**, current month, grouped by resource: is anything there you
+   don't expect? Compare actual and forecast with the $100.
+2. **Credit left**: the subscription's credit balance in Cost Management + Billing. Is the burn
+   rate on track to last the period?
+3. **Container App metrics** (replica count over the week): does it drop to 0 when nobody uses the
+   site? If not, find what keeps it awake (probe, monitor, bot traffic in the logs).
+4. **Resource list**: `az resource list -g $RG -o table`. Delete anything left over from experiments
+   (GPU apps, extra environments, workspaces, old revisions or jobs).
+5. **Logs**: how often `daily chat-model cap reached` appeared. Every day means the cap is
+   doing its job, or that it is too low for real use.
+6. **Anthropic usage** (only with `claude`): the usage page in the Claude Console against your own
+   limit. It is not on the Azure bill.
+7. **Neon**: compute hours used against the free plan's allowance (section 2). If it never sleeps,
+   find what keeps querying it.
+
+### Database: Neon free plan (not Azure credit)
+
+The database is Neon Postgres (section 2), billed by Neon and not by Azure, so it uses none of the
+Azure credit. The free plan is enough for a demo if the database can sleep. Its limits are in section 2;
+the main thing that breaks them is something querying the database around the clock (health checks,
+monitors).
+
+## 9. Known gaps before real customers
 
 - A real payment gateway (Stripe) replaces FakeGateway, after which `ARIA_ALLOW_FAKE_GATEWAY` is never set
   (`docs/follow-ups.md`).
