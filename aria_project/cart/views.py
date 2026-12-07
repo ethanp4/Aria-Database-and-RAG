@@ -10,6 +10,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.permissions import current_account, customer_or_guest
 from accounts.regions import normalize_region
+from core.redirects import safe_next_url
 from orders.emails import send_order_confirmation
 from orders.links import guest_order_url
 from orders.models import Order
@@ -73,7 +74,9 @@ def cart_add_view(request, product_id):
         if _wants_json(request):
             return JsonResponse({'error': 'Please enter a quantity between 1 and 99.'}, status=400)
         messages.error(request, 'Please enter a quantity between 1 and 99.')
-    return redirect('products:detail', product_id=product.pk)
+    # the landing page's Add to cart returns to the landing page (same-site paths only)
+    return redirect(safe_next_url(request, request.POST.get('next'),
+                                  reverse('products:detail', args=[product.pk])))
 
 
 @customer_or_guest

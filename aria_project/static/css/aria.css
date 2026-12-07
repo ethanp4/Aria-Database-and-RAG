@@ -329,13 +329,13 @@ a { color: var(--color-brand-primary); }
   .aria-topnav__inner { height: 64px; }
   .aria-wordmark { font-size: 28px; }
 }
-/* long category names: each label wraps to at most two lines (full name in title) so every
-   category stays visible instead of pushing search and the icons off the right edge at 1440px.
+/* category links show the short label (Category.nav_label, e.g. "Dive computers") on one line,
+   as in Figma D-00; a long unlabelled name is cut with an ellipsis (full name in title).
    Below 1280px the categories move into the menu button, so none is ever clipped while focusable. */
 .aria-topnav__links { flex: 0 1 auto; min-width: 0; gap: clamp(12px, 1.6vw, 24px); }
 .aria-topnav__links li { flex: 0 1 auto; min-width: 0; display: flex; }
-.aria-topnav__links a { max-width: 12ch; min-width: 0; white-space: normal; line-height: 1.2; }
-.aria-topnav__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.aria-topnav__links a { min-width: 0; }
+.aria-topnav__label { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aria-topnav__inner > .aria-wordmark, .aria-topnav__utility { flex: 0 0 auto; }
 @media (max-width: 1279.98px) {
   .aria-topnav__links { display: none; }
@@ -403,6 +403,8 @@ a { color: var(--color-brand-primary); }
   font-size: var(--text-body-sm); font-weight: 500; text-decoration: none; box-shadow: var(--shadow-raised);
 }
 .ask-aria-fab:hover { background: var(--color-brand-primary-hover); color: var(--color-text-on-brand); }
+/* the fixed button must never cover footer text: room for it below the last footer line */
+body:has(> .ask-aria-fab) > .aria-footer { padding-bottom: calc(24px + 52px + 24px); }
 
 /* ---------- buttons (Figma Button: Primary / Secondary / Tertiary / Danger) ---------- */
 .btn {

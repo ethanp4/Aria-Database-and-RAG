@@ -1,0 +1,17 @@
+<svg preserveAspectRatio="none" overflow="visible" style="display: block;" width="684.8" height="1006.4" viewBox="0 0 684.8 1006.4" fill="none" xmlns="http://www.w3.org/2000/svg">
+<g id="Light shaft 3" filter="url(#filter0_f_0_268)" style="mix-blend-mode:screen">
+<path d="M666.8 33.5L641.1 18L18 880.2L198 988.4L666.8 33.5Z" fill="url(#paint0_linear_0_268)"/>
+</g>
+<defs>
+<filter id="filter0_f_0_268" x="0" y="0" width="684.8" height="1006.4" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+<feFlood flood-opacity="0" result="BackgroundImageFix"/>
+<feBlend mode="normal" in="SourceGraphic" in2="BackgroundImageFix" result="shape"/>
+<feGaussianBlur stdDeviation="9" result="effect1_foregroundBlur_0_268"/>
+</filter>
+<linearGradient id="paint0_linear_0_268" x1="342.4" y1="18" x2="342.4" y2="988.4" gradientUnits="userSpaceOnUse">
+<stop stop-color="white" stop-opacity="0.12"/>
+<stop offset="0.7" stop-color="white" stop-opacity="0.042"/>
+<stop offset="1" stop-color="white" stop-opacity="0"/>
+</linearGradient>
+</defs>
+</svg>

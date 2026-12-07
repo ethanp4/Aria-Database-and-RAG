@@ -9,9 +9,10 @@ from django.views.decorators.http import require_GET, require_http_methods
 from accounts.models import Profile
 from accounts.permissions import current_account, customer_or_guest
 from orders.models import Order
-from products.display import category_photos, popular_products
+from products.display import card_subtitle, category_photos, popular_products, with_photos
 from products.models import Category
 
+from .context_processors import NAV_CATEGORIES
 from .forms import ContactForm, parse_order_reference
 from .models import SupportMessage
 from .ratelimit import hit as rate_limit_hit
@@ -19,15 +20,25 @@ from .ratelimit import hit as rate_limit_hit
 logger = logging.getLogger(__name__)
 
 
-# D-00 / M-00 Landing: hero, shop by category (with a photo per category), popular this week
+COUNT_WORDS = {1: 'one', 2: 'two', 3: 'three', 4: 'four', 5: 'five', 6: 'six'}
+
+
+# D-00 / M-00 Landing: hero, shop by category (a real photo per category), popular this week
+# (photo, short subtitle, Add to cart). Same categories and order as the header menu.
 def home_view(request):
-    categories = list(Category.objects.order_by('name')[:6])
+    categories = list(Category.objects.order_by('position', 'name')[:NAV_CATEGORIES])
     photos = category_photos(categories)
     for category in categories:
-        category.photo = photos.get(category.pk, '')
+        category.photo = photos[category.pk]
+    popular = with_photos(popular_products(4))
+    for product in popular:
+        product.subtitle = card_subtitle(product)
+    count = len(categories)
     return render(request, 'core/home.html', {
         'categories': categories,
-        'popular': popular_products(4),
+        # Figma: "Five categories"
+        'categories_label': f'{COUNT_WORDS.get(count, count)} categor{"y" if count == 1 else "ies"}'.capitalize(),
+        'popular': popular,
     })
 
 

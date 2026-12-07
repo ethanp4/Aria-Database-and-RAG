@@ -26,7 +26,12 @@ def with_prices(products):
     return products
 
 
-# {category_id: static image path} from the first active product with a photo in each category
+# a real photo for a category none of whose products is photographed yet (never a text tile)
+DEFAULT_CATEGORY_PHOTO = 'img/photos/reef-hero.jpg'
+
+
+# {category_id: static image path} from the first active product with a photo in each category;
+# categories without one get DEFAULT_CATEGORY_PHOTO
 def category_photos(categories):
     ids = [c.pk for c in categories]
     rows = (Product.objects.filter(is_active=True, category_id__in=ids).exclude(image='')
@@ -34,7 +39,47 @@ def category_photos(categories):
     photos = {}
     for category_id, image in rows:
         photos.setdefault(category_id, image)
+    for category_id in ids:
+        photos.setdefault(category_id, DEFAULT_CATEGORY_PHOTO)
     return photos
+
+
+# sets .photo on each product: its own image, else its category's photo (landing cards)
+def with_photos(products):
+    categories = {p.category for p in products if p.category is not None}
+    photos = category_photos(categories)
+    for product in products:
+        product.photo = product.image or photos.get(product.category_id, DEFAULT_CATEGORY_PHOTO)
+    return products
+
+
+# attribute -> subtitle text; '{}' is the value. Keys not listed show the value alone.
+SUBTITLE_FORMATS = {
+    'thickness_mm': '{} mm', 'lumens': '{} lumens', 'depth_rating': 'Rated to {}', 'lens': '{} lens',
+    'skirt': '{} skirt', 'blade': '{} blade', 'sole': '{} sole', 'fit': '{} fit',
+    'air_integration': '{} air integration', 'size': 'Size {}',
+}
+SUBTITLE_SKIP = {'family'}  # internal grouping key, not for shoppers
+
+
+# short card subtitle from catalogue attributes, e.g. "Single lens · Clear silicone skirt" or
+# "Split blade · Size M" (the size always shows); no usable attributes -> the category's label
+def card_subtitle(product, limit=2):
+    attributes = product.attributes if isinstance(product.attributes, dict) else {}
+
+    def text(key):
+        value = attributes.get(key)
+        if isinstance(value, bool) or not isinstance(value, (str, int, float)) or not str(value).strip():
+            return ''
+        formatted = SUBTITLE_FORMATS.get(key, '{}').format(value)
+        return formatted[:1].upper() + formatted[1:]
+
+    parts = [t for t in (text(k) for k in attributes if k not in SUBTITLE_SKIP and k != 'size') if t]
+    size = text('size')
+    parts = parts[:limit - 1] + [size] if size else parts[:limit]
+    if parts:
+        return ' · '.join(parts)
+    return product.category.short_name if product.category is not None else ''
 
 
 # the 7-day sales aggregate scans every order item of the week; at 1M orders/month it must

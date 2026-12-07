@@ -956,3 +956,46 @@ class ConsoleProductListTests(TestCase):
                 r = self.client.post(url, {**data, field: bad})
                 self.assertEqual(r.status_code, 200)
                 self.assertTrue(r.context['form'].errors.get(field))
+
+
+class CardSubtitleTests(TestCase):
+    """Landing "Popular this week" subtitle: two attributes, e.g. "Low-volume lens · Navy"."""
+    def subtitle(self, attributes, category=None):
+        from products.display import card_subtitle
+        return card_subtitle(Product(name='x', attributes=attributes, category=category))
+
+    def test_formats_known_attributes_and_skips_internal_keys(self):
+        self.assertEqual(self.subtitle({'family': 'reef-3mm', 'thickness_mm': 3, 'style': 'shorty'}),
+                         '3 mm · Shorty')
+        self.assertEqual(self.subtitle({'lumens': 2000}), '2000 lumens')
+        self.assertEqual(self.subtitle({'modes': 'air and nitrox', 'depth_rating': '100 m', 'lens': 'x'}),
+                         'Air and nitrox · Rated to 100 m')
+        self.assertEqual(self.subtitle({'blade': 'split', 'size': 'M', 'family': 'glide'}), 'Split blade · Size M')
+
+    def test_falls_back_to_the_category_label_then_nothing(self):
+        cat = Category(name='Accessories & Safety', nav_label='Accessories')
+        self.assertEqual(self.subtitle({}, cat), 'Accessories')
+        self.assertEqual(self.subtitle({}), '')
+        self.assertEqual(self.subtitle({'thickness_mm': ['odd']}), '')
+
+
+class CategoryStorefrontFieldsTests(TestCase):
+    """Admin sets a short menu label and display order; seeded names get them automatically."""
+    def setUp(self):
+        from accounts.models import ROLE_ADMIN
+        admin = Account.objects.create(username='ada', password_hash='x', account_type=ROLE_ADMIN)
+        session = self.client.session
+        session['account_id'] = admin.account_id
+        session.save()
+
+    def test_admin_sets_label_and_order_on_the_category_form(self):
+        category = Category.objects.create(name='Dive Computers & Instruments')
+        self.client.post(reverse('products:category_edit', args=[category.pk]),
+                         {'name': category.name, 'nav_label': 'Computers', 'position': 4, 'description': ''})
+        category.refresh_from_db()
+        self.assertEqual((category.nav_label, category.position, category.short_name), ('Computers', 4, 'Computers'))
+
+    def test_seeded_categories_get_short_labels(self):
+        call_command('create_sample_data', verbosity=0)
+        masks = Category.objects.get(name='Masks & Snorkels')
+        self.assertEqual((masks.nav_label, masks.position), ('Masks & snorkels', 1))

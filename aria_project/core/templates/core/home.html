@@ -7,36 +7,77 @@
 
 {% block content %}
 {% url 'chat:ask' as ask_url %}
-{# Figma D-00 / M-00 Landing #}
+{# Figma D-00 (2059:18548) / M-00 (2059:18349) Landing #}
 <section class="sf-landing-hero" aria-labelledby="landing-heading">
-    <img class="sf-landing-hero__photo" src="{% static 'img/photos/reef-hero.jpg' %}" alt="" width="1536" height="864">
+    {# Hero scene (decorative): full-bleed reef photo, light shafts, drifting particles, page-colour fades #}
+    <div class="sf-hero-scene" aria-hidden="true">
+        <img class="sf-hero-scene__photo" src="{% static 'img/photos/reef-hero.jpg' %}" alt="" width="1536" height="864" fetchpriority="high">
+        <div class="sf-hero-scene__layer sf-hero-scene__layer--desktop">
+            <img class="sf-shaft sf-shaft--1" src="{% static 'img/hero/shaft-1.svg' %}" alt="" width="336" height="1015">
+            <img class="sf-shaft sf-shaft--2" src="{% static 'img/hero/shaft-2.svg' %}" alt="" width="495" height="1028">
+            <img class="sf-shaft sf-shaft--3" src="{% static 'img/hero/shaft-3.svg' %}" alt="" width="685" height="1006">
+            <img class="sf-shaft sf-shaft--4" src="{% static 'img/hero/shaft-4.svg' %}" alt="" width="744" height="836">
+            <img class="sf-particle sf-particle--1" src="{% static 'img/hero/particle-3-40.svg' %}" alt="" width="3" height="3">
+            <img class="sf-particle sf-particle--2" src="{% static 'img/hero/particle-2-30.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--3" src="{% static 'img/hero/particle-4-35.svg' %}" alt="" width="4" height="4">
+            <img class="sf-particle sf-particle--4" src="{% static 'img/hero/particle-2-45.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--5" src="{% static 'img/hero/particle-3-30.svg' %}" alt="" width="3" height="3">
+            <img class="sf-particle sf-particle--6" src="{% static 'img/hero/particle-2-25.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--7" src="{% static 'img/hero/particle-3-40.svg' %}" alt="" width="3" height="3">
+            <img class="sf-particle sf-particle--8" src="{% static 'img/hero/particle-2-30.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--9" src="{% static 'img/hero/particle-4-30.svg' %}" alt="" width="4" height="4">
+            <img class="sf-particle sf-particle--10" src="{% static 'img/hero/particle-2-35.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--11" src="{% static 'img/hero/particle-3-25.svg' %}" alt="" width="3" height="3">
+            <img class="sf-particle sf-particle--12" src="{% static 'img/hero/particle-2-25.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--13" src="{% static 'img/hero/particle-2-30.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--14" src="{% static 'img/hero/particle-2-20.svg' %}" alt="" width="2" height="2">
+        </div>
+        <div class="sf-hero-scene__layer sf-hero-scene__layer--mobile">
+            <img class="sf-shaft sf-shaft--m1" src="{% static 'img/hero/shaft-m1.svg' %}" alt="" width="199" height="667">
+            <img class="sf-shaft sf-shaft--m2" src="{% static 'img/hero/shaft-m2.svg' %}" alt="" width="321" height="657">
+            <img class="sf-shaft sf-shaft--m3" src="{% static 'img/hero/shaft-m3.svg' %}" alt="" width="434" height="581">
+            <img class="sf-particle sf-particle--m1" src="{% static 'img/hero/particle-2-30.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--m2" src="{% static 'img/hero/particle-3-40.svg' %}" alt="" width="3" height="3">
+            <img class="sf-particle sf-particle--m3" src="{% static 'img/hero/particle-2-30.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--m4" src="{% static 'img/hero/particle-3-35.svg' %}" alt="" width="3" height="3">
+            <img class="sf-particle sf-particle--m5" src="{% static 'img/hero/particle-2-25.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--m6" src="{% static 'img/hero/particle-3-35.svg' %}" alt="" width="3" height="3">
+            <img class="sf-particle sf-particle--m7" src="{% static 'img/hero/particle-2-30.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--m8" src="{% static 'img/hero/particle-2-25.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--m9" src="{% static 'img/hero/particle-2-30.svg' %}" alt="" width="2" height="2">
+            <img class="sf-particle sf-particle--m10" src="{% static 'img/hero/particle-2-20.svg' %}" alt="" width="2" height="2">
+        </div>
+        <div class="sf-hero-scene__fade"></div>
+    </div>
     <div class="sf-landing-hero__copy">
-        <h1 id="landing-heading" class="sf-landing-hero__title">Gear for the deep end</h1>
+        <h1 id="landing-heading" class="sf-landing-hero__title">Gear for the<br>deep end</h1>
         <p class="sf-landing-hero__lede">Masks, fins, wetsuits and dive computers, tested by divers in Canadian water</p>
-        <div class="sf-hero__actions">
+        <div class="sf-landing-hero__actions">
             <a class="btn btn-primary sf-landing-hero__cta" href="{% url 'products:browse' %}">Shop dive gear</a>
-            {% if ask_url %}<a class="btn btn-secondary sf-landing-hero__cta" href="{{ ask_url }}?start=fit">Find my fit</a>{% endif %}
+            {% if ask_url %}<a class="btn btn-secondary sf-landing-hero__cta sf-landing-hero__cta--fit" href="{{ ask_url }}?start=fit">Find my fit</a>{% endif %}
         </div>
     </div>
+    {% if ask_url %}
+    <a class="sf-landing-hero__ask" href="{{ ask_url }}">
+        <img src="{% static 'img/icons/message-circle.svg' %}" width="20" height="20" alt="">
+        Ask Aria
+    </a>
+    {% endif %}
 </section>
 
 <div class="sf-landing">
     {% if categories %}
-    <section class="sf-stack" aria-labelledby="home-categories-heading">
+    <section class="sf-landing__section" aria-labelledby="home-categories-heading">
         <div class="sf-section-head">
             <h2 id="home-categories-heading" class="m-0">Shop by category</h2>
-            <p class="sf-muted">{{ categories|length }} categor{{ categories|length|pluralize:"y,ies" }}</p>
+            <p class="sf-muted">{{ categories_label }}</p>
         </div>
         <ul class="sf-category-grid list-unstyled m-0">
             {% for category in categories %}
             <li>
-                <a class="sf-category" href="{% url 'products:browse' %}?category={{ category.pk }}">
-                    {% if category.photo %}
+                <a class="sf-category" href="{% url 'products:browse' %}?category={{ category.pk }}"{% if category.nav_label %} title="{{ category.name }}"{% endif %}>
                     <img class="sf-category__photo" src="{% static category.photo %}" alt="" loading="lazy" width="640" height="512">
-                    {% else %}
-                    <span class="sf-category__photo product-card__photo--placeholder" aria-hidden="true"><span class="sf-photo-label">{{ category.name }}</span></span>
-                    {% endif %}
-                    <span class="sf-category__label">{{ category.name }}<img src="{% static 'img/icons/arrow-up-right.svg' %}" width="18" height="18" alt=""></span>
+                    <span class="sf-category__label">{{ category.short_name }}<img src="{% static 'img/icons/arrow-up-right.svg' %}" width="18" height="18" alt=""></span>
                 </a>
             </li>
             {% endfor %}
@@ -45,24 +86,52 @@
     {% endif %}
 
     {% if popular %}
-    <section class="sf-stack" aria-labelledby="home-popular-heading">
+    <section class="sf-landing__section" aria-labelledby="home-popular-heading">
         <div class="sf-section-head">
             <h2 id="home-popular-heading" class="m-0">Popular this week</h2>
             <p class="sf-muted">Diver favourites · All prices CAD</p>
         </div>
-        <ul class="product-grid sf-popular-grid list-unstyled m-0">
-            {% for product in popular %}{% include "products/_product_card.html" %}{% endfor %}
+        <ul class="sf-popular-grid list-unstyled m-0">
+            {% for product in popular %}
+            {# Figma Productcard (D-00): photo, name, subtitle, price, Add to cart #}
+            <li class="product-card sf-popular-card">
+                <img class="product-card__photo sf-popular-card__photo" src="{% static product.photo %}" alt="" loading="lazy" width="640" height="480">
+                <div class="sf-popular-card__text">
+                    <h3 class="product-card__name"><a href="{% url 'products:detail' product.product_id %}">{{ product.name }}</a></h3>
+                    {% if product.subtitle %}<p class="sf-popular-card__subtitle">{{ product.subtitle }}</p>{% endif %}
+                    <p class="sf-popular-card__price">{% include "products/_price.html" %}</p>
+                </div>
+                {% if product.stock_quantity <= 0 %}
+                <button class="btn btn-secondary sf-popular-card__action" type="button" disabled>Out of stock</button>
+                {% elif not can_shop %}
+                <a class="btn btn-secondary sf-popular-card__action" href="{% url 'products:detail' product.product_id %}" aria-label="View product: {{ product.name }}">View product</a>
+                {% elif product.size_chart %}
+                <a class="btn btn-secondary sf-popular-card__action" href="{% url 'products:detail' product.product_id %}" aria-label="Choose size: {{ product.name }}">Choose size</a>
+                {% else %}
+                <form class="sf-popular-card__action" method="post" action="{% url 'cart:add' product.product_id %}">
+                    {% csrf_token %}
+                    <input type="hidden" name="quantity" value="1">
+                    <input type="hidden" name="next" value="{{ request.path }}">
+                    <button class="btn btn-secondary" type="submit" aria-label="Add to cart: {{ product.name }}">Add to cart</button>
+                </form>
+                {% endif %}
+            </li>
+            {% endfor %}
         </ul>
     </section>
     {% endif %}
 </div>
 {% endblock %}
 
+{# Ask Aria sits in the hero on this page (Figma D-00), not floating over the trust strip #}
+{% block ask_aria %}{% endblock %}
+
 {% block site_footer %}
 <footer class="aria-footer sf-landing-footer">
     <ul class="sf-trust list-unstyled">
         <li><img src="{% static 'img/icons/truck.svg' %}" width="24" height="24" alt="">Free shipping over $150</li>
         <li><img src="{% static 'img/icons/rotate-ccw.svg' %}" width="24" height="24" alt="">30-day fit returns</li>
+        {# honest wording: Aria makes no certification claim about its staff (Figma: "Certified dive techs ...") #}
         <li><img src="{% static 'img/icons/badge-check.svg' %}" width="24" height="24" alt="">Dive staff answer your questions</li>
     </ul>
     <div class="sf-footer-content">
@@ -73,13 +142,14 @@
         <nav class="sf-footer-links" aria-labelledby="footer-gear-heading">
             <h2 id="footer-gear-heading" class="sf-footer-heading">Dive gear</h2>
             <ul class="list-unstyled m-0">
-                {% for category in categories %}<li><a href="{% url 'products:browse' %}?category={{ category.pk }}">{{ category.name }}</a></li>{% endfor %}
+                {% for category in categories %}<li><a href="{% url 'products:browse' %}?category={{ category.pk }}">{{ category.short_name }}</a></li>{% endfor %}
             </ul>
         </nav>
         <nav class="sf-footer-links" aria-labelledby="footer-help-heading">
             <h2 id="footer-help-heading" class="sf-footer-heading">Here to help</h2>
             <ul class="list-unstyled m-0">
-                {% if ask_url %}<li><a href="{{ ask_url }}">Fit, shipping &amp; returns</a></li>{% endif %}
+                {% if ask_url %}<li><a href="{{ ask_url }}?start=fit">Fit &amp; sizing</a></li>
+                <li><a href="{{ ask_url }}">Shipping &amp; returns</a></li>{% endif %}
                 <li><a href="{% url 'orders:lookup' %}">Find my order</a></li>
                 <li><a href="{% url 'core:contact' %}">Contact a dive tech</a></li>
             </ul>

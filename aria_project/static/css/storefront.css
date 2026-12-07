@@ -166,71 +166,195 @@
 .sf-sale { color: var(--color-text-primary); font-weight: 600; }
 .sf-was { color: var(--color-text-secondary); font-weight: 400; font-size: var(--text-body-sm); }
 
-/* ---------- landing (Figma D-00 / M-00) ---------- */
+/* ---------- landing (Figma D-00 2059:18548 / M-00 2059:18349) ---------- */
+/* Figma frame: 1440 x 900 hero including the 72px nav. The scene is laid out in frame
+   coordinates (it starts 72px above the hero, under the opaque nav) so the photo, shafts,
+   particles and fades sit where Figma puts them; the copy and Ask Aria are in normal flow. */
+.sf-landing { --landing-gutter: clamp(20px, 4.44vw, 64px); }
 .sf-landing-hero {
-  position: relative; overflow: hidden; min-height: min(760px, calc(100vh - 72px));
-  display: flex; align-items: center; padding: 64px var(--page-gutter);
+  --nav-h: 72px;
+  position: relative; overflow: hidden; isolation: isolate;
+  min-height: calc(900px - var(--nav-h));
+  padding: calc(296px - var(--nav-h)) clamp(20px, 6.67vw, 96px) 120px;
   background: var(--color-bg-page);
 }
-.sf-landing-hero__photo {
-  position: absolute; inset: 0 0 0 auto; width: 70%; height: 100%; object-fit: cover; object-position: 70% center;
+.sf-hero-scene { position: absolute; left: 0; right: 0; top: calc(-1 * var(--nav-h)); height: 900px; z-index: -1; pointer-events: none; }
+.sf-hero-scene__photo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: center; }
+.sf-hero-scene__layer { position: absolute; inset: 0; }
+.sf-hero-scene__layer--mobile { display: none; }
+.sf-shaft { position: absolute; max-width: none; mix-blend-mode: screen; transform-origin: 50% 50%;
+  animation-duration: 12s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; }
+.sf-particle { position: absolute; max-width: none;
+  animation: sf-particle 12s linear infinite backwards; }
+/* fades in the page colour: left (text water), top (under the nav), bottom (into the page), right edge */
+.sf-hero-scene__fade {
+  position: absolute; inset: 0;
+  --fade: var(--color-bg-page);
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--fade) 88%, transparent) 0, color-mix(in srgb, var(--fade) 55%, transparent) 72px, color-mix(in srgb, var(--fade) 18%, transparent) 168px, transparent 240px),
+    linear-gradient(0deg, var(--fade) 0, color-mix(in srgb, var(--fade) 70%, transparent) 136px, transparent 340px),
+    linear-gradient(270deg, color-mix(in srgb, var(--fade) 35%, transparent) 0, transparent 80px),
+    linear-gradient(90deg, color-mix(in srgb, var(--fade) var(--fade-left, 78%), transparent) 0, color-mix(in srgb, var(--fade) var(--fade-mid, 35%), transparent) var(--fade-mid-at, 32.85%), transparent var(--fade-end, 59.72%));
 }
-/* fades from the page colour (left text water, top under the nav, bottom into the page) */
-.sf-landing-hero::before, .sf-landing-hero::after { content: ""; position: absolute; inset: 0; pointer-events: none; }
-.sf-landing-hero::before {
-  background: linear-gradient(90deg, var(--color-bg-page) 30%, color-mix(in srgb, var(--color-bg-page) 60%, transparent) 48%, transparent 70%);
+/* light theme: the photo stays dark, so the text water fades further for the navy copy (>= 4.5:1) */
+:root[data-theme="light"] .sf-hero-scene__fade { --fade-left: 94%; --fade-mid: 88%; --fade-mid-at: 45%; --fade-end: 66%; }
+
+.sf-shaft--1 { left: 58.69%; top: -12.30%; width: 23.31%; height: 112.78%; animation-name: sf-shaft-a; }
+.sf-shaft--2 { left: 48.34%; top: -12.41%; width: 34.38%; height: 114.27%; animation-name: sf-shaft-b; }
+.sf-shaft--3 { left: 36.40%; top: -12.86%; width: 47.56%; height: 111.82%; animation-name: sf-shaft-c; }
+.sf-shaft--4 { left: 32.83%; top: -12.66%; width: 51.67%; height: 92.89%; animation-name: sf-shaft-d; }
+.sf-particle--1 { left: 56.39%; top: 80.00%; --dx: 8px; --dy: -260px; animation-delay: 0s; }
+.sf-particle--2 { left: 62.85%; top: 90.22%; --dx: -6px; --dy: -220px; animation-delay: 1.3s; }
+.sf-particle--3 { left: 67.22%; top: 71.11%; --dx: 10px; --dy: -300px; animation-delay: 0.6s; }
+.sf-particle--4 { left: 71.81%; top: 85.56%; --dx: -4px; --dy: -180px; animation-delay: 2.4s; }
+.sf-particle--5 { left: 75.42%; top: 95.56%; --dx: 7px; --dy: -240px; animation-delay: 3.1s; }
+.sf-particle--6 { left: 79.17%; top: 77.78%; --dx: -9px; --dy: -200px; animation-delay: 0.9s; }
+.sf-particle--7 { left: 82.50%; top: 92.22%; --dx: 5px; --dy: -160px; animation-delay: 4.2s; }
+.sf-particle--8 { left: 85.83%; top: 67.78%; --dx: -7px; --dy: -280px; animation-delay: 1.8s; }
+.sf-particle--9 { left: 89.03%; top: 84.44%; --dx: 6px; --dy: -210px; animation-delay: 2.9s; }
+.sf-particle--10 { left: 92.36%; top: 76.67%; --dx: -5px; --dy: -150px; animation-delay: 5s; }
+.sf-particle--11 { left: 95.56%; top: 93.33%; --dx: 9px; --dy: -320px; animation-delay: 0.3s; }
+.sf-particle--12 { left: 69.72%; top: 57.78%; --dx: -8px; --dy: -190px; animation-delay: 3.6s; }
+.sf-particle--13 { left: 84.31%; top: 52.22%; --dx: 4px; --dy: -170px; animation-delay: 1.1s; }
+.sf-particle--14 { left: 51.53%; top: 66.67%; --dx: -6px; --dy: -230px; animation-delay: 2s; }
+
+/* Figma motion (12 s loop): shafts breathe and sway, particles drift up and fade */
+@keyframes sf-shaft-a { 0% { opacity: .7; rotate: 0deg; } 37.5% { opacity: 1; } 50% { rotate: -1.6deg; } 75% { opacity: .6; } 100% { opacity: .7; rotate: 0deg; } }
+@keyframes sf-shaft-b { 0% { opacity: 1; rotate: 0deg; } 29.2% { opacity: .55; } 33.3% { rotate: 1.2deg; } 66.7% { opacity: .95; } 70.8% { rotate: -.8deg; } 100% { opacity: 1; rotate: 0deg; } }
+@keyframes sf-shaft-c { 0% { opacity: .6; rotate: 0deg; } 45.8% { opacity: 1; } 58.3% { rotate: 1.8deg; } 100% { opacity: .6; rotate: 0deg; } }
+@keyframes sf-shaft-d { 0% { opacity: .8; rotate: 0deg; } 20.8% { opacity: .45; } 41.7% { rotate: -2deg; } 58.3% { opacity: 1; } 100% { opacity: .8; rotate: 0deg; } }
+@keyframes sf-particle {
+  0% { opacity: 0; translate: 0 0; }
+  12% { opacity: 1; }
+  66% { opacity: 1; }
+  80% { opacity: 0; translate: var(--dx) var(--dy); }
+  100% { opacity: 0; translate: var(--dx) var(--dy); }
 }
-.sf-landing-hero::after {
-  background: linear-gradient(180deg, var(--color-bg-page) 0, transparent 22%, transparent 62%, var(--color-bg-page) 100%);
+/* copy entrance (Figma: headline, subline, actions rise 12/10/8px and fade in once) */
+@keyframes sf-rise { from { opacity: 0; translate: 0 var(--rise, 12px); } to { opacity: 1; translate: 0 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .sf-landing-hero__title { animation: sf-rise .5s cubic-bezier(.23, 1, .32, 1) .1s backwards; }
+  .sf-landing-hero__lede { --rise: 10px; animation: sf-rise .46s cubic-bezier(.23, 1, .32, 1) .17s backwards; }
+  .sf-landing-hero__actions { --rise: 8px; animation: sf-rise .42s cubic-bezier(.23, 1, .32, 1) .22s backwards; }
 }
-.sf-landing-hero__copy { position: relative; z-index: 1; max-width: 630px; display: flex; flex-direction: column; gap: 24px; }
-.sf-landing-hero__title { font-size: 68px; line-height: 70px; letter-spacing: -0.03em; margin: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .sf-hero-scene .sf-shaft, .sf-hero-scene .sf-particle { animation: none; }
+}
+
+.sf-landing-hero__copy { max-width: 630px; display: flex; flex-direction: column; gap: 24px; }
+/* Figma H-display: Bricolage Grotesque Medium 68/70, -3% tracking, two lines */
+.sf-landing-hero__title { font-size: 68px; line-height: 70px; font-weight: 500; letter-spacing: -0.03em; margin: 0; }
 .sf-landing-hero__lede { font-size: 20px; line-height: 1.5; color: var(--color-text-secondary); margin: 0; max-width: 530px; }
-.sf-landing-hero__cta { min-height: 52px; min-width: 168px; }
-.sf-landing { padding: 64px var(--page-gutter) 72px; display: flex; flex-direction: column; gap: 64px; }
-.sf-section-head { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.sf-landing-hero__actions { display: flex; flex-wrap: wrap; gap: 12px; padding-top: 8px; }
+.sf-landing-hero__cta { min-height: 52px; min-width: 192px; }
+.sf-landing-hero__cta--fit { min-width: 168px; --bs-btn-color: var(--color-text-primary); --bs-btn-border-color: var(--color-border-strong); }
+/* Ask Aria (Figma: bottom-right of the hero, surface pill) */
+.sf-landing-hero__ask {
+  position: absolute; right: 32px; bottom: 32px;
+  display: inline-flex; align-items: center; gap: 10px; height: 52px; padding: 0 18px;
+  border: 1px solid var(--color-border-strong); border-radius: var(--radius-pill);
+  background: var(--color-bg-surface); color: var(--color-text-primary);
+  font-size: var(--text-label); font-weight: 500; text-decoration: none; box-shadow: var(--shadow-card);
+}
+.sf-landing-hero__ask:hover { border-color: var(--color-brand-primary); color: var(--color-text-primary); background: var(--color-bg-subtle); }
+.sf-landing-hero__ask img { color: var(--color-brand-primary); }
+
+.sf-landing { padding: 64px var(--landing-gutter) 72px; display: flex; flex-direction: column; gap: 64px; }
+.sf-landing__section { display: flex; flex-direction: column; gap: 28px; }
+.sf-section-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; }
 .sf-section-head p { font-size: var(--text-body-sm); }
-.sf-category-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(200px, 100%), 1fr)); gap: 20px; }
+/* one row on desktop (Figma: 5 columns at 1440; 6 categories -> 6 equal columns) */
+.sf-category-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 20px; }
 .sf-category { display: flex; flex-direction: column; color: var(--color-text-primary); text-decoration: none; border-radius: var(--radius-md); }
 .sf-category__photo {
-  display: flex; width: 100%; height: 220px; object-fit: cover; border-radius: var(--radius-md);
+  display: block; width: 100%; height: auto; aspect-ratio: 246 / 220; object-fit: cover; border-radius: var(--radius-md);
   border: 1px solid var(--color-border-default); background: var(--color-bg-subtle);
 }
-.sf-category__label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px; font-weight: 500; }
+.sf-category__label { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 56px; font-size: var(--text-label); font-weight: 500; }
 .sf-category__label img { color: var(--color-text-secondary); flex: 0 0 18px; }
 .sf-category:hover .sf-category__label { color: var(--color-brand-primary); text-decoration: underline; }
 .sf-category:hover .sf-category__photo { border-color: var(--color-brand-primary); }
-.sf-popular-grid { grid-template-columns: repeat(auto-fill, minmax(min(260px, 100%), 1fr)); gap: 20px; }
-@media (max-width: 767.98px) {
-  .sf-landing-hero { flex-direction: column; align-items: stretch; padding: 0 0 32px; min-height: 0; }
-  .sf-landing-hero__photo { position: relative; width: 100%; height: 340px; inset: auto; }
-  .sf-landing-hero::before { background: linear-gradient(180deg, transparent 40%, var(--color-bg-page) 340px); }
-  .sf-landing-hero::after { display: none; }
-  .sf-landing-hero__copy { padding: 0 var(--page-gutter); margin-top: -48px; }
-  .sf-landing-hero__title { font-size: 44px; line-height: 48px; }
-  .sf-landing-hero__lede { font-size: var(--text-body); }
-  .sf-landing-hero .sf-hero__actions { flex-direction: column; }
-  .sf-landing-hero__cta { width: 100%; }
-  .sf-landing { padding-top: 32px; gap: 48px; }
-  .sf-category-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-  .sf-category__photo { height: 150px; }
-}
+/* Popular this week (Figma Productcard: photo, name, subtitle, price, Add to cart) */
+.sf-popular-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 20px; }
+.sf-popular-card { gap: 12px; }
+.sf-popular-card__photo { border-radius: 4px; border: 1px solid var(--color-border-default); }
+.sf-popular-card__text { width: 100%; }
+.sf-popular-card__text p { margin: 0; }
+.sf-popular-card .product-card__name { font-family: var(--font-display); font-weight: 500; letter-spacing: 0; }
+.sf-popular-card__subtitle { font-size: var(--text-body-sm); color: var(--color-text-secondary); }
+.sf-popular-card__price { font-size: var(--text-body-sm); font-weight: 500; }
+.sf-popular-card__action { width: 100%; margin: auto 0 0; }
+.sf-popular-card .btn { width: 100%; --bs-btn-color: var(--color-text-primary); --bs-btn-border-color: var(--color-border-strong); --bs-btn-font-weight: 500; }
+.sf-popular-card .btn:disabled { --bs-btn-disabled-color: var(--color-text-secondary); }
 
-/* landing footer: trust strip + link columns on the inverse surface */
-.sf-landing-footer { padding: 0; display: flex; flex-direction: column; }
-.sf-trust { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px 32px; margin: 0; padding: 36px var(--page-gutter); border-bottom: 1px solid var(--color-bg-inverse-raised); font-size: var(--text-body); }
+@media (max-width: 1199.98px) {
+  .sf-category-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .sf-popular-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 991.98px) {
+  .sf-landing-hero { --nav-h: 64px; }
+}
+/* M-00: photo across the top (cropped to the coral), copy and full-width actions below it,
+   Ask Aria under the actions on the right; 2-column categories, 1-column products */
+@media (max-width: 767.98px) {
+  .sf-landing-hero { min-height: 0; padding: calc(440px - var(--nav-h)) 20px 24px; display: flex; flex-direction: column; }
+  .sf-hero-scene { height: 844px; }
+  .sf-hero-scene__photo { height: 600px; object-position: 91% center; }
+  .sf-hero-scene__layer--desktop { display: none; }
+  .sf-hero-scene__layer--mobile { display: block; }
+  .sf-hero-scene__fade {
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--fade) 88%, transparent) 0, color-mix(in srgb, var(--fade) 55%, transparent) 72px, color-mix(in srgb, var(--fade) 18%, transparent) 126px, transparent 180px),
+      linear-gradient(180deg, transparent 280px, color-mix(in srgb, var(--fade) 55%, transparent) 425px, var(--fade) 602px),
+      linear-gradient(90deg, color-mix(in srgb, var(--fade) 45%, transparent) 0, transparent 140px);
+  }
+  .sf-landing-hero__copy { gap: 20px; }
+  .sf-landing-hero__title { font-size: 44px; line-height: 46px; letter-spacing: -0.02em; }
+  .sf-landing-hero__lede { font-size: var(--text-body); }
+  .sf-landing-hero__actions { flex-direction: column; }
+  .sf-landing-hero__cta { width: 100%; }
+  .sf-landing-hero__ask { position: static; align-self: flex-end; margin-top: 24px; }
+  .sf-landing { padding: 40px 20px 48px; gap: 40px; }
+  .sf-landing__section { gap: 24px; }
+  .sf-category-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .sf-category__photo { aspect-ratio: 169 / 166; }
+  .sf-popular-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  .sf-popular-card__photo { height: 260px; }
+}
+.sf-shaft--m1 { left: 10.79%; top: -74px; width: 51.13%; height: 667px; animation-name: sf-shaft-a; }
+.sf-shaft--m2 { left: -18.87%; top: -75px; width: 82.26%; height: 657px; animation-name: sf-shaft-b; }
+.sf-shaft--m3 { left: -45.45%; top: -78px; width: 111.35%; height: 581px; animation-name: sf-shaft-c; }
+.sf-particle--m1 { left: 41.54%; top: 470px; --dx: 8px; --dy: -182px; animation-delay: 0s; }
+.sf-particle--m2 { left: 53.33%; top: 520px; --dx: -6px; --dy: -154px; animation-delay: 1.3s; }
+.sf-particle--m3 { left: 63.08%; top: 430px; --dx: 10px; --dy: -210px; animation-delay: 0.6s; }
+.sf-particle--m4 { left: 72.05%; top: 560px; --dx: -4px; --dy: -126px; animation-delay: 2.4s; }
+.sf-particle--m5 { left: 80%; top: 480px; --dx: 7px; --dy: -168px; animation-delay: 3.1s; }
+.sf-particle--m6 { left: 88.21%; top: 540px; --dx: -9px; --dy: -140px; animation-delay: 0.9s; }
+.sf-particle--m7 { left: 95.38%; top: 410px; --dx: 5px; --dy: -112px; animation-delay: 4.2s; }
+.sf-particle--m8 { left: 57.95%; top: 360px; --dx: -7px; --dy: -196px; animation-delay: 1.8s; }
+.sf-particle--m9 { left: 76.41%; top: 330px; --dx: 6px; --dy: -147px; animation-delay: 2.9s; }
+.sf-particle--m10 { left: 48.72%; top: 580px; --dx: -5px; --dy: -105px; animation-delay: 5s; }
+
+/* landing footer (Figma "Trust and footer"): trust strip + brand and two link columns */
+.sf-landing-footer { padding: 0; display: flex; flex-direction: column; --landing-gutter: clamp(24px, 4.44vw, 64px); }
+.sf-trust { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 24px 32px; margin: 0; padding: 36px var(--landing-gutter); border-bottom: 1px solid var(--color-bg-inverse-raised); font-size: var(--text-body); }
 .sf-trust li { display: flex; align-items: center; gap: 12px; }
 .sf-trust img { color: var(--color-text-on-inverse-muted); }
-.sf-footer-content { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 32px; padding: 40px var(--page-gutter) 32px; }
-.sf-footer-brand { display: flex; flex-direction: column; gap: 16px; flex: 0 1 440px; }
+.sf-footer-content { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 32px; padding: 40px var(--landing-gutter) 32px; }
+.sf-footer-brand { display: flex; flex-direction: column; gap: 16px; flex: 1 1 240px; max-width: 440px; }
 .sf-footer-wordmark { font-family: var(--font-display); font-weight: 700; font-size: 32px; line-height: 40px; letter-spacing: -0.02em; }
 .sf-footer-muted { color: var(--color-text-on-inverse-muted); }
-.sf-landing-footer > .sf-footer-muted { padding: 24px var(--page-gutter); }
+.sf-landing-footer > .sf-footer-muted { padding: 24px var(--landing-gutter); }
 .sf-footer-links { flex: 0 1 228px; display: flex; flex-direction: column; gap: 12px; }
 .sf-footer-heading { font-family: var(--font-body); font-size: var(--text-body-sm); font-weight: 600; line-height: 1.5; letter-spacing: 0; color: var(--color-text-inverse); margin: 0; }
 .sf-footer-links ul { display: flex; flex-direction: column; gap: 4px; }
 .sf-footer-links a { display: inline-flex; align-items: center; min-height: var(--tap); min-width: var(--tap); color: var(--color-text-on-inverse-muted); text-decoration: none; }
 .sf-footer-links a:hover { color: var(--color-text-inverse); text-decoration: underline; }
+@media (max-width: 767.98px) {
+  .sf-trust { flex-direction: column; padding-block: 32px; }
+  .sf-footer-brand { flex-basis: 100%; max-width: none; }
+  .sf-footer-links { flex: 1 1 140px; }
+}
 
 /* ---------- product detail extras ---------- */
 .sf-detail .product-card__photo.sf-detail__photo { object-fit: cover; }

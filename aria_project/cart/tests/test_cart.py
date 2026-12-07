@@ -117,6 +117,16 @@ class CartViewTests(TestCase):
         resp = self.client.get(reverse('cart:add', args=[self.mask.product_id]))
         self.assertEqual(resp.status_code, 405)
 
+    def test_add_returns_to_a_same_site_next_page_only(self):
+        url = reverse('cart:add', args=[self.mask.product_id])
+        detail = reverse('products:detail', args=[self.mask.product_id])
+        self.assertRedirects(self.client.post(url, {'quantity': 1, 'next': '/'}), '/',
+                             fetch_redirect_response=False)
+        for evil in ('https://evil.example/', '//evil.example/', 'javascript:alert(1)'):
+            with self.subTest(next=evil):
+                self.assertRedirects(self.client.post(url, {'quantity': 1, 'next': evil}), detail,
+                                     fetch_redirect_response=False)
+
     def test_over_stock_line_shows_only_n_left(self):
         self.client.post(reverse('cart:add', args=[self.mask.product_id]), {'quantity': 5})
         self.assertContains(self.client.get(reverse('cart:detail')), 'Only 3 left')

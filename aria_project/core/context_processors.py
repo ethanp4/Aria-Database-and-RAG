@@ -2,6 +2,9 @@ from accounts.models import ROLE_ADMIN, ROLE_STAFF
 from accounts.permissions import current_account
 from products.models import Category
 
+# storefront header, landing "Shop by category" and landing footer (Figma D-00: one row)
+NAV_CATEGORIES = 6
+
 # console tab (templates/_console_nav.html) for each staff/admin view name prefix
 CONSOLE_TABS = (
     ('console:', 'home'),
@@ -26,7 +29,8 @@ def site_nav(request):
     is_admin = account is not None and account.account_type == ROLE_ADMIN
     shopper = account is None or account.account_type not in (ROLE_STAFF, ROLE_ADMIN)
     # lazy queryset: only queried by templates that render the storefront nav
-    categories = Category.objects.order_by('name')[:6] if shopper else Category.objects.none()
+    categories = (Category.objects.order_by('position', 'name')[:NAV_CATEGORIES] if shopper
+                  else Category.objects.none())
     view_name = getattr(getattr(request, 'resolver_match', None), 'view_name', '') or ''
     return {
         'is_admin_viewer': is_admin,
