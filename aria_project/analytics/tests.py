@@ -106,7 +106,7 @@ class Fixture(TestCase):
             refund.refresh_from_db()
             refund_services.approve(refund, cls.staff, refund.version)
             refund.refresh_from_db()
-            refund_services.complete(refund, cls.staff)
+            refund_services.complete(refund, cls.admin)  # not the approver (separation of duties)
         cls.refund = Refund.objects.get(pk=refund.pk)
 
     def setUp(self):

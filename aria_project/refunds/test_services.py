@@ -61,6 +61,8 @@ class RefundTestBase(TestCase):
         self.alice = make_account('alice')
         self.bob = make_account('bob')
         self.staff = make_account('sam', ROLE_STAFF)
+        # approvals in these tests are made by someone other than the issuer (separation of duties)
+        self.approver = make_account('max', ROLE_STAFF)
         self.admin = make_account('ada', ROLE_ADMIN)
         self.order = make_paid_order(self.alice)
         self.mask = self.order.mask_line
@@ -69,7 +71,7 @@ class RefundTestBase(TestCase):
 
     def approved(self, items=None):
         r = request(self.alice, self.order, items or [(self.mask.pk, 1)])
-        return services.approve(r, self.staff, r.version)
+        return services.approve(r, self.approver, r.version)
 
     def events(self, refund):
         return list(RefundEvent.objects.filter(refund=refund).order_by('event_id')
@@ -382,7 +384,7 @@ class TransitionTests(RefundTestBase):
         r.refresh_from_db()
         self.assertEqual((r.status, r.version, r.decided_by, r.decided_at), ('requested', 3, None, None))
         self.assertEqual(self.events(r)[-1], ('approval_undone', 'approved', 'requested'))
-        r = services.approve(r, self.staff, r.version)
+        r = services.approve(r, self.approver, r.version)
         r = services.complete(r, self.staff, gateway=self.gw)
         with self.assertRaises(InvalidTransition):
             services.undo_approval(r, self.staff, r.version)
@@ -442,6 +444,27 @@ class CompleteTests(RefundTestBase):
         self.assertEqual(len(self.refund_calls()), 1)
         self.assertEqual(InventoryMovement.objects.filter(reason='REFUND').count(), 1)
         self.assertEqual(RefundEvent.objects.filter(refund=r, action='refunded').count(), 1)
+
+    def test_approver_cannot_issue_their_own_approval(self):
+        # M4: separation of duties; nothing is sent and the refund stays approved
+        r = request(self.alice, self.order, [(self.mask.pk, 1)])
+        r = services.approve(r, self.staff, r.version)
+        with self.assertRaisesMessage(InvalidTransition, 'a second person must issue it'):
+            services.complete(r, self.staff, gateway=self.gw)
+        r.refresh_from_db()
+        self.assertEqual(r.status, 'approved')
+        self.assertIsNone(r.payout_attempted_at)
+        self.assertEqual(self.refund_calls(), [])
+
+    def test_another_staff_member_can_issue(self):
+        r = self.approved()
+        other = make_account('kim', ROLE_STAFF)
+        self.assertEqual(services.complete(r, other, gateway=self.gw).status, 'refunded')
+
+    def test_admin_may_issue_their_own_approval(self):
+        r = request(self.alice, self.order, [(self.mask.pk, 1)])
+        r = services.approve(r, self.admin, r.version)
+        self.assertEqual(services.complete(r, self.admin, gateway=self.gw).status, 'refunded')
 
     def test_complete_requires_approval(self):
         r = request(self.alice, self.order, [(self.mask.pk, 1)])
@@ -519,7 +542,7 @@ class CompleteTests(RefundTestBase):
             with self.subTest(reason=reason):
                 order = make_paid_order(self.alice)
                 r = request(self.alice, order, [(order.mask_line.pk, 2)], reason=reason)
-                r = services.approve(r, self.staff, r.version)
+                r = services.approve(r, self.approver, r.version)
                 r = services.complete(r, self.staff, gateway=self.gw)
                 self.assertEqual(r.status, 'refunded')
                 product = Product.objects.get(pk=order.mask_line.product_id)

@@ -128,6 +128,16 @@ def _require_decider(actor):
         raise PermissionDenied('Only staff and admins can decide refunds.')
 
 
+SECOND_PERSON_MESSAGE = ('You approved this refund, so a second person must issue it: '
+                         'another staff member or an admin.')
+
+
+def needs_second_person(refund, actor):
+    """Separation of duties: whoever approved a refund may not also pay it out, unless an admin."""
+    return (actor is not None and actor.account_type != ROLE_ADMIN
+            and refund.decided_by_id is not None and refund.decided_by_id == actor.pk)
+
+
 def _parse_key(value):
     try:
         return value if isinstance(value, uuid.UUID) else uuid.UUID(str(value))
@@ -498,6 +508,9 @@ def complete(refund, actor, gateway=None):
     timeout or crash returns the provider's first answer and never refunds twice. Calling
     complete on a refunded refund returns it unchanged without touching the gateway.
 
+    Separation of duties: the approver cannot issue their own approval (InvalidTransition)
+    unless they are an admin.
+
     Raises PermissionDenied, InvalidTransition, RefundGatewayError. After a timeout the
     message says the refund may have been sent; retrying complete confirms it. After a
     definite gateway decline the payout marker is cleared again (no money moved).
@@ -511,6 +524,8 @@ def complete(refund, actor, gateway=None):
             return r
         if r.status != Refund.Status.APPROVED:
             raise InvalidTransition('Only an approved refund can be paid out.')
+        if needs_second_person(r, actor):
+            raise InvalidTransition(SECOND_PERSON_MESSAGE)
         payment = Payment.objects.get(pk=r.payment_id)
         if payment.refunded_amount + r.amount > payment.amount:
             raise InvalidTransition('This refund is more than is left on the payment.')

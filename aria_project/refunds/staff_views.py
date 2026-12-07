@@ -126,7 +126,9 @@ def queue_view(request):
         if value.strip().isdigit():
             selected.add(int(value))
 
+    viewer = current_account(request)
     for r in rows:
+        r.needs_second_person = r.status == Refund.Status.APPROVED and services.needs_second_person(r, viewer)
         r.customer = customer_name(r)
         r.product_label = first_item_label(r)
         r.changed = since is not None and r.updated_at > since
@@ -204,6 +206,8 @@ def _detail_context(request, refund):
     if assist_on:
         suggestion = assist.suggest(refund, declined_before=history['declined'] if history else 0)
     no_payout = refund.payout_attempted_at is None
+    second_person = (refund.status == Refund.Status.APPROVED
+                     and services.needs_second_person(refund, current_account(request)))
     changed = None
     if request.GET.get('changed') and events:
         last = events[-1]
@@ -222,7 +226,8 @@ def _detail_context(request, refund):
         'can_approve': refund.status == Refund.Status.REQUESTED and no_payout,
         'can_decline': refund.status == Refund.Status.REQUESTED and no_payout,
         'can_undo': refund.status == Refund.Status.APPROVED and no_payout,
-        'can_complete': refund.status == Refund.Status.APPROVED,
+        'can_complete': refund.status == Refund.Status.APPROVED and not second_person,
+        'needs_second_person': second_person,
         'payout_pending': refund.status == Refund.Status.APPROVED and not no_payout,
         'changed': changed,
         'toast': _toast(refund, request.GET.get('done')),

@@ -43,9 +43,9 @@ class ConsoleTestBase(TestCase):
         order = self.order if account == self.alice else make_paid_order(account)
         return request(account, order, [(order.mask_line.pk, qty)], reason=reason)
 
-    def approved(self):
+    def approved(self, by=None):
         r = self.new_refund()
-        return services.approve(r, self.staff, r.version)
+        return services.approve(r, by or self.staff, r.version)
 
     def url(self, name, refund):
         return reverse(f'refunds:{name}', args=[refund.pk])
@@ -184,7 +184,7 @@ class ConfirmationRequiredTests(ConsoleTestBase):
         self.assertEqual(refund.decline_reason, 'Item was worn')
 
     def test_issue_refund_needs_confirm(self):
-        refund = self.approved()
+        refund = self.approved(by=self.other_staff)  # the approver can't issue (separation of duties)
         self.client.post(self.url('staff_complete', refund), {'expected_version': refund.version})
         refund.refresh_from_db()
         self.assertEqual(refund.status, Refund.Status.APPROVED)
@@ -233,7 +233,7 @@ class StaleAndPayoutTests(ConsoleTestBase):
         self.assertEqual(refund.status, Refund.Status.REQUESTED)
 
     def test_undo_after_a_payout_attempt_says_it_may_have_been_sent(self):
-        refund = self.approved()
+        refund = self.approved(by=self.other_staff)
         Refund.objects.filter(pk=refund.pk).update(payout_attempted_at=timezone.now())
         r = self.client.post(self.url('staff_undo', refund), {'expected_version': refund.version, 'confirm': '1'},
                              follow=True)
@@ -241,6 +241,51 @@ class StaleAndPayoutTests(ConsoleTestBase):
         self.assertContains(r, 'Retry issuing refund')
         refund.refresh_from_db()
         self.assertEqual(refund.status, Refund.Status.APPROVED)
+
+
+class SeparationOfDutiesTests(ConsoleTestBase):
+    """M4: the person who approved a refund cannot also issue it (admins excepted)."""
+
+    def mine(self):
+        r = self.new_refund()
+        return services.approve(r, self.staff, r.version)
+
+    def test_detail_and_queue_say_a_second_person_must_issue(self):
+        refund = self.mine()
+        page = self.client.get(self.url('staff_detail', refund))
+        self.assertContains(page, 'Needs a second person to issue')
+        self.assertNotContains(page, 'id="complete-form"')
+        self.assertContains(page, 'id="undo-form"')  # the approver can still undo
+        self.assertContains(self.client.get(reverse('refunds:staff_queue')), 'Needs a second person to issue')
+
+    def test_posting_issue_anyway_is_refused(self):
+        refund = self.mine()
+        r = self.client.post(self.url('staff_complete', refund),
+                             {'expected_version': refund.version, 'confirm': '1'}, follow=True)
+        self.assertContains(r, 'a second person must issue it')
+        refund.refresh_from_db()
+        self.assertEqual(refund.status, Refund.Status.APPROVED)
+
+    def test_another_staff_member_sees_and_uses_issue(self):
+        refund = self.mine()
+        login(self.client, self.other_staff)
+        page = self.client.get(self.url('staff_detail', refund))
+        self.assertContains(page, 'id="complete-form"')
+        self.assertNotContains(page, 'Needs a second person to issue')
+        self.client.post(self.url('staff_complete', refund), {'expected_version': refund.version, 'confirm': '1'})
+        refund.refresh_from_db()
+        self.assertEqual(refund.status, Refund.Status.REFUNDED)
+
+    def test_bulk_approved_refunds_need_a_second_person_too(self):
+        r1, r2 = self.new_refund(), self.new_refund(account=make_account('bob'))
+        self.client.post(reverse('refunds:staff_bulk'), {
+            'action': 'approve', 'refund': [f'{r.pk}:{r.version}' for r in (r1, r2)], 'confirm': '1'})
+        for refund in (r1, r2):
+            refund.refresh_from_db()
+            self.assertEqual(refund.decided_by, self.staff)
+            with self.assertRaises(services.InvalidTransition):
+                services.complete(refund, self.staff)
+            self.assertEqual(services.complete(refund, self.other_staff).status, Refund.Status.REFUNDED)
 
 
 class BulkTests(ConsoleTestBase):
@@ -492,7 +537,7 @@ class FlagsAndHomeTests(ConsoleTestBase):
     def test_home_figures(self):
         old = self.new_refund()
         Refund.objects.filter(pk=old.pk).update(created_at=timezone.now() - timedelta(hours=30), risk_level='high')
-        paid = services.approve(self.new_refund(account=make_account('bob'), reason='damaged'), self.staff, 1)
+        paid = services.approve(self.new_refund(account=make_account('bob'), reason='damaged'), self.other_staff, 1)
         services.complete(paid, self.staff)
         r = self.client.get(reverse('console:home'))
         self.assertEqual(r.context['awaiting'], 1)

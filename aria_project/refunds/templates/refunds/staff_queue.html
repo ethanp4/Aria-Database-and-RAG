@@ -177,7 +177,7 @@
                         <td>{{ r.get_reason_display }}</td>
                         <td>{% include "refunds/_risk_pill.html" with level=r.risk_level %}</td>
                         <td class="console-nowrap">{{ r.created_at|date:"M j, H:i" }}</td>
-                        <td>{% include "refunds/_staff_status.html" with status=r.status label=r.get_status_display %}</td>
+                        <td>{% include "refunds/_staff_status.html" with status=r.status label=r.get_status_display %}{% if r.needs_second_person %}<span class="queue-table__note">Needs a second person to issue</span>{% endif %}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

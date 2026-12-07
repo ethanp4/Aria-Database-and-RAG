@@ -124,6 +124,7 @@
                 {% if can_approve or can_undo or can_complete %}
                 <p class="console-muted">
                     {% if can_approve %}Approving does not send money yet: you can undo it until the refund is issued.
+                    {% elif needs_second_person %}<strong>Needs a second person to issue.</strong> You approved this refund, so another staff member or an admin issues it. You can still undo the approval.
                     {% elif can_undo %}Approved. Issue the refund to send the money, or undo the approval.
                     {% else %}Retry issuing the refund to confirm the payout.{% endif %}
                 </p>

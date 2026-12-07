@@ -80,7 +80,7 @@ class RefundConcurrencyTests(TransactionTestCase):
     def test_parallel_completes_call_gateway_once(self):
         refund = self.new_request()
         sam = make_account('sam', ROLE_STAFF)
-        refund = services.approve(refund, sam, 1)
+        refund = services.approve(refund, make_account('max', ROLE_STAFF), 1)  # a second person issues
         gw = FakeGateway()
         results = self.race(lambda: services.complete(refund, sam, gateway=gw),
                             lambda: services.complete(refund, sam, gateway=gw))
