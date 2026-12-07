@@ -4,6 +4,7 @@ Threads, not just processes: the chatbot streams answers (server-sent events) fo
 minute, and a sync worker would be blocked for the whole stream. Each process loads the
 fastembed model (~100 MB RAM) once, so scale with threads first and processes second.
 """
+import logging
 import os
 import re
 
@@ -37,8 +38,30 @@ def redact(value):
     return GUEST_LINK_SECRET.sub(r'\g<1>[redacted]', value) if isinstance(value, str) else value
 
 
+class RedactingFilter(logging.Filter):
+    """Removes the guest-link secret from error-log records (a worker timeout or traceback can
+    quote the request line), in the message and in its %-format arguments."""
+
+    def filter(self, record):
+        record.msg = redact(record.msg)
+        if isinstance(record.args, tuple):
+            record.args = tuple(redact(arg) for arg in record.args)
+        elif isinstance(record.args, dict):
+            record.args = {key: redact(arg) for key, arg in record.args.items()}
+        if record.exc_text:
+            record.exc_text = redact(record.exc_text)
+        return True
+
+
 class RedactingLogger(Logger):
-    """gunicorn's logger with the guest-link secret removed from the request line, path and referer."""
+    """gunicorn's logger with the guest-link secret removed from the access log (request line,
+    path, referer) and from the error log (RedactingFilter)."""
+
+    def setup(self, cfg):
+        super().setup(cfg)
+        for handler in self.error_log.handlers:
+            if not any(isinstance(f, RedactingFilter) for f in handler.filters):
+                handler.addFilter(RedactingFilter())  # on handlers: also covers records from children
 
     def atoms(self, resp, req, environ, request_time):
         atoms = super().atoms(resp, req, environ, request_time)
