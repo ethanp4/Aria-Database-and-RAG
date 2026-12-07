@@ -135,7 +135,8 @@ def _gen_key(kind, value):
 
 
 def _login_parts(request, username, namespace=''):
-    ip = client_ip(request)
+    raw_ip = client_ip(request)
+    ip = _valid_ip(raw_ip) or raw_ip  # canonical form, as clear_login_limits uses
     user = f'{namespace}{(username or "").strip().lower()}'
     gens = cache.get_many([LOGIN_GEN_ALL, _gen_key('ip', ip), _gen_key('u', user)])
     g_all = gens.get(LOGIN_GEN_ALL, 0)

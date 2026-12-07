@@ -175,6 +175,12 @@ class LoginRateLimitTests(TestCase):
         call_command('clear_login_limits', '--ip', '10.0.0.1', stdout=StringIO())
         self.assertEqual(self.sign_in('10.0.0.1').status_code, 302)
 
+    def test_clear_login_limits_by_ip_matches_a_non_canonical_ipv6_client(self):
+        noncanonical = '2001:DB8:0:0:0:0:0:1'
+        self.lock_pair(noncanonical)
+        call_command('clear_login_limits', '--ip', '2001:db8::1', stdout=StringIO())
+        self.assertEqual(self.sign_in(noncanonical).status_code, 302)
+
     def test_clear_login_limits_ip_leaves_other_ips_locked(self):
         self.lock_pair('10.0.0.1')
         self.lock_pair('10.0.0.2')
