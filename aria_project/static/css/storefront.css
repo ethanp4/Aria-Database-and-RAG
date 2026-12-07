@@ -104,7 +104,7 @@
 .sf-cart-line__name { font-weight: 600; color: var(--color-text-primary); text-decoration: none; }
 .sf-cart-line__name:hover { color: var(--color-brand-primary); text-decoration: underline; }
 .sf-cart-line__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 16px; }
-.sf-cart-line__actions form { margin: 0; display: flex; align-items: center; gap: 8px; }
+.sf-cart-line__actions form { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .sf-cart-line__actions .btn-link { padding: 0; }
 .sf-summary .summary-row { font-size: var(--text-body-sm); padding: 0; }
 .sf-summary .summary-row span:last-child { font-weight: 500; white-space: nowrap; }
