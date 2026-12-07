@@ -50,12 +50,15 @@ TYPE_NAMES = {
     'smb': r'marker buoy',
     'cutter': r'\mknife\M|\mcutter\M',
     'hose': r'\mhose\M',
+    # cylinders, not tank accessories ("Tank banger", "Tank pressure transmitter")
+    'tank': r'\mcylinders?\M|\mtanks?\M(?!\s+(?:banger|pressure))',
 }
 TYPE_LABELS = {
     'wetsuit': 'wetsuits', 'bcd': 'BCDs', 'regulator': 'regulators', 'fins': 'fins', 'mask': 'masks',
     'snorkel': 'snorkels', 'computer': 'dive computers', 'boots': 'boots', 'gloves': 'gloves',
     'hood': 'hoods', 'light': 'dive lights', 'gauge': 'gauges', 'compass': 'compasses',
     'smb': 'surface marker buoys', 'cutter': 'knives and cutters', 'hose': 'hoses',
+    'tank': 'scuba cylinders (tanks)',
 }
 MAX_PRODUCTS = 60
 

@@ -9,7 +9,9 @@ Keys (all present; the page renders each Figma AI-Feature state from them):
     spoken     the one short line read aloud (and shown as "Spoken reply")
     announce   the screen-reader live-region text (Figma script column)
     cards      [{heading, lines: [str], tone: '' | 'source' | 'warning' | 'flag'}]
-    products   catalogue.product_facts rows (links, price incl. promotion, stock label)
+    products   catalogue.product_facts rows (links, price incl. promotion, stock label), each listed
+               once; a row may add label (family name), price_label (family price or range),
+               detail [str] (sizes in stock, compatibility verdict) and tone ('' | 'warning')
     size_guide None | {title, rows: [{size, name, summary, product}], selected}  (manual guide 2104:39)
     choices    [{label, question}] buttons that ask a follow-up question
     sources    [str] cited sources
@@ -17,6 +19,7 @@ Keys (all present; the page renders each Figma AI-Feature state from them):
     primary    None | {label, url}
     proposal   None | {product_id, name, size, size_name, price, currency} (add to cart needs approval)
     refine     the facts may be worded by the model (after consent); orders never are
+    human      offer a person (the catalogue has nothing to show)
 
 `policy` means "not a catalogue question": the page sends signed-in visitors' policy questions to
 the RAG chatbot (chatbot:stream), which refuses when it has no source (invariant 6).
@@ -36,6 +39,9 @@ CATALOGUE_SOURCE = 'Aria catalogue (live stock and prices)'
 SIZE_SOURCE = 'Aria size chart'
 SIZING_NOTE = 'This is a sizing suggestion, not dive-safety advice.'
 MAX_GROUPS = 8
+WARN_VERDICTS = ('no', 'colder', 'drysuit', 'unknown', 'proprietary')
+# "oxygen tank": recreational cylinders hold air or nitrox; said once, without guessing anything else
+NOT_OXYGEN = 'Recreational scuba cylinders hold compressed air (or nitrox), not pure oxygen.'
 
 # untrusted catalogue text that tries to instruct the assistant (Figma AI-10, 2104:37)
 _INSTRUCTION = re.compile(
@@ -77,7 +83,7 @@ def _base(kind, **fields):
     return {
         'kind': kind, 'eyebrow': 'Ask Aria', 'title': '', 'subtitle': '', 'spoken': '', 'announce': '',
         'cards': [], 'products': [], 'size_guide': None, 'choices': [], 'sources': [], 'note': '',
-        'primary': None, 'proposal': None, 'refine': False,
+        'primary': None, 'proposal': None, 'refine': False, 'human': False,
         **fields,
     }
 
@@ -161,8 +167,7 @@ def _orders(text, account):
                  announce=f'Order status ready. {sum(1 for c in cards if c["heading"].startswith("Order "))} '
                           'order records shown. My orders link available.',
                  cards=cards, sources=['Your orders'],
-                 primary={'label': 'Go to my orders', 'url': reverse('orders:history')},
-                 note='Aria explains only. It can’t change, cancel or refund an order.')
+                 primary={'label': 'Go to my orders', 'url': reverse('orders:history')})
 
 
 def _sign_in_for_orders():
@@ -359,18 +364,19 @@ def _compat_answer(question, types, product, can_shop):
     if not verdicts:
         return None
     sources = sorted({v.source for v in verdicts})
+    # one row per product, its verdicts inside it: the product is listed once (task 13)
     facts = catalogue.product_facts(dict.fromkeys(v.product for v in verdicts))
+    for fact in facts:
+        mine = [v for v in verdicts if v.product.pk == fact['id']]
+        fact['detail'] = [v.text for v in mine]
+        fact['tone'] = 'warning' if any(v.verdict in WARN_VERDICTS for v in mine) else ''
     title = 'Compatibility check'
     return _base('answer', eyebrow='Ask Aria · Answer', title=title,
                  subtitle='From catalogue details and Aria’s compatibility guide',
                  spoken='Here’s what the catalogue says. Details are below.',
                  announce=f'Answer ready. {len(verdicts)} compatibility '
                           f'{"result" if len(verdicts) == 1 else "results"}. Source: {sources[0]}.',
-                 cards=_flags(items) + [_card(v.product.name, v.text, tone='warning' if v.verdict in
-                                              ('no', 'colder', 'drysuit', 'unknown', 'proprietary') else '')
-                                        for v in verdicts]
-                 + [_card(f'Source · {", ".join(sources)}', 'Attributes from the Aria catalogue', tone='source')],
-                 products=facts, sources=sources + [CATALOGUE_SOURCE],
+                 cards=_flags(items), products=facts, sources=sources + [CATALOGUE_SOURCE],
                  note='Life-support gear: if the catalogue doesn’t state it, ask our dive staff before you buy.',
                  primary={'label': 'Open product page', 'url': facts[0]['url']} if len(facts) == 1 else None,
                  proposal=_proposal(facts[0], can_shop) if len(facts) == 1 and product is not None else None,
@@ -380,33 +386,46 @@ def _compat_answer(question, types, product, can_shop):
 def _list_answer(question, types, product, can_shop):
     items = [product] if product is not None else catalogue.find_products(types)
     label = catalogue.TYPE_LABELS.get(types[0], 'products') if types else 'products'
+    oxygen_note = NOT_OXYGEN if question.oxygen and 'tank' in types else ''
     if not items:
         return _base('answer', eyebrow='Ask Aria · Answer', title=f'No {label} in the catalogue',
                      subtitle='Checked the Aria catalogue', spoken=f'Aria doesn’t list any {label} right now.',
-                     announce=f'Answer ready. No {label} found in the Aria catalogue.',
+                     announce=f'Answer ready. No {label} found in the Aria catalogue. Talk to Aria staff link '
+                              'available.',
                      cards=[_card('Nothing found', f'Aria’s catalogue has no {label} right now. Our dive staff can '
-                                  'help you find an alternative.')], sources=[CATALOGUE_SOURCE])
+                                  'help you find an alternative.', oxygen_note)],
+                     sources=[CATALOGUE_SOURCE], human=True)
     groups = _groups(items)[:MAX_GROUPS]
     stock_only = 'stock' in question.wants and 'price' not in question.wants
-    cards, shown = [], []
+    rows, sold_out = [], []
     for family, members in groups:
         facts = catalogue.product_facts(members)
         in_stock = [f for f in facts if f['stock'] != 'out']
         if family:
+            # one row per family: the in-stock sizes and the family's price go inside it
             sizes = ', '.join(f"{f['size']} ({f['stock_label'].lower()})" for f in in_stock) or 'none'
-            prices = sorted({f['price'] for f in facts})
+            prices = sorted({f['price'] for f in facts}, key=float)
             currency = facts[0]['currency']
             price = (f"${prices[0]} {currency}" if len(prices) == 1
                      else f"${prices[0]}–${prices[-1]} {currency}")
-            cards.append(_card(_family_name(members), f'Sizes in stock: {sizes}', f'Price: {price}'
-                               + (' · on sale' if any(f['on_sale'] for f in facts) else '')))
-            shown.append(in_stock[0] if in_stock else facts[0])
+            row = {**(in_stock[0] if in_stock else facts[0]), 'label': _family_name(members),
+                   'detail': [f'Sizes in stock: {sizes}'],
+                   'price_label': price + (' · on sale' if any(f['on_sale'] for f in facts) else '')}
         else:
-            shown.append(facts[0])
-    in_stock_count = sum(1 for f in shown if f['stock'] != 'out')
+            row = facts[0]
+        (rows if row['stock'] != 'out' else sold_out).append(row)
+    # list what can be bought; name the rest once, in the note (each product appears once)
+    shown = rows or sold_out
+    hidden = sold_out if rows else []
+    notes = [oxygen_note] if oxygen_note else []
+    if hidden:
+        names = ', '.join(r.get('label') or r['name'] for r in hidden)
+        notes.append(f'Also in the catalogue but out of stock: {names}.')
+    in_stock_count = len(rows)
+    total = len(shown) + len(hidden)
     if stock_only:
         title = f'In stock: {label}'
-        spoken = (f'{in_stock_count} of {len(shown)} {label} are in stock. Details are below.' if len(shown) > 1
+        spoken = (f'{in_stock_count} of {total} {label} are in stock. Details are below.' if total > 1
                   else f'{shown[0]["name"]}: {shown[0]["stock_label"].lower()}.')
     elif 'price' in question.wants:
         title = f'Current prices: {label}'
@@ -420,7 +439,7 @@ def _list_answer(question, types, product, can_shop):
                  spoken=spoken,
                  announce=f'Answer ready. {len(shown)} {label} listed, {in_stock_count} in stock. '
                           f'Source: Aria catalogue. Product links available.',
-                 cards=_flags(items) + cards, products=shown, sources=[CATALOGUE_SOURCE],
+                 cards=_flags(items), products=shown, sources=[CATALOGUE_SOURCE], note=' '.join(notes),
                  primary={'label': 'Open product page', 'url': shown[0]['url']} if len(shown) == 1 else None,
                  proposal=_proposal(shown[0], can_shop) if len(shown) == 1 and product is not None else None,
                  refine=True)
@@ -453,6 +472,9 @@ def compose(text, *, account=None, product=None, can_shop=True):
         return _base('policy') if signed_in else _out_of_scope(False, other_sites=False)
 
     types = question.types or ([_type_of(product)] if product is not None and _type_of(product) else [])
+    if 'tank' in types and len(types) > 1:
+        # "which BCD works with twin tanks?": the tank is what the other gear must fit
+        types = [t for t in types if t != 'tank']
     if question.types and product is not None and _type_of(product) not in question.types:
         product = None  # the question is about another kind of gear than the page's product
     catalogue_question = bool(types) and bool(question.wants)

@@ -145,3 +145,21 @@ class LimitTests(SimpleTestCase):
         for text, limit in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(parse(text).limit, limit)
+
+
+class BrowseIntentTests(SimpleTestCase):
+    """Task 13: catalogue-browse phrasings name a gear type and a want, so they stay off the policy bot."""
+
+    def test_oxygen_tank_is_a_tank_question(self):
+        q = parse('what type of oxygen tanks do you sell here')
+        self.assertEqual(q.types, ['tank'])
+        self.assertTrue(q.oxygen)
+        self.assertIn('stock', q.wants)
+        self.assertFalse(q.policy)
+
+    def test_cylinder_and_show_me(self):
+        self.assertEqual(parse('do you have aluminium cylinders?').types, ['tank'])
+        q = parse('show me fins')
+        self.assertEqual(q.types, ['fins'])
+        self.assertEqual(q.wants, {'search'})
+        self.assertFalse(parse('show me fins').oxygen)

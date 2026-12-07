@@ -55,8 +55,11 @@ def facts_text(answer):
     for card in answer['cards']:
         lines.append(f"{card['heading']}: " + ' '.join(card['lines']))
     for p in answer['products']:
-        price = f"${p['price']} {p['currency']}" + (f" (sale; list ${p['list_price']})" if p['on_sale'] else '')
-        lines.append(f"Product: {p['name']} · {price} · {p['stock_label']}")
+        price = p.get('price_label') or (f"${p['price']} {p['currency']}"
+                                         + (f" (sale; list ${p['list_price']})" if p['on_sale'] else ''))
+        # the row's own detail (sizes in stock, compatibility verdict) is part of the facts
+        lines.append(' · '.join([f"Product: {p.get('label') or p['name']}", price, p['stock_label'],
+                                 *p.get('detail', [])]))
     if answer['note']:
         lines.append(answer['note'])
     if answer['sources']:

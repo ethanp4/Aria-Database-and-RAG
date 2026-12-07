@@ -11,6 +11,7 @@ parse(text) -> Question:
     wants         subset of {'size', 'thickness', 'stock', 'price', 'compat', 'search'}
     valve         'din' | 'yoke' | None (the shopper's tank valve)
     twin          the shopper mentioned twin cylinders
+    oxygen        the shopper said "oxygen" or "O2" (as in "oxygen tank")
     policy        the question names a store-policy or service topic (returns, refunds, shipping,
                   warranty, cancelling, tax, privacy, account): it goes to the policy chatbot even
                   when it names gear ("can I return a wetsuit?"), unless body measurements or a
@@ -39,6 +40,8 @@ TYPES = {
     'smb': r'\bsmbs?\b|marker buoys?|\bdsmb\b',
     'cutter': r'\bknife\b|\bknives\b|\bcutters?\b',
     'hose': r'\bhoses?\b',
+    # scuba cylinders; many shoppers say "oxygen tank" (answers.py corrects that gently)
+    'tank': r'\btanks?\b|\bcylinders?\b',
 }
 _TYPES = {key: re.compile(pattern, re.I) for key, pattern in TYPES.items()}
 
@@ -98,6 +101,7 @@ _MM = re.compile(r'(\d(?:\.\d)?)\s*(?:/\s*\d\s*)?mm\b', re.I)
 _VALVE_DIN = re.compile(r'\bdin\b', re.I)
 _VALVE_YOKE = re.compile(r'\b(?:yoke|int|a-clamp)\b', re.I)
 _TWIN = re.compile(r'\b(?:twin\w*|doubles|sidemount)\b', re.I)
+_OXYGEN = re.compile(r'\b(?:oxygen|o2)\b', re.I)
 
 INCH = 2.54
 POUND = 0.45359237
@@ -113,6 +117,7 @@ class Question:
     wants: set = field(default_factory=set)
     valve: str | None = None
     twin: bool = False
+    oxygen: bool = False
     policy: bool = False
     limit: str | None = None
 
@@ -195,6 +200,7 @@ def parse(text):
     elif _VALVE_YOKE.search(text):
         question.valve = 'yoke'
     question.twin = bool(_TWIN.search(text))
+    question.oxygen = bool(_OXYGEN.search(text))
 
     wants = {name for name, pattern in _WANTS.items() if pattern.search(text)}
     if question.measurements:

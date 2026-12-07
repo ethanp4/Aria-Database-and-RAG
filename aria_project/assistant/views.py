@@ -28,7 +28,7 @@ from accounts.models import ROLE_CUSTOMER
 from accounts.permissions import current_account
 from chatbot import consent
 from chatbot.providers import ProviderUnavailable
-from chatbot.views import MAX_QUESTION_LENGTH
+from chatbot.views import IDENTITY_HEADER, MAX_QUESTION_LENGTH, identity
 from core.ratelimit import Lock, client_ip, hit as rate_limit_hit
 from products.models import Product
 
@@ -83,6 +83,13 @@ def _stream(answer, question, refine, consented, lock):
 
 @require_POST
 def ask_view(request):
+    response = _ask(request)
+    # who the session is signed in as now: the page warns when another tab changed it (task 13)
+    response[IDENTITY_HEADER] = identity(current_account(request))
+    return response
+
+
+def _ask(request):
     if not rate_limit_hit(request, 'assistant'):
         return JsonResponse({'error': MSG_RATE_LIMITED}, status=429)
     try:

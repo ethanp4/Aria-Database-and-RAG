@@ -134,21 +134,42 @@ class CatalogueAnswerTests(AssistantTestCase):
         Product.objects.filter(pk=self.bcds['L'].pk).update(stock_quantity=0)
         answer = answer_of(ask(self.client, 'Which BCDs are in stock?'))
         self.assertEqual(answer['title'], 'In stock: BCDs')
-        lines = answer['cards'][0]['lines']
-        self.assertEqual(lines[0], 'Sizes in stock: S (in stock), M (in stock)')
-        self.assertEqual(lines[1], 'Price: $649.00 CAD')
+        # task 13: each family once, as one product row (no separate card repeating it)
+        self.assertEqual(answer['cards'], [])
+        [row] = answer['products']
+        self.assertEqual(row['label'], 'Reef jacket BCD')
+        self.assertEqual(row['detail'], ['Sizes in stock: S (in stock), M (in stock)'])
+        self.assertEqual(row['price_label'], '$649.00 CAD')
 
     def test_family_price_uses_the_product_currency(self):
         Product.objects.filter(pk__in=[p.pk for p in self.bcds.values()]).update(currency='USD')
-        lines = answer_of(ask(self.client, 'Which BCDs are in stock?'))['cards'][0]['lines']
-        self.assertEqual(lines[1], 'Price: $649.00 USD')
+        row = answer_of(ask(self.client, 'Which BCDs are in stock?'))['products'][0]
+        self.assertEqual(row['price_label'], '$649.00 USD')
+
+    def test_family_price_range(self):
+        Product.objects.filter(pk=self.bcds['L'].pk).update(unit_price=Decimal('699.00'))
+        row = answer_of(ask(self.client, 'Which BCDs are in stock?'))['products'][0]
+        self.assertEqual(row['price_label'], '$649.00–$699.00 CAD')
 
     def test_compatibility(self):
         reg = product('REG-1', 'Balanced regulator first stage', attributes={'connection': 'DIN'})
         answer = answer_of(ask(self.client, 'Will the first stage regulator fit a yoke valve?'))
         self.assertEqual(answer['title'], 'Compatibility check')
-        self.assertIn('DIN-to-yoke adapter', answer['cards'][0]['lines'][0])
-        self.assertEqual(answer['products'][0]['id'], reg.pk)
+        # the verdict sits in the product's own row: the product is listed once
+        [row] = answer['products']
+        self.assertEqual(row['id'], reg.pk)
+        self.assertIn('DIN-to-yoke adapter', row['detail'][0])
+        self.assertEqual(answer['cards'], [])
+        self.assertNotIn('Attributes from the Aria catalogue', json.dumps(answer))
+
+    def test_compatibility_lists_each_product_once(self):
+        # the Figma suggestion chip "Gear compatibility: regulators, tanks, BCDs and hoses"
+        product('REG-2', 'Travel regulator first stage', attributes={'connection': 'yoke'})
+        answer = answer_of(ask(self.client, 'Tell me about Gear compatibility: regulators, tanks, BCDs and hoses'))
+        names = [row['name'] for row in answer['products']]
+        self.assertEqual(len(names), len(set(names)))
+        card_headings = [c['heading'] for c in answer['cards']]
+        self.assertFalse(set(card_headings) & set(names))
 
     def test_thickness_for_water(self):
         answer = answer_of(ask(self.client, 'What wetsuit for 14°C water?'))
@@ -201,6 +222,92 @@ class ScopeTests(AssistantTestCase):
         login(self.client, account('cust-pol3'))
         answer = answer_of(ask(self.client, 'which wetsuit size for 178 cm 75 kg'))
         self.assertNotEqual(answer['kind'], 'policy')
+
+
+class BrowseTests(AssistantTestCase):
+    """Task 13: "what X do you sell / have", "do you sell X", "show me X" list the catalogue,
+    signed in or not, instead of reaching the policy chatbot (which refused them)."""
+
+    def setUp(self):
+        super().setUp()
+        self.fins = family('glide-fins', 'Glide split-blade fins', None, ['S', 'M'], price='189.00')
+        login(self.client, account('browser'))
+
+    def test_browse_phrasings_list_the_catalogue(self):
+        for text, label in (('what fins do you have', 'Glide split-blade fins'),
+                            ('what type of fins do you sell here', 'Glide split-blade fins'),
+                            ('do you sell BCDs', 'Reef jacket BCD'),
+                            ('do you carry BCDs?', 'Reef jacket BCD'),
+                            ('show me fins', 'Glide split-blade fins')):
+            with self.subTest(text=text):
+                answer = answer_of(ask(self.client, text))
+                self.assertEqual(answer['kind'], 'answer')
+                self.assertEqual([row['label'] for row in answer['products']], [label])
+                row = answer['products'][0]
+                self.assertTrue(row['url'])
+                self.assertTrue(row['price_label'].startswith('$'))
+                self.assertTrue(row['stock_label'])
+
+    def test_out_of_stock_families_are_named_not_listed(self):
+        Product.objects.filter(pk__in=[p.pk for p in self.fins.values()]).update(stock_quantity=0)
+        family('shoal-fins', 'Shoal full-foot fins', None, ['M'], price='99.00')
+        answer = answer_of(ask(self.client, 'what fins do you have'))
+        self.assertEqual([row['label'] for row in answer['products']], ['Shoal full-foot fins'])
+        self.assertIn('Glide split-blade fins', answer['note'])
+        self.assertIn('out of stock', answer['note'])
+
+    def test_oxygen_tanks_with_no_cylinders_in_the_catalogue(self):
+        # the catalogue only has tank accessories, which are not cylinders
+        product('TB-1', 'Tank banger')
+        product('TPT-1', 'Tank pressure transmitter')
+        answer = answer_of(ask(self.client, 'what type of oxygen tanks do you sell here'))
+        self.assertEqual(answer['kind'], 'answer')
+        self.assertEqual(answer['products'], [])
+        text = json.dumps(answer)
+        self.assertIn('compressed air', text)
+        self.assertIn('not pure oxygen', text)
+        self.assertTrue(answer['human'])  # offers a person instead of guessing
+        self.assertNotIn('Tank banger', text)
+
+    def test_oxygen_tanks_list_the_cylinders_the_catalogue_has(self):
+        cylinder = product('AL80', 'Aluminium 80 scuba cylinder', price='329.00')
+        answer = answer_of(ask(self.client, 'what type of oxygen tanks do you sell here'))
+        self.assertEqual([row['id'] for row in answer['products']], [cylinder.pk])
+        self.assertIn('not pure oxygen', answer['note'])
+
+    def test_tank_words_in_a_compatibility_question_still_check_compatibility(self):
+        answer = answer_of(ask(self.client, 'Which BCD works with twin tanks?'))
+        self.assertEqual(answer['title'], 'Compatibility check')
+
+    def test_policy_questions_naming_gear_still_go_to_policy(self):
+        for text in ('can I return fins', 'do you ship tanks', 'what is the warranty on BCDs'):
+            with self.subTest(text=text):
+                self.assertEqual(answer_of(ask(self.client, text))['kind'], 'policy')
+
+    def test_guests_can_browse_too(self):
+        self.client.logout()
+        self.client = Client()
+        answer = answer_of(ask(self.client, 'do you sell BCDs'))
+        self.assertEqual(answer['products'][0]['label'], 'Reef jacket BCD')
+
+
+class IdentityHeaderTests(AssistantTestCase):
+    """Task 13: the page compares this with the identity it was rendered for (stale tabs)."""
+
+    def test_guest(self):
+        self.assertEqual(ask(self.client, 'do you sell BCDs')['X-Aria-Account'], 'guest')
+
+    def test_signed_in_account_and_role(self):
+        admin = account('boss', role=ROLE_ADMIN)
+        login(self.client, admin)
+        self.assertEqual(ask(self.client, 'do you sell BCDs')['X-Aria-Account'], f'{admin.pk}|admin|boss')
+
+    def test_error_responses_carry_it_too(self):
+        cust = account('cust-h')
+        login(self.client, cust)
+        response = ask(self.client, '   ')
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response['X-Aria-Account'], f'{cust.pk}|user|cust-h')
 
 
 class OrderStatusTests(AssistantTestCase):
