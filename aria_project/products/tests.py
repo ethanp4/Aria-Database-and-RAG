@@ -880,6 +880,13 @@ class StorefrontProductTests(TestCase):
         self.assertContains(r, 'Popular with divers this week')
         self.assertContains(r, 'Reef fins')
 
+    def test_search_without_results_shows_the_category_chips_once(self):
+        # Figma D/M-12: only the suggestion chips under "No results"; the filter row would repeat them
+        r = self.client.get(reverse('products:browse'), {'q': 'snorkel vest'})
+        self.assertNotContains(r, 'aria-label="Shop by category"')
+        r = self.client.get(reverse('products:browse'), {'q': 'fins'})
+        self.assertContains(r, 'aria-label="Shop by category"')
+
 
 class SampleDataImageTests(TestCase):
     def test_sample_products_get_photos_that_exist(self):

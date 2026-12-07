@@ -31,7 +31,8 @@
         </div>
 
         {% with categories=filter_form.fields.category.queryset %}
-        {% if categories %}
+        {# a search with no match lists the categories under "No results" instead (Figma D/M-12) #}
+        {% if categories and products or categories and not search %}
         <nav aria-label="Shop by category">
             <ul class="chip-row list-unstyled m-0">
                 <li><a class="chip{% if not current_category %} is-active{% endif %}" href="{% url 'products:browse' %}"{% if not current_category %} aria-current="true"{% endif %}>All gear</a></li>
