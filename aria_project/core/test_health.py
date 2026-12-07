@@ -37,3 +37,25 @@ class HealthzTests(TestCase):
     def test_no_session_or_cookies(self):
         r = self.client.get('/healthz')
         self.assertEqual(r.cookies, {})
+
+
+@override_settings(ARIA_HEALTHZ_TOKEN='probe-secret-123')
+class HealthzTokenTests(TestCase):
+    """With ARIA_HEALTHZ_TOKEN set, only the platform probe (sending it) learns about the database."""
+
+    def test_without_the_token_200_and_no_database_check(self):
+        with mock.patch.object(health, '_database_ok', side_effect=OperationalError('down')) as check:
+            r = self.client.get('/healthz')
+            wrong = self.client.get('/healthz', HTTP_X_ARIA_HEALTHZ_TOKEN='guess')
+        self.assertEqual((r.status_code, wrong.status_code), (200, 200))
+        self.assertEqual(r.json(), {'status': 'ok'})
+        self.assertEqual(wrong.json(), {'status': 'ok'})
+        check.assert_not_called()
+
+    def test_with_the_token_the_database_is_checked(self):
+        ok = self.client.get('/healthz', HTTP_X_ARIA_HEALTHZ_TOKEN='probe-secret-123')
+        self.assertEqual(ok.json(), {'status': 'ok', 'database': 'ok'})
+        with mock.patch.object(health, '_database_ok', side_effect=OperationalError('down')), \
+                self.assertLogs('core.health', level='ERROR'):
+            down = self.client.get('/healthz', HTTP_X_ARIA_HEALTHZ_TOKEN='probe-secret-123')
+        self.assertEqual(down.status_code, 503)

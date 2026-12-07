@@ -238,7 +238,8 @@ class RefusalTests(IndexedTestCase):
             parsed = events(post(self.client))
         self.assertEqual(parsed[0][0], 'sources')
         self.assertEqual([s['title'] for s in parsed[0][1]['sources']], ['Returns and refunds'])
-        self.assertEqual([e for e, _ in parsed], ['sources', 'token', 'token', 'done'])
+        # one token event per sentence (the action-claim check, chatbot/claims.py)
+        self.assertEqual([e for e, _ in parsed], ['sources', 'token', 'done'])
         self.assertEqual(''.join(d['text'] for e, d in parsed if e == 'token'),
                          'Within 30 days [Returns and refunds].')
 
@@ -269,9 +270,11 @@ class ProviderAgnosticStreamTests(IndexedTestCase):
         login(self.client, make_account('cust1'))
 
     def test_streams_sources_tokens_done(self, _search, _embed):
-        provider = FakeChatProvider(['Within ', '30 days.'])
+        provider = FakeChatProvider(['Within ', '30 days. ', 'Unused items only.'])
         with mock.patch.object(views, 'get_chat_provider', return_value=provider):
             parsed = events(post(self.client, 'How long do I have to return an item?'))
+        # released a sentence at a time (chatbot/claims.py)
+        self.assertEqual(parsed[1:3], [('token', {'text': 'Within 30 days. '}), ('token', {'text': 'Unused items only.'})])
         self.assertEqual([e for e, _ in parsed], ['sources', 'token', 'token', 'done'])
         self.assertEqual(parsed[-1], ('done', {}))
         call = provider.calls[0]
@@ -293,16 +296,18 @@ class ProviderAgnosticStreamTests(IndexedTestCase):
         self.assertIn('never claim to have performed an action', views.SYSTEM_INSTRUCTIONS)
 
     def test_failure_mid_stream_emits_error_event(self, _search, _embed):
-        provider = FakeChatProvider(['Within '], fail_after=1)
+        provider = FakeChatProvider(['Within 30 days. ', 'Unused '], fail_after=2)
         with mock.patch.object(views, 'get_chat_provider', return_value=provider):
             parsed = events(post(self.client))
+        # finished sentences were shown; the unfinished, unchecked one is dropped
         self.assertEqual([e for e, _ in parsed], ['sources', 'token', 'error'])
+        self.assertEqual(parsed[1], ('token', {'text': 'Within 30 days. '}))
         self.assertNotIn('boom', json.dumps(parsed))  # internal detail never reaches the client
 
     def test_unexpected_exception_still_ends_with_error_event(self, _search, _embed):
         class Exploding:
             def stream(self, system, messages, max_tokens):
-                yield 'Within '
+                yield 'Within 30 days. '
                 raise RuntimeError('secret internal detail')
 
         with mock.patch.object(views, 'get_chat_provider', return_value=Exploding()), \

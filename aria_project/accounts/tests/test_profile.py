@@ -43,7 +43,9 @@ class ProfileTests(TestCase):
         self.assertRedirects(response, reverse('products:browse'))
         profile = Profile.objects.get()
         self.assertEqual(profile.account.username, 'new_diver')
-        self.assertEqual(profile.email, 'avery@example.test')
+        # the address waits for confirmation (accounts/verification.py, test_email_verification.py)
+        self.assertEqual(profile.pending_email, 'avery@example.test')
+        self.assertIsNone(profile.email)
 
     def test_existing_profile_is_updated_not_duplicated(self):
         self.register('new_diver')

@@ -12,12 +12,19 @@ text is shown only in a labelled "In plain words" card.
 The model call has a wall-clock limit (settings.ARIA_PHRASING_TIMEOUT, default 20 s): a slow
 local model must not keep the shopper waiting on wording that adds nothing to the facts. Past
 the limit phrase() raises PhrasingTimeout and the page says the AI wording is unavailable.
+
+One wording call per session at a time (assistant.views): the caller's cache Lock is handed to
+phrase(), and the worker thread releases it when the model call has really ended (Final review
+B-M5: it used to be released on timeout while the worker could still be streaming). The lock's
+TTL frees it if the process dies.
 """
 import re
 import threading
 
 from django.conf import settings
+from django.db import connections
 
+from chatbot.claims import claims_action
 from chatbot.providers import get_chat_provider
 
 from .catalogue import SIZE_NAMES
@@ -120,6 +127,8 @@ def check(output, facts, question):
         return None
     if re.search(r'[<>]', worded):
         return None
+    if claims_action(worded):  # "I have added it to your cart": the model cannot act (invariant 5)
+        return None
     if not _terms(_SIZE_WORDS, worded) <= _terms(_SIZE_WORDS, facts):
         return None
     if not {m for m in _SIZE_CODES.findall(worded)} <= set(_SIZE_CODES.findall(facts)):
@@ -136,16 +145,28 @@ class PhrasingTimeout(Exception):
     """The model didn't finish its wording within ARIA_PHRASING_TIMEOUT seconds."""
 
 
-def _generate(provider, user, cancel, result):
-    """Worker thread: read the model's stream until it ends or the caller gives up (cancel).
+def _release(lock):
+    if lock is None:
+        return
+    try:
+        lock.release()
+    finally:
+        # this thread's own database connection, if the release used one (DatabaseCache)
+        connections.close_all()
+
+
+def _generate(provider, user, cancel, result, lock=None):
+    """Worker thread: read the model's stream until it ends or the caller gives up (cancel), then
+    release `lock` (the session's one-wording-call lock), whether or not the caller still waits.
 
     Closing the generator closes the provider's HTTP response, so a cancelled call stops
     generating instead of running on in the background.
     """
-    stream = provider.stream(INSTRUCTIONS, [{'role': 'user', 'content': user}],
-                             min(MAX_TOKENS, settings.ARIA_LLM_MAX_TOKENS))
+    stream = None
     parts = []
     try:
+        stream = provider.stream(INSTRUCTIONS, [{'role': 'user', 'content': user}],
+                                 min(MAX_TOKENS, settings.ARIA_LLM_MAX_TOKENS))
         for chunk in stream:
             if cancel.is_set():
                 return
@@ -154,21 +175,33 @@ def _generate(provider, user, cancel, result):
     except Exception as exc:  # handed to the caller, which decides what it means
         result['error'] = exc
     finally:
-        stream.close()
+        try:
+            if stream is not None:
+                stream.close()
+        finally:
+            _release(lock)
 
 
-def phrase(answer, question, timeout=None):
+def phrase(answer, question, timeout=None, lock=None):
     """Ask the model to word the answer. Raises ProviderUnavailable, or PhrasingTimeout after
     `timeout` seconds (default settings.ARIA_PHRASING_TIMEOUT); returns None when the output
-    fails check() (the page then keeps the deterministic wording)."""
-    facts = facts_text(answer)
-    user = f'<question>{_clean(question, 500)}</question>\n<facts>\n{facts}\n</facts>'
+    fails check() (the page then keeps the deterministic wording).
+
+    `lock` (an acquired core.ratelimit.Lock) is released when the model call has really ended:
+    by the worker thread, which can outlive the timeout, or here if no worker was started."""
     timeout = settings.ARIA_PHRASING_TIMEOUT if timeout is None else timeout
     cancel, result = threading.Event(), {}
-    # a daemon thread, so a model that never answers can't keep the request (or the process) waiting
-    worker = threading.Thread(target=_generate, args=(get_chat_provider(), user, cancel, result),
-                              name='aria-phrasing', daemon=True)
-    worker.start()
+    try:  # owns the lock from here: anything that fails before the worker starts releases it
+        facts = facts_text(answer)
+        user = f'<question>{_clean(question, 500)}</question>\n<facts>\n{facts}\n</facts>'
+        # a daemon thread, so a model that never answers can't keep the request (or the process) waiting
+        worker = threading.Thread(target=_generate, args=(get_chat_provider(), user, cancel, result, lock),
+                                  name='aria-phrasing', daemon=True)
+        worker.start()
+    except BaseException:
+        if lock is not None:
+            lock.release()
+        raise
     worker.join(timeout)
     if worker.is_alive():
         cancel.set()

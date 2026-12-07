@@ -46,6 +46,28 @@
             </div>
             {% endif %}
 
+            {# profile only: email verification status (accounts/verification.py); text + icon, never colour alone #}
+            {% if email_profile and email_profile.shown_email %}
+            <div class="sf-stack-sm">
+                <p class="sf-email-status">
+                    <span class="visually-hidden">Email address status:</span>
+                    {% if email_profile.email_verified %}
+                    <span class="status-badge status-badge--success"><img src="{% static 'img/icons/circle-check.svg' %}" width="16" height="16" alt="">Verified</span>
+                    {% else %}
+                    <span class="status-badge status-badge--warning"><img src="{% static 'img/icons/info-warning.svg' %}" width="16" height="16" alt="">Not verified yet</span>
+                    {% endif %}
+                    <span class="sf-email-status__address">{{ email_profile.shown_email }}</span>
+                </p>
+                {% if not email_profile.email_verified %}
+                <p class="sf-muted">Open the link we emailed you to confirm this address. Until then we don't send order emails to it.</p>
+                <form method="post" action="{% url 'accounts:resend_verification' %}">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-secondary">Resend confirmation email</button>
+                </form>
+                {% endif %}
+            </div>
+            {% endif %}
+
             <form method="post" class="sf-stack-sm">
                 {% csrf_token %}
                 {% if form.non_field_errors %}

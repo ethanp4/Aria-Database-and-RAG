@@ -88,6 +88,10 @@ _POLICY = re.compile(
     r'|deliver\w*|postage|cancel\w*|tax(?:es)?|gst|hst|pst|privacy|personal (?:data|information)'
     r'|accounts?|passwords?|order status|tracking|money back|send (?:it |them )?back)\b', re.I)
 
+# words that make a sizing-looking question a service request ("wrong size, I'm 178 cm, can I exchange it?")
+_POLICY_ACTION = re.compile(
+    r'\b(?:cancel\w*|refund\w*|exchang\w*|return(?:s|ed|ing)?|damaged|defective|faulty|broken)\b', re.I)
+
 _NUM = r'(\d{1,3}(?:\.\d{1,2})?)'
 _CM = re.compile(_NUM + r'\s*cm\b', re.I)
 _LABELLED = re.compile(r'\b(chest|waist|height|torso)\s*(?:is|of|:|=|measurement)?\s*' + _NUM
@@ -226,8 +230,8 @@ def parse(text):
     # "fits a yoke valve" is compatibility, not sizing, when nothing body-related was given
     if 'compat' in wants and not question.measurements and not re.search(r'\bsiz', text, re.I):
         wants.discard('size')
-    question.policy = (bool(_POLICY.search(text)) and not question.measurements
-                       and question.water_temp_c is None)
+    sizing_facts = bool(question.measurements) or question.water_temp_c is not None
+    question.policy = bool(_POLICY.search(text)) and (not sizing_facts or bool(_POLICY_ACTION.search(text)))
     if question.types and not wants and not question.policy:
         wants.add('search')
     question.wants = wants

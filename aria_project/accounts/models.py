@@ -42,7 +42,13 @@ class Profile(models.Model):
     first_name = models.CharField(max_length=100, blank=True, null=True)
     last_name = models.CharField(max_length=100, blank=True, null=True)
     phone = models.CharField(max_length=20, blank=True, null=True)
-    email = models.EmailField(unique=True)
+    # the confirmed (or, for profiles from before verification existed, the unconfirmed legacy)
+    # address; NULL until the first address is confirmed. A new or changed address waits in
+    # pending_email until its owner opens the link (accounts/verification.py), so an address
+    # someone merely typed never takes the unique slot from its real owner.
+    email = models.EmailField(unique=True, null=True, blank=True)
+    email_verified_at = models.DateTimeField(null=True, blank=True)
+    pending_email = models.EmailField(blank=True, default='', db_default='')
     department = models.CharField(max_length=20, choices=Department.choices, blank=True, default='')
     job_title = models.CharField(max_length=100, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -66,7 +72,17 @@ class Profile(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.first_name} {self.last_name} ({self.email})"
+        return f"{self.first_name} {self.last_name} ({self.email or self.pending_email})"
+
+    @property
+    def shown_email(self):
+        """The address the profile form shows: a pending change, else the current address."""
+        return self.pending_email or self.email or ''
+
+    @property
+    def email_verified(self):
+        """True when the address the customer sees is confirmed (no change waiting)."""
+        return bool(self.email and self.email_verified_at and not self.pending_email)
 
 #shipping/billing addresses, always looked up through the owning account
 class Address(models.Model):

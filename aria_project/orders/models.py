@@ -97,6 +97,9 @@ class Order(models.Model):
             # analytics Operations tab: shipped-in-period and time-to-ship (EXPLAIN showed a seq scan)
             models.Index(fields=['shipped_at'], name='idx_orders_shipped',
                          condition=Q(shipped_at__isnull=False)),
+            # Operations tab: deliveries in the period (today's, read raw next to the daily rollup)
+            models.Index(fields=['delivered_at'], name='idx_orders_delivered',
+                         condition=Q(delivered_at__isnull=False)),
             # staff order/refund search: icontains is UPPER(col) LIKE UPPER('%text%'); trigram
             # GIN indexes on the same expression answer it without reading every order
             GinIndex(OpClass(Upper('contact_email'), name='gin_trgm_ops'), name='idx_orders_email_trgm'),
@@ -171,3 +174,51 @@ class OrderItem(models.Model):
 
     def __str__(self):
         return f'{self.quantity} x {self.product_id} on order {self.order_id}'
+
+
+class AppendOnlyError(Exception):
+    pass
+
+
+# append-only audit of order changes made outside the checkout itself (the pending-payment sweep,
+# void failures and admin follow-ups). The database rejects UPDATE and DELETE too (trigger in
+# orders migration 0008). actor is null for system jobs.
+class OrderEvent(models.Model):
+    class Action(models.TextChoices):
+        PAYMENT_SWEPT = 'payment_swept', 'Stuck payment closed'
+        VOID_FAILED = 'void_failed', 'Authorization release failed'
+        VOID_RETRIED = 'void_retried', 'Authorization released'
+        # an admin recorded how a hold whose release failed was settled (payments/services.py)
+        VOID_RECONCILED = 'void_reconciled', 'Authorization hold reconciled'
+
+    event_id = models.BigAutoField(primary_key=True)
+    order = models.ForeignKey(Order, on_delete=models.RESTRICT, related_name='events')
+    actor = models.ForeignKey(
+        'accounts.Account', on_delete=models.RESTRICT, null=True, blank=True, related_name='+',
+    )
+    action = models.CharField(max_length=20, choices=Action.choices)
+    from_status = models.CharField(max_length=20, blank=True, default='')
+    to_status = models.CharField(max_length=20)
+    note = models.TextField(blank=True, default='')
+    at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'order_events'
+        indexes = [models.Index(fields=['order', 'at'], name='idx_order_events_order_at')]
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(action__in=['payment_swept', 'void_failed', 'void_retried', 'void_reconciled']),
+                name='order_event_action_valid',
+            ),
+        ]
+
+    def __str__(self):
+        return f'{self.action} on order {self.order_id}'
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise AppendOnlyError('Order events cannot be changed.')
+        super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise AppendOnlyError('Order events cannot be deleted.')

@@ -10,6 +10,7 @@ from django.views.decorators.http import require_http_methods, require_POST
 
 from accounts.permissions import current_account, customer_or_guest
 from accounts.regions import normalize_region
+from core.redirects import safe_next_url
 from orders.emails import send_order_confirmation
 from orders.links import guest_order_url
 from orders.models import Order
@@ -73,7 +74,9 @@ def cart_add_view(request, product_id):
         if _wants_json(request):
             return JsonResponse({'error': 'Please enter a quantity between 1 and 99.'}, status=400)
         messages.error(request, 'Please enter a quantity between 1 and 99.')
-    return redirect('products:detail', product_id=product.pk)
+    # the landing page's Add to cart returns to the landing page (same-site paths only)
+    return redirect(safe_next_url(request, request.POST.get('next'),
+                                  reverse('products:detail', args=[product.pk])))
 
 
 @customer_or_guest
@@ -132,6 +135,12 @@ MSG_PROCESSING = 'Your order is being processed. Refresh this page in a moment.'
 MSG_TOTALS_CHANGED = 'Prices or totals changed. Please review and submit again.'
 MSG_REVIEW_TOTAL = 'Please review your total and submit again.'
 MSG_ITEM_DROPPED = 'Your cart changed because an item is no longer available. Please review your order.'
+# no charge promise: the earlier order may have ended after a capture timeout, a failed void
+# or a stock failure, and only the payment follow-ups (not this page) know what happened
+MSG_STALE_CHECKOUT = ("Your earlier checkout didn't complete. "
+                      'Please review your order and submit again.')
+# a token whose order ended unpaid: the page was submitted again (back button after a decline)
+STALE_STATUSES = (Order.Status.PAYMENT_FAILED, Order.Status.OUT_OF_STOCK)
 
 # posted keys "Update totals" carries back into the re-rendered form
 _GUEST_KEYS = ('contact_name', 'contact_email') + tuple(
@@ -274,6 +283,17 @@ def _update_totals(request, account, cart):
     return _render_checkout(request, cart, form, q, bad_region=bad_region)
 
 
+# the page of a checkout that already ended unpaid was submitted again: show a fresh checkout
+# (new token, current total) to review. Nothing is placed or charged here, so submitting the
+# stale page twice still creates nothing (invariant 4); only the fresh page can place an order.
+def _stale_checkout(request, account, cart):
+    _warn_dropped(request, cart)
+    if not cart.lines():
+        messages.info(request, 'Your cart is empty.')
+        return redirect('cart:detail')
+    return _rerender(request, account, cart, error=MSG_STALE_CHECKOUT, fresh_token=True)
+
+
 def _checkout_post(request, account):
     cart = Cart(request)
     if request.POST.get('action') == 'update':
@@ -287,6 +307,8 @@ def _checkout_post(request, account):
     if existing is not None:
         if existing.account_id != (account.pk if account else None):
             raise Http404
+        if existing.status in STALE_STATUSES:
+            return _stale_checkout(request, account, cart)
         return _finish(request, account, cart, existing)
 
     lines = cart.lines()

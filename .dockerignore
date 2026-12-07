@@ -9,3 +9,5 @@ pgdata
 **/.venv
 aria_project/staticfiles
 .superpowers
+**/.env.*
+!**/.env.example

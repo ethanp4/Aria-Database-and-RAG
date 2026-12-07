@@ -3,7 +3,7 @@ from decimal import Decimal
 from django.db import models
 
 
-_STATUS_VALUES = ['AUTHORIZED', 'CAPTURED', 'DECLINED', 'VOIDED', 'FAILED', 'REFUNDED']
+_STATUS_VALUES = ['AUTHORIZED', 'CAPTURED', 'DECLINED', 'VOIDED', 'VOID_FAILED', 'FAILED', 'REFUNDED']
 _METHOD_VALUES = ['CREDIT_CARD', 'DEBIT_CARD', 'PAYPAL', 'GIFT_CARD']
 
 
@@ -14,6 +14,9 @@ class Payment(models.Model):
         CAPTURED = 'CAPTURED', 'Captured'
         DECLINED = 'DECLINED', 'Declined'
         VOIDED = 'VOIDED', 'Voided'
+        # the order was not confirmed but releasing the authorization failed: the hold may still
+        # be on the card. Listed for admin follow-up (payments/views.py), never counted as paid.
+        VOID_FAILED = 'VOID_FAILED', 'Void failed'
         FAILED = 'FAILED', 'Failed'
         REFUNDED = 'REFUNDED', 'Refunded'
 
@@ -35,6 +38,9 @@ class Payment(models.Model):
     # running total of completed refunds (refunds.services.complete); never above amount
     refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
     created_at = models.DateTimeField(auto_now_add=True)
+    # VOID_FAILED only: when an admin recorded that the hold was settled outside Aria (note in the
+    # OrderEvent); the payment then leaves the follow-ups list. Status stays VOID_FAILED (what happened)
+    reconciled_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'payments'

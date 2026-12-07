@@ -159,6 +159,59 @@ class ThemeTokenTests(SimpleTestCase):
                    if f'mask-image: url("../img/icons/{icon.name}")' not in css]
         self.assertEqual(missing, [])
 
+    def test_no_text_below_the_caption_size(self):
+        # C-M6: 12 and 13 px captions moved to --text-caption (14px); nothing smaller remains
+        offenders = []
+        for path in CSS_DIR.glob('*.css'):
+            for match in re.finditer(r'font-size:\s*(\d+(?:\.\d+)?)px', path.read_text(encoding='utf-8')):
+                if float(match.group(1)) < 14:
+                    offenders.append(f'{path.name}: {match.group(0)}')
+        charts = (BASE / 'static' / 'js' / 'charts.js').read_text(encoding='utf-8')
+        offenders += [f'charts.js: {m.group(0)}' for m in re.finditer(r'font: \{[^}]*size: (\d+)', charts)
+                      if int(m.group(1)) < 14]
+        self.assertEqual(offenders, [])
+
+    def test_hero_motion_stops_by_itself(self):
+        """WCAG 2.2.2 (C-M11): the decorative hero shafts and particles play a few loops and
+        then rest on a static frame instead of moving forever next to the page content."""
+        css = (CSS_DIR / 'storefront.css').read_text(encoding='utf-8')
+        for selector in ('.sf-shaft', '.sf-particle'):
+            rule = re.search(re.escape(selector) + r' \{([^}]*)\}', css).group(1)
+            with self.subTest(selector):
+                self.assertNotIn('infinite', rule)
+                count = re.search(r'(?:animation-iteration-count:\s*|\d+s [\w-]+ )(\d+)', rule)
+                self.assertTrue(count and 1 <= int(count.group(1)) <= 3, rule)
+                self.assertRegex(rule, r'forwards|both')
+
+    def test_console_toast_clears_the_ask_aria_button_on_narrow_screens(self):
+        """C-M14: below 1000 px the centred toast would sit over the bottom-right Ask Aria button;
+        it rises above the button instead."""
+        css = (CSS_DIR / 'console.css').read_text(encoding='utf-8')
+        block = re.search(r'@media \(max-width: 999\.98px\) \{\s*body:has\(> \.ask-aria-fab\) \.console-toast '
+                          r'\{ bottom: calc\(([^)]*)\); \}', css)
+        self.assertIsNotNone(block)
+        self.assertIn('52px', block.group(1))     # the button's height
+
+    def test_staff_table_references_never_wrap(self):
+        """RF-/AR- references in console tables carry .ref-nowrap (console.css), so they
+        don't break at the hyphen on narrow screens (T19)."""
+        link = re.compile(r'<a\b([^>]*)>\{\{ [\w.]*reference \}\}</a>')
+        offenders, checked = [], 0
+        for path in BASE.glob('**/templates/**/*.html'):
+            source = path.read_text(encoding='utf-8')
+            if path.name == '_refund_rows.html':     # rows included into a console table
+                tables = source
+            else:
+                tables = ''.join(re.findall(r'<table class="console-table.*?</table>', source, re.S))
+            for m in link.finditer(tables):
+                if ':staff_detail' not in m.group(1):
+                    continue
+                checked += 1
+                if 'ref-nowrap' not in m.group(1):
+                    offenders.append(f'{path.relative_to(BASE)}: {m.group(0)[:70]}')
+        self.assertGreaterEqual(checked, 10)
+        self.assertEqual(offenders, [])
+
     def test_templates_have_no_hardcoded_colours(self):
         attr = re.compile(r'(?:stroke|fill|color|background)\s*[=:]\s*"?\s*#[0-9a-fA-F]{3,6}\b')
         offenders = []
@@ -192,6 +245,19 @@ class ThemeMenuTests(TestCase):
                 login(self.client, Account.objects.create(
                     username=f'theme-{role}', password_hash='x', account_type=role))
                 self.assert_theme_menu(self.client.get(reverse(page)))
+
+    def test_theme_script_survives_blocked_storage(self):
+        # C-M8 (no JS runner here: pin the source). The OS listener is attached before any
+        # storage access and reads the in-memory choice, so a blocked localStorage neither
+        # stops "auto" from following the OS nor lets the OS override an explicit choice
+        source = (BASE / 'static' / 'js' / 'theme.js').read_text(encoding='utf-8')
+        attach = source.index("addEventListener('change', onSystemChange)")
+        self.assertLess(attach, source.index('window.localStorage'))
+        self.assertLess(attach, source.index("document.addEventListener('DOMContentLoaded'"))
+        self.assertIn("function onSystemChange() { if (current() === 'auto')", source)
+        self.assertIn('function current() { return chosen || T.read(); }', source)
+        self.assertRegex(source, r'function save\(pref\) \{\s+chosen = pref;')
+        self.assertNotIn('T.read() ===', source)
 
     def test_theme_script_runs_before_stylesheets(self):
         html = BASE_HTML.read_text(encoding='utf-8')

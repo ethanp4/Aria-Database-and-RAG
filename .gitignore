@@ -23,3 +23,5 @@ advanceddb_project/**/model_cache/
 
 # collectstatic output (built into the image)
 aria_project/staticfiles/
+.env.*
+!.env.example

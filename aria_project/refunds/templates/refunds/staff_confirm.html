@@ -13,14 +13,14 @@
         <p>{{ customer }} · CAD {{ refund.amount|floatformat:2|intcomma }} · {{ refund.get_reason_display }}</p>
         <p class="console-muted">{{ copy.text }}</p>
         {% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
-        <form method="post" action="{% if action == 'approve' %}{% url 'refunds:staff_approve' refund.pk %}{% elif action == 'undo' %}{% url 'refunds:staff_undo' refund.pk %}{% elif action == 'decline' %}{% url 'refunds:staff_decline' refund.pk %}{% else %}{% url 'refunds:staff_complete' refund.pk %}{% endif %}" class="console-stack">
+        <form method="post" action="{{ action_url }}" class="console-stack">
             {% csrf_token %}
             <input type="hidden" name="expected_version" value="{{ expected_version }}">
-            {% if action == 'decline' %}
+            {% if action == 'decline' or action == 'outside' %}
             <div class="aria-field-group">
                 <div class="aria-field{% if error %} is-invalid{% endif %}">
                     <div class="aria-field__body">
-                        <label for="decline-reason">Reason the customer will see</label>
+                        <label for="decline-reason">{% if action == 'outside' %}How the money was returned (staff only){% else %}Reason the customer will see{% endif %}</label>
                         <textarea id="decline-reason" name="reason" rows="3" maxlength="{{ max_note }}" required>{{ decline_reason }}</textarea>
                     </div>
                 </div>

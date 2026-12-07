@@ -60,9 +60,9 @@
             <tbody>
                 {% for fl in flags %}
                 <tr>
-                    <th scope="row"><a href="{% url 'orders:staff_detail' fl.order.pk %}">{{ fl.order.reference }}</a></th>
+                    <th scope="row"><a class="ref-nowrap" href="{% url 'orders:staff_detail' fl.order.pk %}">{{ fl.order.reference }}</a></th>
                     <td>{{ fl.customer }}</td>
-                    <td>{% if fl.matched %}<a href="{% url 'refunds:staff_detail' fl.matched.pk %}">{{ fl.matched.reference }}</a>{% else %}—{% endif %}</td>
+                    <td>{% if fl.matched %}<a class="ref-nowrap" href="{% url 'refunds:staff_detail' fl.matched.pk %}">{{ fl.matched.reference }}</a>{% else %}—{% endif %}</td>
                     <td class="num">{% if fl.matched %}{{ fl.matched.amount|money }}{% else %}—{% endif %}</td>
                     <td>{{ fl.reason }}</td>
                     <td>{{ fl.created_at|date:"M j, H:i" }}</td>

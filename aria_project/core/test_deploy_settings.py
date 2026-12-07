@@ -68,6 +68,23 @@ class DeploySettingsTests(SimpleTestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('DJANGO_SECRET_KEY is required', result.stderr)
 
+    def test_development_secret_key_only_for_local_hosts(self):
+        # L5: DEBUG alone no longer unlocks the public development key
+        dev = {'DJANGO_DEBUG': 'true', 'ARIA_ALLOW_FAKE_GATEWAY': 'true'}
+        for hosts in ('', 'localhost', 'localhost,127.0.0.1'):
+            with self.subTest(hosts=hosts):
+                result = run(['manage.py', 'check'], **dict(dev, DJANGO_ALLOWED_HOSTS=hosts))
+                self.assertEqual(result.returncode, 0, result.stderr)
+        # nosec B104: a test input that the settings must reject, not a bind address
+        for hosts in ('aria.example.com', 'localhost,demo.example.com', '*', '0.0.0.0'):
+            with self.subTest(hosts=hosts):
+                result = run(['manage.py', 'check'], **dict(dev, DJANGO_ALLOWED_HOSTS=hosts))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('DJANGO_SECRET_KEY is required', result.stderr)
+        result = run(['manage.py', 'check'], **dict(dev, DJANGO_ALLOWED_HOSTS='aria.example.com',
+                                                    DJANGO_SECRET_KEY='test-only-' + 'k3y-' * 15))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_fake_gateway_needs_the_opt_in(self):
         env = dict(PRODUCTION, ARIA_ALLOW_FAKE_GATEWAY='false')
         result = run(['manage.py', 'check'], **env)

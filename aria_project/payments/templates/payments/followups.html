@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% load static humanize %}
+
+{% block title %}Payment follow-ups{% endblock %}
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/console.css' %}">{% endblock %}
+
+{% block content %}
+{# admin only (payments/views.py): money states a person has to check. Card details masked, no risk data. #}
+<div class="console-page">
+    <header class="console-heading">
+        <p class="console-crumb">Admin / Payment follow-ups</p>
+        <h1>Payment follow-ups</h1>
+        <p class="console-muted">Payments and refund payouts that did not finish cleanly. Each list shows up to {{ rows }} items; resolved items leave the list.</p>
+    </header>
+
+    <section class="console-card" aria-labelledby="void-heading">
+        <h2 class="h3" id="void-heading">Authorization not released · {{ void_failed_count.0|intcomma }}{% if void_failed_count.1 %}+{% endif %}</h2>
+        <p class="console-muted">The order was not confirmed, but releasing the card authorization failed. The hold may still be on the customer's card until the provider lets it expire. It can also mean the money was actually captured (for example a crash after capture, before the order was saved), so check the payment with the gateway before retrying the void and reconcile if it was charged. When a void can't succeed (already captured or expired), settle it with the gateway, then use "Mark reconciled" with a note: the note goes into the order's history and the payment leaves this list.</p>
+        {% if void_failed %}
+        <div class="console-table-wrap">
+            <table class="console-table">
+                <caption class="visually-hidden">Payments whose authorization was not released</caption>
+                <thead><tr><th scope="col">Since</th><th scope="col">Order</th><th scope="col">Order status</th><th scope="col">Card</th><th scope="col" class="num">Amount</th><th scope="col">Action</th></tr></thead>
+                <tbody>
+                    {% for p in void_failed %}
+                    <tr>
+                        <td class="console-nowrap">{{ p.created_at|date:"M j, H:i" }}</td>
+                        <th scope="row"><a class="ref-nowrap" href="{% url 'orders:staff_detail' p.order_id %}">{{ p.order.reference }}</a></th>
+                        <td>{{ p.order.get_status_display }}</td>
+                        <td>{{ p.display }}</td>
+                        <td class="num">CAD {{ p.amount|floatformat:2|intcomma }}</td>
+                        <td>
+                            <div class="console-actions">
+                                <form method="post" action="{% url 'payments:retry_void' p.pk %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-secondary">Retry void<span class="visually-hidden"> on {{ p.order.reference }}</span></button>
+                                </form>
+                                <details class="followup-reconcile">
+                                    <summary class="btn btn-secondary">Mark reconciled<span class="visually-hidden"> on {{ p.order.reference }}</span></summary>
+                                    <form method="post" action="{% url 'payments:reconcile_void' p.pk %}">
+                                        {% csrf_token %}
+                                        <div class="aria-field">
+                                            <div class="aria-field__body">
+                                                <label for="reconcile-note-{{ p.pk }}">How it was settled (staff only)</label>
+                                                <textarea id="reconcile-note-{{ p.pk }}" name="note" rows="2" maxlength="{{ max_note }}" required></textarea>
+                                            </div>
+                                        </div>
+                                        <button type="submit" class="btn btn-primary">Save and remove from list</button>
+                                    </form>
+                                </details>
+                            </div>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% else %}
+        <p class="mb-0">Nothing to release.</p>
+        {% endif %}
+    </section>
+
+    <section class="console-card" aria-labelledby="declined-heading">
+        <h2 class="h3" id="declined-heading">Refund payouts declined · {{ declined_count.0|intcomma }}{% if declined_count.1 %}+{% endif %}</h2>
+        <p class="console-muted">The provider refused the payout and nothing was sent. Open the refund to retry it as a new attempt or record a refund made outside Aria.</p>
+        {% include "payments/_refund_rows.html" with refunds=declined caption="Refunds whose payout was declined" empty="No declined payouts." when="declined" %}
+    </section>
+
+    <section class="console-card" aria-labelledby="unknown-heading">
+        <h2 class="h3" id="unknown-heading">Refund payouts with unknown outcome · {{ unknown_count.0|intcomma }}{% if unknown_count.1 %}+{% endif %}</h2>
+        <p class="console-muted">A payout was attempted but did not finish (timeout or error) more than 10 minutes ago. Open the refund and retry "Issue refund": it uses the same provider key, so it never pays twice.</p>
+        {% include "payments/_refund_rows.html" with refunds=unknown caption="Refunds whose payout outcome is unknown" empty="No payouts waiting for confirmation." when="attempted" %}
+    </section>
+</div>
+{% endblock %}

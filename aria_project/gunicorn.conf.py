@@ -14,17 +14,21 @@ bind = f"0.0.0.0:{os.environ.get('PORT', '8000')}"   # Render sets PORT; Azure u
 workers = int(os.environ.get('WEB_CONCURRENCY', '2'))
 worker_class = 'gthread'
 threads = int(os.environ.get('GUNICORN_THREADS', '4'))
-# a request may run this long before the worker is restarted (a chat stream is capped at ~60 s
-# per model attempt, see ARIA_CLAUDE_TIMEOUT)
+# with gthread workers this is the worker's heartbeat timeout (the main loop keeps the worker
+# alive while threads stream), not a per-request limit. A chat stream is bounded by its provider:
+# Azure by ARIA_AZURE_OPENAI_DEADLINE_SECONDS (90 s wall clock); Claude only by ARIA_CLAUDE_TIMEOUT
+# per socket wait and attempt (no overall deadline)
 timeout = int(os.environ.get('GUNICORN_TIMEOUT', '120'))
 graceful_timeout = 30
 keepalive = int(os.environ.get('GUNICORN_KEEPALIVE', '5'))
-# Recycle workers now and then so a slow leak can't grow forever. Each restart re-imports Django
-# and starts with cold caches; at 2000 a worker restarted every ~20-40 s under peak load and the
-# 2-vCPU load test saturated at ~88 req/s (p95 1.7 s). At 20000 the same test served the full
-# ~102 req/s at p95 0.44 s (docs/performance-and-scale.md, "Tuning"). Still a restart every few
-# minutes at peak, hours when quiet.
-max_requests = int(os.environ.get('GUNICORN_MAX_REQUESTS', '20000'))
+# Worker recycling is off by default (0). With keep-alive on, a recycled worker's clients reconnect
+# to the surviving worker and stay there, so one process (one core) ends up serving almost
+# everything: the 10-minute soak dropped from ~114 to ~75 req/s, p95 0.55 s -> 3.4 s, right after
+# the first recycle (docs/performance-and-scale.md, "Step-up stress and soak"). Memory stayed flat,
+# and every deploy or replica restart starts fresh workers anyway. If a leak ever needs recycling,
+# set GUNICORN_MAX_REQUESTS (e.g. 20000; 2000 recycled every ~30 s at peak and cost ~15 % throughput)
+# together with GUNICORN_KEEPALIVE=0 so connections spread over the workers again.
+max_requests = int(os.environ.get('GUNICORN_MAX_REQUESTS', '0'))
 max_requests_jitter = max_requests // 10
 accesslog = '-'
 errorlog = '-'

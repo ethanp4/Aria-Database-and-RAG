@@ -2,11 +2,15 @@ from decimal import Decimal
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
 from django.urls import reverse
-from django.core.management import call_command
+from django.contrib.auth.hashers import check_password
+from django.core.management import CommandError, call_command
 
 from accounts.models import Account
 from orders.models import Carrier
 from .models import AppendOnlyError, Category, InventoryMovement, PriceChange, Product
+
+# create_sample_data: customers and staff/admins never share a password (as in seed_business)
+SAMPLE_PASSWORDS = {'password': 'Reef-Lantern-2048', 'staff_password': 'Kelp-Harbour-7731'}
 
 
 class DashboardTests(TestCase):
@@ -298,7 +302,7 @@ class BrowseViewTests(TestCase):
 
 class SampleDataCommandTests(TestCase):
     def test_seed_command_creates_requested_sample_data_idempotently(self):
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
 
         self.assertEqual(Account.objects.count(), 10)
         self.assertEqual(Account.objects.filter(profile__isnull=False).count(), 10)
@@ -313,17 +317,36 @@ class SampleDataCommandTests(TestCase):
             1,
         )
 
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
 
         self.assertEqual(Account.objects.count(), 10)
         self.assertEqual(Account.objects.filter(profile__isnull=False).count(), 10)
         self.assertEqual(Category.objects.count(), 6)
         self.assertEqual(Product.objects.count(), 217)
 
+    def test_staff_and_customers_get_separate_passwords(self):
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
+        admin = Account.objects.get(account_type='admin')
+        customer = Account.objects.filter(account_type='user').first()
+        self.assertTrue(check_password('Kelp-Harbour-7731', admin.password_hash))
+        self.assertFalse(check_password('Reef-Lantern-2048', admin.password_hash))
+        self.assertTrue(check_password('Reef-Lantern-2048', customer.password_hash))
+
+    def test_staff_password_is_required_different_and_strong(self):
+        for kwargs, message in (
+            ({'password': 'Reef-Lantern-2048'}, '--staff-password'),
+            ({'password': 'Reef-Lantern-2048', 'staff_password': 'Reef-Lantern-2048'}, 'differ'),
+            ({'password': 'Reef-Lantern-2048', 'staff_password': 'aaaa'}, 'too weak'),
+        ):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesMessage(CommandError, message):
+                    call_command('create_sample_data', verbosity=0, **kwargs)
+        self.assertEqual(Account.objects.count(), 0)
+
     def test_sized_families_follow_the_ask_aria_convention(self):
         # assistant/catalogue.py: one SKU per size, shared attributes['family'] and size chart
         from assistant import catalogue
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         for slug, sizes in (('pacific-7mm-wetsuit', ['S', 'M', 'MT', 'L', 'XL']),
                             ('coastal-5mm-wetsuit', ['S', 'M', 'MT', 'L', 'XL']),
                             ('reef-jacket-bcd', ['XS', 'S', 'M', 'L', 'XL'])):
@@ -342,12 +365,12 @@ class SampleDataCommandTests(TestCase):
 
 class SampleDataCarrierTests(TestCase):
     def test_sample_data_creates_carriers_idempotently(self):
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         names = {'Canada Post', 'Purolator', 'UPS', 'FedEx'}
         self.assertEqual(set(Carrier.objects.values_list('name', flat=True)), names)
         for carrier in Carrier.objects.all():
             self.assertIn('{tracking_number}', carrier.tracking_url_template)
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         self.assertEqual(Carrier.objects.count(), 4)
 
 
@@ -857,12 +880,25 @@ class StorefrontProductTests(TestCase):
         self.assertContains(r, 'Popular with divers this week')
         self.assertContains(r, 'Reef fins')
 
+    def test_product_form_uses_the_figma_labels(self):
+        from .forms import ProductForm
+        form = ProductForm()
+        self.assertEqual((form['sku'].label, form['reorder_level'].label, form['is_active'].label),
+                         ('SKU', 'Reorder point', 'Show in shop'))
+
+    def test_search_without_results_shows_the_category_chips_once(self):
+        # Figma D/M-12: only the suggestion chips under "No results"; the filter row would repeat them
+        r = self.client.get(reverse('products:browse'), {'q': 'snorkel vest'})
+        self.assertNotContains(r, 'aria-label="Shop by category"')
+        r = self.client.get(reverse('products:browse'), {'q': 'fins'})
+        self.assertContains(r, 'aria-label="Shop by category"')
+
 
 class SampleDataImageTests(TestCase):
     def test_sample_products_get_photos_that_exist(self):
         from pathlib import Path
         from django.conf import settings
-        call_command('create_sample_data', verbosity=0)
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
         images = set(Product.objects.exclude(image='').values_list('image', flat=True))
         self.assertTrue(images)
         static_root = Path(settings.BASE_DIR) / 'static'
@@ -880,8 +916,9 @@ class PopularProductsCacheTests(TestCase):
         cat = Category.objects.create(name='Fins')
         self.a = Product.objects.create(sku='FIN-A', name='Fin A', category=cat, unit_price='10.00',
                                         stock_quantity=5, image='img/photos/fins.png')
+        # both photographed, so the order is by units sold (see PopularRankingTests for photos first)
         self.b = Product.objects.create(sku='FIN-B', name='Fin B', category=cat, unit_price='10.00',
-                                        stock_quantity=5)
+                                        stock_quantity=5, image='img/photos/fins.png')
         from orders.tests.test_models import make_order
         from orders.tests.test_views import confirm
         from orders.models import OrderItem
@@ -904,6 +941,110 @@ class PopularProductsCacheTests(TestCase):
                              for q in second.captured_queries))
         # products + promotions only
         self.assertEqual(len(second.captured_queries), 2)
+
+    def _aggregates(self, call):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        with CaptureQueriesContext(connection) as ctx:
+            result = [p.pk for p in call()]
+        return result, sum(1 for q in ctx.captured_queries if 'order_items' in q['sql'])
+
+    def test_expired_list_is_served_stale_while_another_worker_rebuilds(self):
+        """B-M10: when the list goes stale only the worker holding the short rebuild lock runs the
+        aggregate; the others keep serving the stale list instead of all rebuilding at once."""
+        from datetime import timedelta
+        from unittest import mock
+
+        from django.core.cache import cache
+        from django.utils import timezone
+        from products import display
+        self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.b.pk, self.a.pk], 1))
+        later = timezone.now() + timedelta(seconds=display.POPULAR_CACHE_SECONDS + 1)
+        lock = display._popular_cache_key(2, 7) + ':rebuild'
+        with mock.patch('django.utils.timezone.now', return_value=later):
+            self.assertTrue(cache.add(lock, 'other worker', 60))   # another worker is rebuilding
+            Product.objects.filter(pk=self.b.pk).update(is_active=False)
+            # stale ids, read fresh (b deactivated), and no aggregate
+            self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.a.pk], 0))
+            cache.delete(lock)
+            # lock free: this worker rebuilds once, then the list is fresh again
+            self.assertEqual(self._aggregates(lambda: display.popular_products(2))[1], 1)
+            self.assertIsNone(cache.get(lock))
+            self.assertEqual(self._aggregates(lambda: display.popular_products(2))[1], 0)
+
+    def test_cold_cache_builds_even_while_another_worker_rebuilds(self):
+        """With no stale list to serve the caller builds it itself (only a cold cache can pile on)."""
+        from django.core.cache import cache
+        from products import display
+        lock = display._popular_cache_key(2, 7) + ':rebuild'
+        cache.add(lock, 'other worker', 60)
+        self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.b.pk, self.a.pk], 1))
+        self.assertEqual(cache.get(lock), 'other worker')   # not ours: left alone
+
+    def test_a_lock_taken_over_after_expiry_is_not_released_by_the_old_holder(self):
+        from django.core.cache import cache
+        from products import display
+        key = 'test:stale-while-rebuild'
+
+        def slow_build():   # our lock expired mid-build and another worker took it
+            cache.set(key + ':rebuild', 'newer worker', 60)
+            return ['value']
+        self.assertEqual(display.cached_stale_while_rebuild(key, slow_build, 60), ['value'])
+        self.assertEqual(cache.get(key + ':rebuild'), 'newer worker')
+
+    def test_a_failed_rebuild_releases_the_lock(self):
+        from unittest import mock
+
+        from django.core.cache import cache
+        from products import display
+        with mock.patch.object(display, '_popular_ids', side_effect=RuntimeError('db down')):
+            with self.assertRaises(RuntimeError):
+                display.popular_products(2)
+        self.assertIsNone(cache.get(display._popular_cache_key(2, 7) + ':rebuild'))
+        self.assertEqual(self._aggregates(lambda: display.popular_products(2)), ([self.b.pk, self.a.pk], 1))
+
+
+class PopularRankingTests(TestCase):
+    """Ruling: take the top 12 by recent sales, photographed products (own image) first, then the
+    rest; show `limit`. Never lead with a sold-out product when an in-stock one is in the 12."""
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        self.addCleanup(cache.clear)
+        self.cat = Category.objects.create(name='Regulators')
+        from orders.tests.test_models import make_order
+        from orders.tests.test_views import confirm
+        self.order = confirm(make_order())
+
+    def product(self, sku, units, image='', stock=5):
+        from orders.models import OrderItem
+        p = Product.objects.create(sku=sku, name=sku, category=self.cat, unit_price='10.00',
+                                   stock_quantity=stock, image=image)
+        OrderItem.objects.create(order=self.order, product=p, quantity=units, unit_price='10.00',
+                                 line_total='10.00')
+        return p
+
+    def ranked(self, limit=4):
+        from products.display import popular_products
+        return [p.sku for p in popular_products(limit)]
+
+    def test_photographed_best_sellers_come_first_within_the_top_12(self):
+        for i in range(10):
+            self.product(f'HOSE-{i}', units=100 - i)        # best sellers, no photo
+        self.product('MASK-A', units=50, image='img/photos/mask-snorkel.png')
+        self.product('MASK-B', units=40, image='img/photos/mask-snorkel.png')
+        self.product('LIGHT-13', units=1, image='img/photos/dive-light.jpg')  # 13th: outside the 12
+        self.assertEqual(self.ranked(), ['MASK-A', 'MASK-B', 'HOSE-0', 'HOSE-1'])
+
+    def test_a_sold_out_product_never_leads_when_an_in_stock_one_is_available(self):
+        self.product('MASK-A', units=50, image='img/photos/mask-snorkel.png', stock=0)
+        self.product('HOSE-0', units=90)
+        self.product('MASK-B', units=40, image='img/photos/mask-snorkel.png')
+        self.assertEqual(self.ranked(), ['MASK-B', 'MASK-A', 'HOSE-0'])
+        Product.objects.filter(sku='MASK-B').update(stock_quantity=0)
+        self.assertEqual(self.ranked(), ['HOSE-0', 'MASK-A', 'MASK-B'])
+        Product.objects.filter(sku='HOSE-0').update(stock_quantity=0)
+        self.assertEqual(self.ranked(), ['MASK-A', 'MASK-B', 'HOSE-0'])  # all sold out: plain order
 
 
 class ConsoleProductListTests(TestCase):
@@ -956,3 +1097,63 @@ class ConsoleProductListTests(TestCase):
                 r = self.client.post(url, {**data, field: bad})
                 self.assertEqual(r.status_code, 200)
                 self.assertTrue(r.context['form'].errors.get(field))
+
+
+class CategoryPhotoTests(TestCase):
+    def test_every_category_gets_its_own_photo_however_big_the_first_one_is(self):
+        # A seam: the query was capped at 500 rows ordered by category, so a category after a big
+        # photographed one silently fell back to the default photo
+        from products.display import DEFAULT_CATEGORY_PHOTO, category_photos
+        big, small, bare = (Category.objects.create(name=n) for n in ('Big', 'Small', 'Bare'))
+        Product.objects.bulk_create(
+            Product(sku=f'BIG-{i}', name=f'Big {i}', category=big, unit_price=Decimal('1.00'),
+                    stock_quantity=1, image='img/products/big.jpg') for i in range(501))
+        Product.objects.create(sku='SMALL-1', name='Small', category=small, unit_price=Decimal('1.00'),
+                               stock_quantity=1, image='img/products/small.jpg')
+        with self.assertNumQueries(1):
+            photos = category_photos([big, small, bare])
+        self.assertEqual(photos, {big.pk: 'img/products/big.jpg', small.pk: 'img/products/small.jpg',
+                                  bare.pk: DEFAULT_CATEGORY_PHOTO})
+
+
+class CardSubtitleTests(TestCase):
+    """Landing "Popular this week" subtitle: two attributes, e.g. "Low-volume lens · Navy"."""
+    def subtitle(self, attributes, category=None):
+        from products.display import card_subtitle
+        return card_subtitle(Product(name='x', attributes=attributes, category=category))
+
+    def test_formats_known_attributes_and_skips_internal_keys(self):
+        self.assertEqual(self.subtitle({'family': 'reef-3mm', 'thickness_mm': 3, 'style': 'shorty'}),
+                         '3 mm · Shorty')
+        self.assertEqual(self.subtitle({'lumens': 2000}), '2000 lumens')
+        self.assertEqual(self.subtitle({'modes': 'air and nitrox', 'depth_rating': '100 m', 'lens': 'x'}),
+                         'Air and nitrox · Rated to 100 m')
+        self.assertEqual(self.subtitle({'blade': 'split', 'size': 'M', 'family': 'glide'}), 'Split blade · Size M')
+
+    def test_falls_back_to_the_category_label_then_nothing(self):
+        cat = Category(name='Accessories & Safety', nav_label='Accessories')
+        self.assertEqual(self.subtitle({}, cat), 'Accessories')
+        self.assertEqual(self.subtitle({}), '')
+        self.assertEqual(self.subtitle({'thickness_mm': ['odd']}), '')
+
+
+class CategoryStorefrontFieldsTests(TestCase):
+    """Admin sets a short menu label and display order; seeded names get them automatically."""
+    def setUp(self):
+        from accounts.models import ROLE_ADMIN
+        admin = Account.objects.create(username='ada', password_hash='x', account_type=ROLE_ADMIN)
+        session = self.client.session
+        session['account_id'] = admin.account_id
+        session.save()
+
+    def test_admin_sets_label_and_order_on_the_category_form(self):
+        category = Category.objects.create(name='Dive Computers & Instruments')
+        self.client.post(reverse('products:category_edit', args=[category.pk]),
+                         {'name': category.name, 'nav_label': 'Computers', 'position': 4, 'description': ''})
+        category.refresh_from_db()
+        self.assertEqual((category.nav_label, category.position, category.short_name), ('Computers', 4, 'Computers'))
+
+    def test_seeded_categories_get_short_labels(self):
+        call_command('create_sample_data', verbosity=0, **SAMPLE_PASSWORDS)
+        masks = Category.objects.get(name='Masks & Snorkels')
+        self.assertEqual((masks.nav_label, masks.position), ('Masks & snorkels', 1))

@@ -38,13 +38,23 @@ POLICY = {
     'core:home': PUBLIC,
     # platform health probe: no auth, reveals only ok/unavailable (core/health.py)
     'core:healthz': PUBLIC,
+    # CSP violation reports from browsers: public POST, CSRF exempt, rate limited, size capped,
+    # logs a summary only (core/csp_report.py)
+    'core:csp_report': PUBLIC,
     # contact our dive staff: guests and customers (staff/admin use the console)
     'core:contact': STOREFRONT,
     'core:contact_sent': STOREFRONT,
+    # help page (Figma H-05): storefront help for guests and customers; staff/admin use the console
+    'core:help': STOREFRONT,
     'accounts:login': PUBLIC,
     'accounts:register': PUBLIC,
     'accounts:logout': ANY_POST,
     'accounts:update_profile': LOGIN,
+    # email verification link: public (opened from the inbox, maybe on another device); the signed
+    # token names the profile and address; GET only shows a confirm button, POST confirms
+    'accounts:verify_email': PUBLIC,
+    # resend the verification email for the signed-in account's own profile (POST, rate limited)
+    'accounts:resend_verification': LOGIN,
     'accounts:address_list': LOGIN,
     'accounts:address_create': LOGIN,
     'accounts:address_edit': LOGIN,
@@ -91,6 +101,15 @@ POLICY = {
     # duplicate-refund flags: admin only (CLAUDE.md "Admin: oversee refunds incl. duplicate flags")
     'refunds:flags': ADMIN,
     'refunds:flag_review': ADMIN,
+    # resolving a payout the provider declined: admin only (retry with a new attempt, or record a
+    # refund made outside Aria); staff see the state but not the actions
+    'refunds:staff_retry_payout': ADMIN,
+    'refunds:staff_refunded_outside': ADMIN,
+    # payment follow-ups (void failures, declined/unknown payouts) and retrying a void: admin only
+    'payments:followups': ADMIN,
+    'payments:retry_void': ADMIN,
+    # recording that a hold whose void failed was settled outside Aria: admin only, POST
+    'payments:reconcile_void': ADMIN,
     # analytics (Task 5): business tabs, their data tables/CSV and pricing writes are admin only
     'analytics:dashboard': ADMIN,
     'analytics:sales': ADMIN,
@@ -119,12 +138,13 @@ POLICY = {
 }
 
 # views the spec says are POST only; they are probed with POST
-POST_ONLY = {'accounts:logout', 'accounts:address_delete', 'cart:add', 'cart:update',
+POST_ONLY = {'accounts:logout', 'accounts:resend_verification', 'core:csp_report', 'accounts:address_delete', 'cart:add', 'cart:update',
              'orders:staff_mark_shipped', 'chatbot:stream', 'chatbot:consent', 'assistant:ask', 'refunds:cancel',
              'refunds:staff_approve', 'refunds:staff_undo', 'refunds:staff_decline',
              'refunds:staff_complete', 'refunds:staff_bulk', 'refunds:staff_bulk_undo',
              'refunds:staff_assist', 'refunds:flag_review', 'console:support_status',
-             'analytics:sale_end'}
+             'analytics:sale_end', 'refunds:staff_retry_payout', 'refunds:staff_refunded_outside',
+             'payments:retry_void', 'payments:reconcile_void'}
 
 LOGIN_URL = reverse('accounts:login')
 
@@ -188,6 +208,7 @@ class UrlGuardTests(TestCase):
         args = {
             'accounts:address_edit': [self.address.pk],
             'accounts:address_delete': [self.address.pk],
+            'accounts:verify_email': ['not-a-valid-token'],
             'products:detail': [self.product.pk],
             'products:product_edit': [self.product.pk],
             'products:category_edit': [self.category.pk],
@@ -208,6 +229,10 @@ class UrlGuardTests(TestCase):
             'refunds:staff_decline': [999999],
             'refunds:staff_complete': [999999],
             'refunds:flag_review': [999999],
+            'refunds:staff_retry_payout': [999999],
+            'refunds:staff_refunded_outside': [999999],
+            'payments:retry_void': [999999],
+            'payments:reconcile_void': [999999],
             'console:support_status': [999999],
             'analytics:export': ['overview'],
             'analytics:set_price': [self.product.pk],

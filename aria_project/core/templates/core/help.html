@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% load static %}
+
+{% block title %}Help{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/storefront.css' %}">{% endblock %}
+
+{% block content %}
+{# Figma H-05 Help page (2325:321). Copy from Figma; facts checked against rag/documents/shared #}
+{# (shipping-destinations-and-rates, prices-sales-and-price-adjustments, wetsuit and fit guides). #}
+{# There is no first-visit guide yet (H-01), so Getting started opens Ask Aria's "Find my fit". #}
+{% url 'chat:ask' as ask_url %}
+<div class="aria-page sf-help">
+    <header class="sf-help__intro">
+        <h1>Help</h1>
+        <p class="sf-muted">Answers for sizing, gear words and orders. Help is always here, top right.</p>
+    </header>
+
+    <div class="sf-help__grid">
+        <section class="aria-card sf-help__card">
+            <h2 class="h3">Getting started</h2>
+            <p class="sf-muted">What to have ready and what to do first.</p>
+            {% if ask_url %}<a class="sf-help__link" href="{{ ask_url }}?start=fit">Find my fit with Ask Aria</a>{% endif %}
+        </section>
+
+        <section class="aria-card sf-help__card">
+            <h2 class="h3">Measuring for a wetsuit</h2>
+            <p class="sf-muted">Use a soft tape in centimetres. Height without shoes. Chest at the fullest part, under your arms. Waist at the narrowest point.</p>
+        </section>
+
+        <section class="aria-card sf-help__card sf-help__card--terms">
+            <h2 class="h3">Gear words</h2>
+            <dl class="sf-help__terms">
+                <div>
+                    <dt>BCD</dt>
+                    <dd>Buoyancy control device. The vest that holds your tank and adds or lets out air so you float or sink.</dd>
+                </div>
+                <div>
+                    <dt>Thickness (mm)</dt>
+                    <dd>How thick the neoprene is. Thicker is warmer.</dd>
+                </div>
+                <div>
+                    <dt>Semi-dry</dt>
+                    <dd>A wetsuit with tight seals that lets in less water.</dd>
+                </div>
+                <div>
+                    <dt>Open heel</dt>
+                    <dd>Fins worn over dive boots, with an adjustable strap.</dd>
+                </div>
+            </dl>
+        </section>
+
+        <section class="aria-card sf-help__card">
+            <h2 class="h3">Orders and shipping</h2>
+            <p class="sf-muted">Ships across Canada and the US. All prices in CAD.</p>
+        </section>
+    </div>
+
+    {# Figma "Aria AI / Human help" (2229:7584): the route to a person. Ask Aria is the link above and the floating button. #}
+    <div class="sf-help__person">
+        <p class="sf-muted">Prefer a person?</p>
+        <a class="sf-help__person-link" href="{% url 'core:contact' %}">Talk to Aria staff</a>
+    </div>
+</div>
+{% endblock %}

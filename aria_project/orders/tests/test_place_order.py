@@ -8,13 +8,13 @@ from django.test import TestCase, TransactionTestCase
 
 from accounts.models import Account, Address
 from cart.cart import CartLine
-from orders.models import Order
+from orders.models import Order, OrderEvent
 from orders.pricing import quote
 import orders.services as services
 from orders.services import (
     AddressData, Contact, InvalidCheckout, OutOfStock, PaymentDeclined, PaymentFailed, place_order,
 )
-from payments.gateway import FakeGateway
+from payments.gateway import FakeGateway, GatewayResult
 from payments.models import Payment
 from products.models import InventoryMovement, Product
 
@@ -43,6 +43,12 @@ class VoidRaisesGateway(FakeGateway):
     def void(self, ref):
         self._record('void', ref)
         raise RuntimeError('connection reset')
+
+
+class VoidRefusedGateway(FakeGateway):
+    def void(self, ref):
+        self._record('void', ref)
+        return GatewayResult(ok=False, ref=ref, error='authorization_not_found')
 
 
 class PlaceOrderTests(TestCase):
@@ -275,13 +281,84 @@ class PlaceOrderTests(TestCase):
         self.assertEqual([c[0] for c in self.gw.calls], ['authorize', 'capture', 'void'])
 
     def test_failing_void_still_records_outcome(self):
+        # the real void result is recorded: VOID_FAILED (hold may remain), never VOIDED
         self.gw = VoidRaisesGateway()
         token = uuid.uuid4()
         with self.assertRaises(OutOfStock):
             self.place(self.alice, lines=[line(self.fins, 4)], checkout_token=token)
         order = Order.objects.get(checkout_token=token)
         self.assertEqual(order.status, Order.Status.OUT_OF_STOCK)
+        self.assertIsNone(order.confirmed_payment)
+        self.assertEqual(order.payments.get().status, Payment.Status.VOID_FAILED)
+        event = OrderEvent.objects.get(order=order)
+        self.assertEqual((event.action, event.to_status), ('void_failed', 'OUT_OF_STOCK'))
+
+    def test_void_refused_by_gateway_is_void_failed(self):
+        self.gw = VoidRefusedGateway()
+        token = uuid.uuid4()
+        with self.assertRaises(PaymentFailed):
+            self.place(self.alice, payment_token='tok_timeout_capture', checkout_token=token)
+        order = Order.objects.get(checkout_token=token)
+        self.assertEqual(order.status, Order.Status.PAYMENT_FAILED)
+        self.assertEqual(order.payments.get().status, Payment.Status.VOID_FAILED)
+        self.assertEqual(self.stock(self.mask), 5)
+
+    def test_confirmed_void_keeps_the_usual_statuses(self):
+        token = uuid.uuid4()
+        with self.assertRaises(PaymentFailed):
+            self.place(self.alice, payment_token='tok_timeout_capture', checkout_token=token)
+        order = Order.objects.get(checkout_token=token)
+        self.assertEqual(order.payments.get().status, Payment.Status.FAILED)
+        self.assertFalse(OrderEvent.objects.filter(order=order).exists())
+
+    def test_order_swept_during_checkout_is_never_confirmed(self):
+        # the sweep closes the order between authorize and step 3 (before the payment row exists,
+        # so it could not void it): place_order must stop, void its own authorization, not capture
+        class SweptMidCheckout(FakeGateway):
+            def authorize(self, token, amount):
+                result = super().authorize(token, amount)
+                Order.objects.filter(status=Order.Status.PENDING_PAYMENT).update(
+                    status=Order.Status.PAYMENT_FAILED)
+                return result
+
+        self.gw = SweptMidCheckout()
+        token = uuid.uuid4()
+        with self.assertRaises(PaymentFailed):
+            self.place(self.alice, checkout_token=token)
+        order = Order.objects.get(checkout_token=token)
+        self.assertEqual(order.status, Order.Status.PAYMENT_FAILED)
+        self.assertIsNone(order.confirmed_payment)
+        payment = order.payments.get()
+        self.assertEqual(payment.status, Payment.Status.VOIDED)
+        self.assertEqual([c[0] for c in self.gw.calls], ['authorize', 'void'])
+        self.assertEqual(self.stock(self.mask), 5)
+        self.assertFalse(self.sales().exists())
+
+    def test_payment_already_voided_by_the_sweep_is_left_alone(self):
+        # the sweep commits between our AUTHORIZED payment row and step 3's order lock: it voided
+        # the authorization and failed the order. place_order must stop without capturing,
+        # without voiding a second time, and without relabelling the payment.
+        real_create = Payment.objects.create
+
+        def create_then_sweep(**kw):
+            payment = real_create(**kw)
+            if payment.status == Payment.Status.AUTHORIZED:
+                Payment.objects.filter(pk=payment.pk).update(status=Payment.Status.VOIDED)
+                Order.objects.filter(pk=payment.order_id).update(status=Order.Status.PAYMENT_FAILED)
+            return payment
+
+        token = uuid.uuid4()
+        with mock.patch.object(Payment.objects, 'create', side_effect=create_then_sweep):
+            with self.assertRaises(PaymentFailed):
+                self.place(self.alice, checkout_token=token)
+        order = Order.objects.get(checkout_token=token)
+        self.assertEqual(order.status, Order.Status.PAYMENT_FAILED)
+        self.assertIsNone(order.confirmed_payment)
         self.assertEqual(order.payments.get().status, Payment.Status.VOIDED)
+        self.assertEqual([c[0] for c in self.gw.calls], ['authorize'])
+        self.assertFalse(OrderEvent.objects.filter(order=order).exists())
+        self.assertEqual(self.stock(self.mask), 5)
+        self.assertFalse(self.sales().exists())
 
     def test_same_token_after_failure_does_not_retry_payment(self):
         token = uuid.uuid4()
@@ -360,7 +437,7 @@ class PlaceOrderTests(TestCase):
         self.assertEqual(
             {f.name for f in Payment._meta.concrete_fields},
             {'payment_id', 'order', 'amount', 'method_type', 'token', 'last4', 'card_brand',
-             'status', 'gateway_ref', 'refunded_amount', 'created_at'},
+             'status', 'gateway_ref', 'refunded_amount', 'created_at', 'reconciled_at'},
         )
 
 

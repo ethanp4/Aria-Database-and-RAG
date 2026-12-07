@@ -122,6 +122,32 @@ class SizeAnswerTests(AssistantTestCase):
         self.assertEqual(answer['title'], 'Medium is the chart match')
         self.assertEqual(answer['products'][0]['id'], self.bcds['M'].pk)
 
+    def test_bought_gear_with_measurements_is_a_sizing_question(self):
+        # B-M7: "I bought" made it an order question, so it went to the policy chatbot
+        question = 'I bought a wetsuit, what size fits 178 cm?'
+        for who in (None, account('buyer')):  # guest, then a signed-in customer
+            if who:
+                login(self.client, who)
+            answer = answer_of(ask(self.client, question))
+            self.assertEqual(answer['kind'], 'answer')
+            self.assertIn('Aria size chart', answer['sources'])
+            self.assertIn('178 cm', answer['subtitle'])
+        sized = answer_of(ask(self.client, 'I bought a wetsuit, what size fits 178 cm and 75 kg?'))
+        self.assertEqual(sized['title'], 'Medium-Tall is the chart match')
+
+    def test_sizing_with_service_wording_goes_to_policy_not_size_facts(self):
+        login(self.client, account('buyer3'))
+        for text in ("I ordered a wetsuit, wrong size, I'm 178 cm, can I exchange it?",
+                     "My wetsuit arrived damaged, I'm 178 cm, can I get a refund?"):
+            self.assertEqual(answer_of(ask(self.client, text))['kind'], 'policy', text)
+        self.assertEqual(answer_of(ask(self.client, 'I bought a wetsuit, what size fits 178 cm?'))['kind'], 'answer')
+
+    def test_bought_gear_status_questions_stay_order_questions(self):
+        login(self.client, account('buyer2'))
+        self.assertEqual(answer_of(ask(self.client, 'Where is my order? I bought a wetsuit, 178 cm.'))['kind'],
+                         'orders')
+        self.assertEqual(answer_of(ask(self.client, 'I bought a wetsuit, can I return it?'))['kind'], 'policy')
+
     def test_staff_get_facts_but_no_cart_proposal(self):
         login(self.client, account('stf', ROLE_STAFF))
         answer = answer_of(ask(self.client, FIGMA_QUESTION))
@@ -509,6 +535,18 @@ class ConsentAndPhrasingTests(AssistantTestCase):
         self.assertEqual(parsed[1][1], {'reason': 'timeout'})
         self.assertEqual(parsed[0][1]['answer']['title'], 'Medium-Tall is the chart match')
 
+    def test_lock_is_released_when_building_the_facts_fails(self):
+        # review fix 6: phrase() owns the lock from the first line, facts_text() included
+        answer = answer_of(ask(self.client, FIGMA_QUESTION))
+        lock = ratelimit.Lock('assistant-phrasing:test-facts', 30)
+        self.assertTrue(lock.acquire())
+        with mock.patch.object(phrasing, 'facts_text', side_effect=RuntimeError('bad facts')):
+            with self.assertRaises(RuntimeError):
+                phrasing.phrase(answer, FIGMA_QUESTION, lock=lock)
+        again = ratelimit.Lock('assistant-phrasing:test-facts', 30)
+        self.assertTrue(again.acquire())
+        again.release()
+
     def test_phrase_raises_timeout_and_stops_reading_the_stream(self):
         stop = threading.Event()
         read = []
@@ -531,6 +569,56 @@ class ConsentAndPhrasingTests(AssistantTestCase):
             self.assertEqual(len(read), count)  # the worker gave up the stream after the deadline
         finally:
             stop.set()
+
+    @override_settings(ARIA_PHRASING_TIMEOUT=0.1)
+    def test_lock_is_held_until_a_timed_out_worker_stops_streaming(self):
+        # Final review B-M5: the lock was released on timeout while the worker still streamed
+        self.give_consent()
+        release, finished = threading.Event(), threading.Event()
+
+        class SlowProvider:
+            def stream(self, system, messages, max_tokens):
+                try:
+                    yield 'SPOKEN: Medium-Tall fits you.'
+                    release.wait(5)
+                    yield '\nEXPLANATION: The row matches.'
+                finally:
+                    finished.set()
+
+        name = f'assistant-phrasing:s:{self.client.session.session_key}'
+        try:
+            with mock.patch.object(phrasing, 'get_chat_provider', return_value=SlowProvider()):
+                parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+                self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'timeout'}))
+                # the worker is still inside the model call: a second wording call must wait
+                self.assertFalse(ratelimit.Lock(name, 30).acquire())
+                parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+                self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'busy'}))
+        finally:
+            release.set()
+        self.assertTrue(finished.wait(5))
+        deadline = time.monotonic() + 5
+        probe = ratelimit.Lock(name, 30)
+        while not probe.acquire() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertIsNotNone(probe.token, 'the worker released the lock when it finished')
+        probe.release()
+
+    def test_lock_is_released_after_a_normal_wording_call(self):
+        self.give_consent()
+        provider = FakeProvider('SPOKEN: Medium-Tall fits you.\nEXPLANATION: The 175–183 cm row matches.')
+        with mock.patch.object(phrasing, 'get_chat_provider', return_value=provider):
+            events(ask(self.client, FIGMA_QUESTION, refine=True))
+        lock = ratelimit.Lock(f'assistant-phrasing:s:{self.client.session.session_key}', 30)
+        self.assertTrue(lock.acquire())
+        lock.release()
+
+    def test_an_action_claim_in_the_wording_is_discarded(self):
+        self.give_consent()
+        provider = FakeProvider('SPOKEN: I have added Medium-Tall to your cart.\nEXPLANATION: The 175–183 cm row matches.')
+        with mock.patch.object(phrasing, 'get_chat_provider', return_value=provider):
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'unchecked'}))
 
     def test_order_answers_are_never_sent_to_the_model(self):
         self.give_consent()
@@ -592,8 +680,78 @@ class NoWritePathTests(AssistantTestCase):
         self.assertEqual(response.status_code, 429)
         self.assertIn('error', response.json())
 
+    @override_settings(ARIA_ASSISTANT_GUEST_DAILY_LIMIT=2)
+    def test_guests_have_a_daily_cap_per_session_and_ip(self):
+        # Final review B-M6: the 10-minute limit alone let a guest ask all day
+        self.assertEqual(ask(self.client, 'show me fins').status_code, 200)
+        self.assertEqual(ask(self.client, 'show me fins').status_code, 200)
+        response = ask(self.client, 'show me fins')
+        self.assertEqual(response.status_code, 429)
+        self.assertIn('today', response.json()['error'])
+        # a fresh session on the same IP is still capped
+        self.assertEqual(ask(Client(), 'show me fins').status_code, 429)
+
+    @override_settings(ARIA_ASSISTANT_GUEST_DAILY_LIMIT=1)
+    def test_signed_in_customers_are_not_on_the_guest_cap(self):
+        login(self.client, account('regular'))
+        for _ in range(3):
+            self.assertEqual(ask(self.client, 'show me fins').status_code, 200)
+
 
 class AdminRoleTests(AssistantTestCase):
     def test_admin_order_questions_go_to_the_policy_route(self):
         login(self.client, account('adm', ROLE_ADMIN))
         self.assertEqual(answer_of(ask(self.client, 'What is the status of AR-000001?'))['kind'], 'policy')
+
+
+class CostGuardrailTests(AssistantTestCase):
+    """Task 20: the site-wide daily cap on chat-model calls and ARIA_LLM_PROVIDER=off. The facts always
+    come back; the AI wording is never attempted and consent is never asked."""
+
+    def give_consent(self):
+        ConsentAndPhrasingTests.give_consent(self)
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=1)
+    def test_wording_calls_count_against_the_daily_cap(self):
+        from chatbot import budget
+        self.give_consent()
+        provider = FakeProvider('SPOKEN: Medium-Tall fits you.\nEXPLANATION: The 175–183 cm row matches.')
+        with mock.patch.object(phrasing, 'get_chat_provider', return_value=provider):
+            self.assertEqual(events(ask(self.client, FIGMA_QUESTION, refine=True))[1][0], 'phrasing')
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual(len(provider.calls), 1)
+        self.assertEqual(budget.calls_today(), 1)
+        self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'paused'}))
+        answer = parsed[0][1]['answer']
+        self.assertEqual(answer['title'], 'Medium-Tall is the chart match')  # catalogue facts still work
+        self.assertFalse(answer['refine'])  # the page offers no "Explain with AI" button today
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=0)
+    def test_at_the_cap_consent_is_not_asked(self):
+        with mock.patch.object(phrasing, 'get_chat_provider') as get_provider:
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual([e for e, _ in parsed], ['facts', 'phrasing_unavailable', 'done'])
+        self.assertEqual(parsed[1][1], {'reason': 'paused'})
+        get_provider.assert_not_called()
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=1)
+    def test_a_lost_race_for_the_last_call_releases_the_session_lock(self):
+        from chatbot import budget
+        self.give_consent()
+        with mock.patch.object(budget, 'reserve', return_value=False), \
+                mock.patch.object(phrasing, 'get_chat_provider') as get_provider:
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual(parsed[1], ('phrasing_unavailable', {'reason': 'paused'}))
+        get_provider.assert_not_called()
+        lock = ratelimit.Lock(f'assistant-phrasing:s:{self.client.session.session_key}', 30)
+        self.assertTrue(lock.acquire())  # not left held
+
+    @override_settings(ARIA_LLM_PROVIDER='off')
+    def test_provider_off_keeps_the_facts_and_asks_nothing(self):
+        with mock.patch.object(phrasing, 'get_chat_provider') as get_provider:
+            parsed = events(ask(self.client, FIGMA_QUESTION, refine=True))
+        self.assertEqual([e for e, _ in parsed], ['facts', 'phrasing_unavailable', 'done'])
+        self.assertEqual(parsed[1][1], {'reason': 'off'})
+        self.assertFalse(parsed[0][1]['answer']['refine'])
+        self.assertEqual(parsed[0][1]['answer']['title'], 'Medium-Tall is the chart match')
+        get_provider.assert_not_called()

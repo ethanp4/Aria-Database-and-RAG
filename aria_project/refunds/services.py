@@ -7,6 +7,9 @@ Lifecycle:
     decline (staff/admin)      requested -> declined
     cancel (owning customer)   requested -> cancelled
     complete (staff/admin)     approved  -> refunded    (gateway refund + restock, once)
+                               approved  -> payout_declined (the provider definitely said no)
+    retry_payout (admin)       payout_declined -> approved -> complete with a new attempt key
+    mark_refunded_outside (admin) payout_declined -> refunded (money returned outside Aria)
 
 Rules every caller can rely on:
 - Every function runs in its own transaction.atomic() and locks the rows it changes with
@@ -96,6 +99,10 @@ class RefundGatewayError(RefundError):
     pass
 
 
+PAYOUT_DECLINED_MESSAGE = ('The payment provider declined this refund. Nothing was sent. '
+                           'An admin can retry the payout or record a refund made outside Aria.')
+
+
 class PayoutPending(InvalidTransition):
     def __init__(self):
         super().__init__('A payout has already been attempted for this refund. '
@@ -126,6 +133,11 @@ def _require_customer(account):
 def _require_decider(actor):
     if actor is None or actor.account_type not in DECIDER_ROLES:
         raise PermissionDenied('Only staff and admins can decide refunds.')
+
+
+def _require_admin(actor):
+    if actor is None or actor.account_type != ROLE_ADMIN:
+        raise PermissionDenied('Only admins can resolve a declined payout.')
 
 
 SECOND_PERSON_MESSAGE = ('You approved this refund, so a second person must issue it: '
@@ -160,6 +172,26 @@ def _parse_items(items):
     if not wanted:
         raise InvalidRefund('Please choose the items to refund.')
     return wanted
+
+
+def _clean_note(note, required_message):
+    note = (note or '').strip()
+    if not note:
+        raise InvalidRefund(required_message)
+    if len(note) > MAX_NOTE_LENGTH:
+        raise InvalidRefund(f'Please keep the note under {MAX_NOTE_LENGTH} characters.')
+    return note
+
+
+def payout_key(refund):
+    """Gateway idempotency key of the refund's current payout attempt.
+
+    Attempt 1 is refund-<idempotency_key> (unchanged from before attempts existed); an admin retry
+    of a declined payout is refund-<idempotency_key>-a<n>. Every retry of one attempt (timeout,
+    crash, double submit) reuses its key, so the provider never pays one attempt twice.
+    """
+    base = f'refund-{refund.idempotency_key}'
+    return base if refund.payout_attempt <= 1 else f'{base}-a{refund.payout_attempt}'
 
 
 def _parse_version(value):
@@ -416,13 +448,19 @@ def cancel(refund, account):
     return locked
 
 
+def customer_status(status):
+    return Refund.Status.APPROVED if status == Refund.Status.PAYOUT_DECLINED else status
+
+
 def customer_refund_view(refund):
     """What a customer may see about their own refund: CUSTOMER_FIELDS only (no risk data,
-    no staff identity). Use this for customer pages and the customer-facing chatbot."""
+    no staff identity). Use this for customer pages and the customer-facing chatbot.
+    A declined payout is internal (an admin is resolving it): the customer sees it as approved."""
+    status = customer_status(refund.status)
     values = {
         'reference': refund.reference,
-        'status': refund.status,
-        'status_label': refund.get_status_display(),
+        'status': status,
+        'status_label': Refund.Status(status).label,
         'reason': refund.reason,
         'reason_label': refund.get_reason_display(),
         'amount': refund.amount,
@@ -501,7 +539,7 @@ def decline(refund, actor, reason, expected_version):
     return r
 
 
-def complete(refund, actor, gateway=None):
+def complete(refund, actor, gateway=None, *, _unsent_marker=None):
     """approved -> refunded: returns the money and restocks, exactly once.
 
     1. Short transaction: lock the refund, check it is approved and fits the payment, and
@@ -512,8 +550,8 @@ def complete(refund, actor, gateway=None):
        then restock (REFUND InventoryMovement) unless the reason is damaged/not as described
        (written off, listed in the RefundEvent note); write the RefundEvent. A gateway failure
        rolls step 2 back.
-    The gateway key is derived from the refund (refund-<idempotency_key>), so a retry after a
-    timeout or crash returns the provider's first answer and never refunds twice. Calling
+    The gateway key is derived from the refund and its payout attempt (payout_key), so a retry
+    after a timeout or crash returns the provider's first answer and never refunds twice. Calling
     complete on a refunded refund returns it unchanged without touching the gateway.
 
     Separation of duties: the approver cannot issue their own approval (InvalidTransition)
@@ -521,34 +559,47 @@ def complete(refund, actor, gateway=None):
 
     Raises PermissionDenied, InvalidTransition, RefundGatewayError. After a timeout the
     message says the refund may have been sent; retrying complete confirms it. After a
-    definite gateway decline the payout marker is cleared again (no money moved).
+    definite gateway decline the refund moves to payout_declined and the payout marker is cleared
+    (no money moved); only an admin resolves it (retry_payout / mark_refunded_outside).
+
+    An InvalidTransition is always raised before the gateway call. If this call set the marker
+    (or retry_payout set it for a new attempt, `_unsent_marker`), that attempt's key never reached
+    the provider, so the marker is cleared again (_clear_unsent_marker): otherwise a refund whose
+    payment filled up in between (overflow race) would stay "payout pending" with no way out.
+    A marker from an earlier attempt that may have reached the gateway is always kept.
     """
     _require_decider(actor)
     gateway = gateway or get_gateway()
-
-    with transaction.atomic():
-        r = Refund.objects.select_for_update().get(pk=refund.pk)
-        if r.status == Refund.Status.REFUNDED:
-            return r
-        if r.status != Refund.Status.APPROVED:
-            raise InvalidTransition('Only an approved refund can be paid out.')
-        if needs_second_person(r, actor):
-            raise InvalidTransition(SECOND_PERSON_MESSAGE)
-        payment = Payment.objects.get(pk=r.payment_id)
-        if payment.refunded_amount + r.amount > payment.amount:
-            raise InvalidTransition('This refund is more than is left on the payment.')
-        if r.payout_attempted_at is None:
-            r.payout_attempted_at = timezone.now()
-            r.save(update_fields=['payout_attempted_at', 'updated_at'])
-
+    unsent = _unsent_marker
     try:
         with transaction.atomic():
+            r = Refund.objects.select_for_update().get(pk=refund.pk)
+            if r.status == Refund.Status.REFUNDED:
+                return r
+            if r.status == Refund.Status.PAYOUT_DECLINED:
+                raise InvalidTransition('The payment provider declined this payout. An admin can retry it '
+                                        'or record a refund made outside Aria.')
+            if r.status != Refund.Status.APPROVED:
+                raise InvalidTransition('Only an approved refund can be paid out.')
+            if needs_second_person(r, actor):
+                raise InvalidTransition(SECOND_PERSON_MESSAGE)
+            payment = Payment.objects.get(pk=r.payment_id)
+            if payment.refunded_amount + r.amount > payment.amount:
+                raise InvalidTransition('This refund is more than is left on the payment.')
+            if r.payout_attempted_at is None:
+                r.payout_attempted_at = timezone.now()
+                r.save(update_fields=['payout_attempted_at', 'updated_at'])
+                unsent = r.payout_attempted_at
+        with transaction.atomic():
             r = _pay_out(refund.pk, actor, gateway)
+    except InvalidTransition:
+        if unsent is not None:
+            _clear_unsent_marker(refund.pk, unsent)
+        raise
     except _GatewayDeclined as exc:
         logger.error('refund gateway declined: refund=%s error=%s', refund.pk, exc)
-        Refund.objects.filter(pk=refund.pk, status=Refund.Status.APPROVED).update(payout_attempted_at=None)
-        raise RefundGatewayError('The payment provider declined this refund. Nothing was sent. '
-                                 'Contact finance; retrying will not help.')
+        _mark_payout_declined(refund.pk, actor, str(exc))
+        raise RefundGatewayError(PAYOUT_DECLINED_MESSAGE)
     except _GatewayFailed as exc:
         logger.error('refund gateway outcome unknown: refund=%s error=%s', refund.pk, exc)
         raise RefundGatewayError('The refund may have been sent; retry to confirm.')
@@ -569,10 +620,33 @@ def _pay_out(refund_id, actor, gateway):
         return r
     if r.status != Refund.Status.APPROVED:
         raise InvalidTransition('Only an approved refund can be paid out.')
+    payment = _lock_payment_for(r)
+    _book_refund(r, payment)
+
+    # a failure here rolls back every change in this transaction
+    try:
+        result = gateway.refund(payment, r.amount, payout_key(r))
+    except GatewayTimeout:
+        raise _GatewayFailed('timeout')
+    except Exception as exc:
+        raise _GatewayFailed(type(exc).__name__)
+    if not result.ok:
+        raise _GatewayDeclined(result.error)
+    r.gateway_ref = result.ref
+    r.save(update_fields=['status', 'refunded_at', 'version', 'gateway_ref', 'updated_at'])
+    _restock_and_record(r, actor, RefundEvent.Action.REFUNDED, Refund.Status.APPROVED)
+    return r
+
+
+def _lock_payment_for(r):
     payment = Payment.objects.select_for_update().get(pk=r.payment_id)
     if payment.refunded_amount + r.amount > payment.amount:
         raise InvalidTransition('This refund is more than is left on the payment.')
+    return payment
 
+
+# the money side of a completed refund (not saved for r: the caller saves its own fields)
+def _book_refund(r, payment):
     payment.refunded_amount += r.amount
     if payment.refunded_amount == payment.amount:
         payment.status = Payment.Status.REFUNDED
@@ -583,28 +657,18 @@ def _pay_out(refund_id, actor, gateway):
     r.version += 1
     _mark_order_if_fully_refunded(r)
 
-    # a failure here rolls back every change in this transaction
-    try:
-        result = gateway.refund(payment, r.amount, f'refund-{r.idempotency_key}')
-    except GatewayTimeout:
-        raise _GatewayFailed('timeout')
-    except Exception as exc:
-        raise _GatewayFailed(type(exc).__name__)
-    if not result.ok:
-        raise _GatewayDeclined(result.error)
-    r.gateway_ref = result.ref
-    r.save(update_fields=['status', 'refunded_at', 'version', 'gateway_ref', 'updated_at'])
 
-    # stock last: product rows stay locked only for the end of the transaction
+# stock last: product rows stay locked only for the end of the transaction
+def _restock_and_record(r, actor, action, from_status, note=''):
     by_product = {}
     names = []
     for item in r.items.select_related('order_item__product'):
         by_product.setdefault(item.order_item.product_id, 0)
         by_product[item.order_item.product_id] += item.quantity
         names.append(f'{item.quantity} x {item.order_item.product.name}')
-    note = ''
+    notes = [note] if note else []
     if r.reason in NO_RESTOCK_REASONS:
-        note = 'Written off, not restocked: ' + ', '.join(names)
+        notes.append('Written off, not restocked: ' + ', '.join(names))
     else:
         products = Product.objects.select_for_update().filter(pk__in=by_product).order_by('pk')
         for product in products:
@@ -615,7 +679,87 @@ def _pay_out(refund_id, actor, gateway):
                               reference_order_id=r.order_id)
             for pid, qty in sorted(by_product.items())
         ])
-    _event(r, actor, RefundEvent.Action.REFUNDED, Refund.Status.APPROVED, note=note)
+    _event(r, actor, action, from_status, note=' · '.join(notes))
+
+
+# an attempt whose key never reached the gateway (InvalidTransition before the call): clear its
+# marker so the refund is a plain approved refund again (staff can undo and decline it, or an
+# admin retries once the cause is fixed). Only the marker this attempt set, and only while still
+# approved: a marker from an attempt that may have been sent is never cleared.
+def _clear_unsent_marker(refund_id, marker):
+    with transaction.atomic():
+        r = Refund.objects.select_for_update().get(pk=refund_id)
+        if r.status != Refund.Status.APPROVED or r.payout_attempted_at != marker:
+            return
+        r.payout_attempted_at = None
+        r.save(update_fields=['payout_attempted_at', 'updated_at'])
+    logger.warning('refund payout not sent, marker cleared: refund=%s attempt=%s', refund_id, r.payout_attempt)
+
+
+# the provider definitely refused (nothing moved): approved -> payout_declined, marker cleared
+def _mark_payout_declined(refund_id, actor, error):
+    with transaction.atomic():
+        r = Refund.objects.select_for_update().get(pk=refund_id)
+        if r.status != Refund.Status.APPROVED:
+            return r
+        r.status = Refund.Status.PAYOUT_DECLINED
+        r.payout_attempted_at = None
+        r.version += 1
+        r.save(update_fields=['status', 'payout_attempted_at', 'version', 'updated_at'])
+        _event(r, actor, RefundEvent.Action.PAYOUT_DECLINED, Refund.Status.APPROVED,
+               note=f'Attempt {r.payout_attempt}; provider answer: {(error or "declined")[:100]}')
+    return r
+
+
+def _lock_declined(refund, actor, expected_version):
+    _require_admin(actor)
+    expected_version = _parse_version(expected_version)
+    r = Refund.objects.select_for_update().get(pk=refund.pk)
+    if r.version != expected_version:
+        raise StaleRefund(r)
+    if r.status != Refund.Status.PAYOUT_DECLINED:
+        raise InvalidTransition('Only a refund whose payout was declined can be resolved this way.')
+    return r
+
+
+def retry_payout(refund, actor, expected_version, gateway=None):
+    """Admin: payout_declined -> approved with the next attempt number, then complete() with that
+    attempt's gateway key (refund-<key>-a<n>). The attempt is committed before the gateway call,
+    so a timeout is retried with complete() under the same key, and a double submit of the same
+    page raises StaleRefund (expected_version). Raises PermissionDenied (not admin), StaleRefund,
+    InvalidTransition, RefundGatewayError (as complete)."""
+    with transaction.atomic():
+        r = _lock_declined(refund, actor, expected_version)
+        r.payout_attempt += 1
+        r.status = Refund.Status.APPROVED
+        # the payout marker is set in the same commit, so even if complete() stops before it
+        # writes its own, this is never a plain approved refund staff could undo or treat as fresh
+        r.payout_attempted_at = timezone.now()
+        r.version += 1
+        r.save(update_fields=['payout_attempt', 'status', 'payout_attempted_at', 'version', 'updated_at'])
+        _event(r, actor, RefundEvent.Action.PAYOUT_RETRIED, Refund.Status.PAYOUT_DECLINED,
+               note=f'Attempt {r.payout_attempt}')
+    logger.info('refund payout retried: refund=%s attempt=%s actor=%s', r.pk, r.payout_attempt, actor.pk)
+    # this attempt's key is new, so if complete() stops before the gateway call (InvalidTransition,
+    # e.g. the payment filled up meanwhile) the marker is cleared instead of leaving it stuck
+    return complete(r, actor, gateway=gateway, _unsent_marker=r.payout_attempted_at)
+
+
+def mark_refunded_outside(refund, actor, note, expected_version):
+    """Admin: payout_declined -> refunded without a gateway call, because the money went back
+    another way (e.g. finance sent it). Books it like a completed refund (payment refunded amount,
+    order REFUNDED when everything is refunded, restock or write-off) and keeps the admin's note in
+    the RefundEvent. Raises PermissionDenied, InvalidRefund (no note), StaleRefund, InvalidTransition."""
+    note = _clean_note(note, 'Please say how the money was returned.')
+    with transaction.atomic():
+        r = _lock_declined(refund, actor, expected_version)
+        payment = _lock_payment_for(r)
+        _book_refund(r, payment)
+        r.refunded_outside = True
+        r.save(update_fields=['status', 'refunded_at', 'version', 'refunded_outside', 'updated_at'])
+        _restock_and_record(r, actor, RefundEvent.Action.REFUNDED_OUTSIDE, Refund.Status.PAYOUT_DECLINED,
+                            note=note)
+    logger.info('refund recorded as refunded outside Aria: refund=%s actor=%s', r.pk, actor.pk)
     return r
 
 

@@ -2,7 +2,8 @@ from decimal import Decimal
 from pathlib import Path
 
 from django.conf import settings
-from django.test import Client, TestCase
+from django.core.cache import cache
+from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
 from accounts.models import ROLE_ADMIN, ROLE_CUSTOMER, ROLE_STAFF, Account
@@ -93,6 +94,37 @@ class AskAriaShoppingPageTests(TestCase):
         self.assertIn('expected: result.quantity', source)
         self.assertIn('error.status === 409', source)
         self.assertNotIn('Remove item', source)
+
+    def test_read_aloud_toggle_has_its_own_row_and_a_steady_name(self):
+        # Task 18: "Read replies aloud: off" wrapped to four lines beside the badge and Close at
+        # 390 px; it now sits on its own row under the intro, and its accessible name stays
+        # "Read replies aloud" (aria-pressed carries on/off; the visible ": off" is aria-hidden)
+        html = self.client.get(ASK).content.decode()
+        toggle = html.index('id="ask-voice-replies"')
+        self.assertGreater(toggle, html.index('id="assistant-heading"'))
+        self.assertNotIn('ask-voice-replies', html[html.index('ask-identity-actions'):html.index('id="assistant-heading"')])
+        self.assertIn('<span>Read replies aloud<span aria-hidden="true" data-voice-state>: off</span></span>', html)
+        self.assertNotIn('Own row:', html)  # the template comment must not leak
+        source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+        self.assertIn("repliesState.textContent = on ? ': on' : ': off';", source)
+        self.assertNotIn('repliesButton.textContent', source)
+
+    def test_failed_undo_shows_an_error_and_removes_undo(self):
+        # C-M7: a failed revert re-enabled Undo with a frozen countdown; now the panel is replaced
+        # by an error with the cart link, so no Undo is left to press
+        source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+        revert = source[source.index('function revert()'):source.index('// --- failure states')]
+        self.assertNotIn('undo.disabled = false', revert)
+        # only a 400 (rejected before the cart is touched) proves the revert was not applied; a lost
+        # connection or a 404 must not claim "still in your cart"
+        self.assertIn('var notApplied = !!(error && error.status === 400);', revert)
+        self.assertIn("'Aria couldn’t confirm the undo. Check your cart.'", revert)
+        self.assertIn("'Sorry, I couldn’t confirm the undo. Check your cart.'", revert)
+        self.assertEqual(revert.count('still in your cart'), 3)  # all three behind notApplied
+        self.assertIn("/[.!?]$/.test(String(reason).trim())", revert)  # period before the next sentence
+        self.assertIn("'error'", revert)
+        css = (Path(settings.BASE_DIR) / 'static' / 'css' / 'assistant.css').read_text(encoding='utf-8')
+        self.assertIn('.ask-card--error', css)
 
     def test_page_script_always_explains_missing_ai_wording(self):
         # E2E A4: a slow model ended with no AI wording and no message; pin the timeout text
@@ -193,6 +225,9 @@ class AskAriaConversationTests(TestCase):
         source = self.source()
         self.assertIn("response.headers.get('X-Aria-Account')", source)
         self.assertIn('in another tab — reload to continue.', source)
+        # B-M3: signed out with no other identity (idle timeout, sign-out anywhere): neutral wording
+        self.assertIn("'You’ve been signed out. Sign in again to continue.'", source)
+        self.assertNotIn('You signed out in another tab', source)
 
     def test_double_send_and_single_reply_guards(self):
         source = self.source()
@@ -213,3 +248,37 @@ class AskAriaConversationTests(TestCase):
         self.assertIn('.ask-sources[open] > summary::before', css)
         self.assertRegex(css, r'\.sf-bubble \{[^}]*overflow-wrap: anywhere')
         self.assertNotIn('ask-progress', css)
+
+
+class AskAriaCostModeTests(TestCase):
+    """Task 20: the page knows whether the chat model is on, off or paused for today, so it never
+    asks for consent when no model will be called."""
+
+    def setUp(self):
+        cache.clear()  # the daily call count lives in the cache
+
+    def test_mode_on_by_default(self):
+        self.assertContains(self.client.get(ASK), 'data-ai-mode="on"')
+
+    @override_settings(ARIA_LLM_PROVIDER='off')
+    def test_provider_off(self):
+        response = self.client.get(ASK)
+        self.assertContains(response, 'data-ai-mode="off"')
+        self.assertContains(response, 'AI answers are switched off')
+        self.assertNotContains(response, 'Nothing is sent to an AI service unless you allow it.')
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=0)
+    def test_daily_cap_reached(self):
+        response = self.client.get(ASK)
+        self.assertContains(response, 'data-ai-mode="paused"')
+        self.assertContains(response, 'AI answers are paused for today')
+
+    def test_script_skips_the_consent_panel_when_no_model_is_called(self):
+        source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
+        self.assertIn("if (!state.consent && data.aiMode === 'on')", source)
+        self.assertIn("} else if (payload.paused) {", source)  # excerpts rendered, not an error
+        self.assertIn("paused: 'AI answers are paused for today.'", source)
+        # C-M4: once a reply says the cap is reached, the page stops offering consent for a model
+        # the server won't call, and the consent line says so
+        self.assertIn("aiPaused();", source)
+        self.assertIn("data.aiMode = 'paused';", source)

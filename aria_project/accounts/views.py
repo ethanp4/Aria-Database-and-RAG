@@ -3,11 +3,14 @@ import secrets
 
 from django.contrib import messages
 from django.contrib.auth.hashers import check_password, make_password
+from django.core import signing
 from django.db import transaction
 from django.shortcuts import get_object_or_404, redirect, render
-from django.views.decorators.http import require_POST
+from django.views.decorators.http import require_http_methods, require_POST
 
+from . import verification
 from .forms import AddressForm, LoginForm, ProfileEditForm, RegisterForm
+from .middleware import start_clock
 from .models import ROLE_ADMIN, ROLE_STAFF, Account, Address, Profile
 from .permissions import current_account, login_required
 from core.ratelimit import hit as rate_limit_hit, is_limited, login_failed, login_limited
@@ -16,6 +19,8 @@ from core.ratelimit import hit as rate_limit_hit, is_limited, login_failed, logi
 # tripped, and it must not reveal which (docs/deploy.md, "Sign-in lockouts")
 MSG_LOGIN_LIMITED = 'Too many sign-in attempts from here or for this account. Wait 15 minutes or ask an admin to unlock.'
 MSG_REGISTER_LIMITED = 'Too many new accounts from this network. Please try again in an hour.'
+MSG_VERIFY_LIMITED = ("We've sent several confirmation emails already. Your details are saved; "
+                      'use Resend on your profile to try again in an hour.')
 
 
 @functools.cache
@@ -74,6 +79,7 @@ def login_view(request):
                 messages.success(request, f'Welcome back, {account.username}.')
                 # staff and admin land on the back-office console; customers keep shopping
                 if account.account_type in (ROLE_STAFF, ROLE_ADMIN):
+                    start_clock(request)  # back-office idle timeout (accounts/middleware.py)
                     return redirect('console:home')
                 return redirect('products:browse')
             else:
@@ -84,7 +90,17 @@ def login_view(request):
 
     return render(request, 'accounts/auth.html', {'form': form, 'page_title': 'Log in'})
 
-#profile row is only created on the first valid submit (email is unique, so no blank rows)
+def _verification_message(request, outcome, email):
+    # the same words whether or not another account uses the address (never reveal it)
+    if outcome == verification.SENT:
+        messages.info(request, f"We sent a link to {email}. Open it to confirm the address; until then "
+                               "we don't send order emails to it.")
+    elif outcome == verification.LIMITED:
+        messages.warning(request, MSG_VERIFY_LIMITED)
+
+
+#profile row is only created on the first valid submit. A new email address waits in
+#pending_email until confirmed (accounts/verification.py); the account works meanwhile.
 @login_required
 def update_profile(request):
     account = current_account(request)
@@ -93,15 +109,65 @@ def update_profile(request):
     if request.method == 'POST':
         form = ProfileEditForm(request.POST, instance=profile)
         if form.is_valid():
-            profile = form.save(commit=False)
-            profile.account = account
-            profile.save()
+            with transaction.atomic():
+                profile = form.save(commit=False)
+                profile.account = account
+                if profile.pk is None:
+                    profile.email = None  # set only by confirming the link
+                needs_link = verification.set_email(profile, form.cleaned_data['email'])
+                profile.save()
             messages.success(request, 'Profile updated.')
+            if needs_link:
+                _verification_message(request, verification.send_verification(request, profile),
+                                      profile.pending_email)
             return redirect('products:browse')
     else:
         form = ProfileEditForm(instance=profile)
 
-    return render(request, 'accounts/auth.html', {'form': form, 'page_title': "Create profile"})
+    return render(request, 'accounts/auth.html', {
+        'form': form, 'page_title': "Create profile", 'email_profile': profile,
+    })
+
+
+@login_required
+@require_POST
+def resend_verification(request):
+    profile = Profile.objects.filter(account=current_account(request)).first()
+    if profile is None:
+        messages.info(request, 'Add your email address first.')
+    elif verification.address_to_verify(profile) is None:
+        messages.info(request, 'Your email address is already verified.')
+    else:
+        _verification_message(request, verification.send_verification(request, profile),
+                               verification.address_to_verify(profile))
+    return redirect('accounts:update_profile')
+
+
+# the link from the verification email; public (it may be opened signed out or on another device).
+# GET only shows the address, the account it belongs to and a Confirm button, so a mail scanner
+# opening it confirms nothing. The token carries a hash of the address, never the address.
+@require_http_methods(['GET', 'POST'])
+def verify_email(request, token):
+    try:
+        profile_id, digest = verification.read_token(token)
+    except signing.BadSignature:  # includes SignatureExpired
+        return render(request, 'accounts/verify_email.html', {'state': 'invalid'}, status=400)
+    if request.method == 'GET':
+        target = verification.link_target(profile_id, digest)
+        if target is None:
+            return render(request, 'accounts/verify_email.html', {'state': 'invalid'}, status=400)
+        profile, email = target
+        return render(request, 'accounts/verify_email.html', {
+            'state': 'confirm', 'email': email, 'username': profile.account.username,
+        })
+    outcome, email = verification.confirm(profile_id, digest)
+    if outcome in (verification.VERIFIED, verification.ALREADY):
+        messages.success(request, f'Email address confirmed: {email}.')
+        return redirect('accounts:update_profile' if current_account(request) else 'accounts:login')
+    if outcome == verification.IN_USE:
+        # only someone who opened a link sent to this inbox gets here: telling them is safe
+        return render(request, 'accounts/verify_email.html', {'state': 'in_use', 'email': email})
+    return render(request, 'accounts/verify_email.html', {'state': 'invalid'}, status=400)
 
 
 @require_POST

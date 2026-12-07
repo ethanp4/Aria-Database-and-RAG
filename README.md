@@ -19,6 +19,12 @@
    
 3. Run the db setup script
 
+   First set `SAMPLE_STAFF_PASSWORD` in `.env` (it is blank in `.env.example`): the sample admin's
+   password, which must differ from `SAMPLE_ACCOUNT_PASSWORD` and pass Django's password validators
+   (at least 8 characters, not all digits, not a common password). Pick your own; it is for local
+   development only. Without it `create_sample_data` stops with
+   "Set --staff-password or SAMPLE_STAFF_PASSWORD".
+
    `docker compose exec django bash -c ./first_run.sh`
    
    The default admin and staff accounts from `.env` (`DEFAULT_ADMIN_*`, `DEFAULT_STAFF_*`)

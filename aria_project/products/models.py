@@ -9,12 +9,21 @@ class Category(models.Model):
     category_id = models.BigAutoField(primary_key=True)
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True, null=True)
+    # storefront header/footer/landing: a short label ("Dive computers") and the display order
+    nav_label = models.CharField('Short label', max_length=30, blank=True, default='', db_default='',
+                                 help_text='Shown in the store menu, e.g. "Dive computers". Leave blank to use the name.')
+    position = models.PositiveSmallIntegerField('Display order', default=100, db_default=100,
+                                                help_text='Lower numbers come first in the store menu.')
 
     class Meta:
         db_table = 'categories'
 
     def __str__(self):
         return self.name
+
+    @property
+    def short_name(self):
+        return self.nav_label or self.name
 
 class Product(models.Model):
     product_id = models.BigAutoField(primary_key=True)

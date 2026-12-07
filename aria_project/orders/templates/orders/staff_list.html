@@ -55,7 +55,7 @@
     </form>
 
     <div class="queue-meta">
-        <p class="mb-0" id="orders-count">{% if rows %}Showing {{ first_row|intcomma }}–{{ last_row|intcomma }} of {{ total|intcomma }}{% if capped %}+{% endif %} order{{ total|pluralize }} · newest first{% else %}Showing 0 orders{% endif %}</p>
+        <p class="mb-0" id="orders-count">{% if rows %}{% if total is not None %}Showing 1–{{ rows|length }} of {{ total|intcomma }}{% if capped %}+{% endif %} order{{ total|pluralize }}{% else %}Showing {{ rows|length }} order{{ rows|length|pluralize }}{% endif %} · newest first{% else %}Showing 0 orders{% endif %}</p>
         <p class="console-muted mb-0">Updated {{ loaded_at|date:"M j, H:i" }} · <a href="{{ request.get_full_path }}">Refresh</a></p>
     </div>
 
@@ -78,34 +78,37 @@
             <tbody>
                 {% for order in rows %}
                 <tr>
-                    <th scope="row"><a href="{% url 'orders:staff_detail' order.order_id %}">{{ order.reference }}</a></th>
+                    <th scope="row"><a class="ref-nowrap" href="{% url 'orders:staff_detail' order.order_id %}">{{ order.reference }}</a></th>
                     <td class="console-nowrap">{{ order.created_at|date:"M j, H:i" }}</td>
                     <td>{{ order.customer }}{% if not order.account_id %} <span class="console-muted">(Guest)</span>{% endif %}</td>
                     <td class="num">{{ order.item_count }}</td>
                     <td class="num">{{ order.total_amount|floatformat:2|intcomma }}</td>
                     <td><span class="status-badge status-badge--{{ order.payment_tone }}">{{ order.payment_label }}</span></td>
                     <td>{% include "orders/_status_badge.html" %}</td>
-                    <td>{% if order.latest_refund %}<a href="{% url 'refunds:staff_detail' order.latest_refund.pk %}">{{ order.latest_refund.reference }}</a> <span class="console-muted">· {{ order.latest_refund.get_status_display }}</span>{% else %}<span class="console-muted">None</span>{% endif %}</td>
+                    <td>{% if order.latest_refund %}<a class="ref-nowrap" href="{% url 'refunds:staff_detail' order.latest_refund.pk %}">{{ order.latest_refund.reference }}</a> <span class="console-muted">· {{ order.latest_refund.get_status_display }}</span>{% else %}<span class="console-muted">None</span>{% endif %}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
-    {% if at_page_cap %}
-    <div class="alert alert-info console-banner" role="status"><div><strong class="alert-title">Too many results to page through</strong>This is the last page we show. Narrow the search, status, payment or dates to see the rest.</div></div>
-    {% endif %}
     {% if has_prev or has_next %}
     <nav class="console-pager" aria-label="Order pages">
-        {% if has_prev %}<a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page|add:'-1' }}">Previous</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Previous</span>{% endif %}
-        <p class="mb-0 console-muted">Page {{ page }}</p>
-        {% if has_next %}<a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}page={{ page|add:'1' }}">Next</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Next</span>{% endif %}
+        {% if has_prev %}<a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}before={{ prev_cursor }}">Previous</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Previous</span>{% endif %}
+        {% if has_prev %}<a class="btn btn-link" href="?{{ query }}">Newest orders</a>{% endif %}
+        {% if has_next %}<a class="btn btn-secondary" href="?{% if query %}{{ query }}&amp;{% endif %}after={{ next_cursor }}">Next</a>{% else %}<span class="btn btn-secondary disabled" aria-disabled="true">Next</span>{% endif %}
     </nav>
     {% endif %}
     {% else %}
     <section class="console-state">
+        {% if paged %}
+        <h2 class="h3">No more orders</h2>
+        <p>Nothing is left past this point with these filters.</p>
+        <p class="console-state__actions"><a class="btn btn-secondary" href="?{{ query }}">Back to first page</a></p>
+        {% else %}
         <h2 class="h3">No orders match</h2>
         <p>Try another search, status, payment or date range.</p>
-        {% if query %}<p class="console-state__actions"><a class="btn btn-secondary" href="{% url 'orders:staff_list' %}">Clear filters</a></p>{% endif %}
+        {% endif %}
+        {% if query and not paged %}<p class="console-state__actions"><a class="btn btn-secondary" href="{% url 'orders:staff_list' %}">Clear filters</a></p>{% endif %}
     </section>
     {% endif %}
 </div>

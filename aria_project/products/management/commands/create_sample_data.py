@@ -2,11 +2,15 @@ import os
 from decimal import Decimal
 
 from django.contrib.auth.hashers import make_password
-from django.core.management.base import BaseCommand
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
+from django.utils import timezone
 
 from accounts.models import Account, Profile
 from orders.models import Carrier
+from products.categories import storefront_defaults
 from products.models import Category, Product
 
 
@@ -212,25 +216,51 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument(
             '--password',
-            default=os.environ.get('SAMPLE_ACCOUNT_PASSWORD', '1234'),
+            default=os.environ.get('SAMPLE_ACCOUNT_PASSWORD', ''),
             help=(
-                'Password assigned to newly created sample accounts (development only). '
+                'Password for newly created sample customer accounts (development only). '
                 'Defaults to SAMPLE_ACCOUNT_PASSWORD from the .env file.'
             ),
         )
+        parser.add_argument(
+            '--staff-password',
+            default=os.environ.get('SAMPLE_STAFF_PASSWORD', ''),
+            help=(
+                'Required: password for the sample admin (and any staff) account. Must differ from '
+                '--password and pass the password validators. Defaults to SAMPLE_STAFF_PASSWORD.'
+            ),
+        )
+
+    @staticmethod
+    def _check_passwords(options):
+        # as in seed_business: staff and admin accounts never share the customers' password
+        if not options['password']:
+            raise CommandError('Set --password or SAMPLE_ACCOUNT_PASSWORD (development password).')
+        if not options['staff_password']:
+            raise CommandError("Set --staff-password or SAMPLE_STAFF_PASSWORD: staff and admin accounts "
+                               "never share the customers' password.")
+        if options['staff_password'] == options['password']:
+            raise CommandError('--staff-password must differ from --password.')
+        try:
+            validate_password(options['staff_password'])
+        except ValidationError as error:
+            raise CommandError('--staff-password is too weak: ' + ' '.join(error.messages))
 
     @transaction.atomic
     def handle(self, *args, **options):
+        self._check_passwords(options)
         password_hash = make_password(options['password'])
+        staff_password_hash = make_password(options['staff_password'])
         created_accounts = 0
         created_profiles = 0
 
         for index, (username, first_name, last_name, email, phone) in enumerate(SAMPLE_ACCOUNTS):
+            role = 'admin' if index == len(SAMPLE_ACCOUNTS) - 1 else 'user'
             account, was_created = Account.objects.get_or_create(
                 username=username,
                 defaults={
-                    'password_hash': password_hash,
-                    'account_type': 'admin' if index == len(SAMPLE_ACCOUNTS) - 1 else 'user',
+                    'password_hash': staff_password_hash if role == 'admin' else password_hash,
+                    'account_type': role,
                 },
             )
             created_accounts += was_created
@@ -240,6 +270,8 @@ class Command(BaseCommand):
                     'first_name': first_name,
                     'last_name': last_name,
                     'email': email,
+                    # synthetic addresses, treated as verified so the demo sends order emails
+                    'email_verified_at': timezone.now(),
                     'phone': phone,
                 },
             )
@@ -256,7 +288,7 @@ class Command(BaseCommand):
         for name, description in CATEGORIES.items():
             categories[name], was_created = Category.objects.get_or_create(
                 name=name,
-                defaults={'description': description},
+                defaults={'description': description, **storefront_defaults(name)},
             )
             created_categories += was_created
 
@@ -310,7 +342,6 @@ class Command(BaseCommand):
             f'{created_categories} categories, {created_products} products created.'
         ))
         self.stdout.write(
-            'New sample accounts use the password from --password, or '
-            'SAMPLE_ACCOUNT_PASSWORD in .env (default: aaaa). '
-            'These credentials are for development only.'
+            'New sample customers use --password (SAMPLE_ACCOUNT_PASSWORD); the sample admin uses '
+            '--staff-password (SAMPLE_STAFF_PASSWORD). These credentials are for development only.'
         )

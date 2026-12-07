@@ -100,7 +100,7 @@ jobs:
       - name: Run tests with coverage
         run: >-
           coverage run --branch --source=.
-          --omit="*/migrations/*,*/tests/*,*/tests.py,*/test_*.py,manage.py"
+          --omit="*/migrations/*,*/tests/*,*/tests.py,*/analytics/test_*.py,*/core/test_*.py,*/products/test_*.py,*/refunds/test_*.py,manage.py"
           manage.py test --noinput
       - name: Coverage report
         if: always()
@@ -137,9 +137,9 @@ jobs:
         run: pip-audit -r requirements.txt --strict
       - name: bandit (all findings, report only)
         # shows every finding, including low-severity ones, without failing the build
-        run: bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py" --exit-zero
+        run: bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py,*/analytics/test_*.py,*/core/test_*.py,*/products/test_*.py,*/refunds/test_*.py" --exit-zero
       - name: bandit (medium+ severity and confidence, blocking)
-        run: bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py" -ll -ii -q
+        run: bandit -r aria_project -x "*/tests/*,*/migrations/*,*/tests.py,*/analytics/test_*.py,*/core/test_*.py,*/products/test_*.py,*/refunds/test_*.py" -ll -ii -q
 
   docker:
     name: Docker build

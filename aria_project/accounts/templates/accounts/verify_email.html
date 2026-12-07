@@ -1,0 +1,45 @@
+{% extends "base.html" %}
+{% load static %}
+
+{# email verification link (accounts/views.py verify_email): confirm / invalid or expired / address in use #}
+{% block title %}Confirm your email{% endblock %}
+
+{% block extra_css %}<link rel="stylesheet" href="{% static 'css/storefront.css' %}">{% endblock %}
+
+{% block content %}
+<div class="aria-page">
+    <header class="page-heading">
+        <h1>Confirm your email</h1>
+        <p>Order emails go only to an address you have confirmed.</p>
+    </header>
+
+    <section class="aria-card sf-stack-sm" aria-labelledby="verify-heading">
+        {% if state == 'confirm' %}
+        <h2 id="verify-heading" class="h3">Is this your address?</h2>
+        <p>Confirm <strong>{{ email }}</strong> for the Aria account <strong>{{ username }}</strong>.</p>
+        <form method="post" class="sf-verify__actions">
+            {% csrf_token %}
+            <button type="submit" class="btn btn-primary">Confirm email address</button>
+        </form>
+        {% elif state == 'in_use' %}
+        <h2 id="verify-heading" class="h3">This address is already in use</h2>
+        <div class="alert alert-warning mb-0" role="status">
+            <span class="alert-icon sf-icon24"><img src="{% static 'img/icons/alert-info.svg' %}" width="26" height="26" alt=""></span>
+            <div><p>{{ email }} is already used by another Aria account, so it wasn't added. Sign in to that account, or add a different address on your profile.</p></div>
+        </div>
+        <div class="sf-verify__actions">
+            <a class="text-action" href="{% url 'accounts:login' %}">Sign in</a>
+        </div>
+        {% else %}
+        <h2 id="verify-heading" class="h3">This link can't be used</h2>
+        <div class="alert alert-danger mb-0" role="alert">
+            <span class="alert-icon sf-icon24"><img src="{% static 'img/icons/alert-error.svg' %}" width="26" height="26" alt=""></span>
+            <div><p>The link has expired, was replaced by a newer one, or isn't complete. Sign in and use Resend on your profile to get a new link.</p></div>
+        </div>
+        <div class="sf-verify__actions">
+            <a class="text-action" href="{% url 'accounts:login' %}">Sign in</a>
+        </div>
+        {% endif %}
+    </section>
+</div>
+{% endblock %}

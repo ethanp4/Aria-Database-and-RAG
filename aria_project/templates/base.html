@@ -40,7 +40,7 @@
     <title>{% block title %}Aria{% endblock %} · Aria</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Instrument+Sans:wght@400;500;600&display=swap" rel="stylesheet">
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/css/bootstrap.min.css" rel="stylesheet" integrity="sha384-sRIl4kxILFvY47J16cr9ZwB07vP4J8+LH7qKQnuqkuIAvNWLzeN8tE5YBujZqJLB" crossorigin="anonymous">
     <link rel="stylesheet" href="{% static 'css/aria.css' %}">
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.8/dist/js/bootstrap.bundle.min.js" integrity="sha384-FKyoEForCGlyvwx9Hj09JcYn3nv7wiPVlz7YYwJrWVcXK/BmnVDxM+D2scQbITxI" crossorigin="anonymous" defer></script>
@@ -63,7 +63,7 @@
 
             <ul class="aria-topnav__links">
                 {% for category in nav_categories %}
-                <li><a href="{% url 'products:browse' %}?category={{ category.pk }}" title="{{ category.name }}"{% if request.GET.category == category.pk|stringformat:'s' %} aria-current="page"{% endif %}><span class="aria-topnav__label">{{ category.name }}</span></a></li>
+                <li><a href="{% url 'products:browse' %}?category={{ category.pk }}" title="{{ category.name }}"{% if request.GET.category == category.pk|stringformat:'s' %} aria-current="page"{% endif %}><span class="aria-topnav__label">{{ category.short_name }}</span></a></li>
                 {% endfor %}
             </ul>
 
@@ -132,6 +132,15 @@
             </nav>
         </div>
     </header>
+    {# Help bar (Figma 2325:340): same place on every storefront screen, under the nav, top right. #}
+    {# Location label from core.context_processors.HELP_LOCATIONS; omitted for unmapped views. #}
+    <div class="aria-helpbar">
+        {% if help_location %}<p class="aria-helpbar__location"><span class="visually-hidden">You are on: </span>{{ help_location }}</p>{% endif %}
+        <a class="aria-helpbtn" href="{% url 'core:help' %}"{% if current_view == 'core:help' %} aria-current="page"{% endif %}>
+            <img src="{% static 'img/icons/help.svg' %}" width="20" height="20" alt="">
+            Help
+        </a>
+    </div>
     {% endif %}
     {% endblock %}
 

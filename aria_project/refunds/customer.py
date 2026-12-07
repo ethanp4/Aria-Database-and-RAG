@@ -5,7 +5,7 @@ of orders costs a fixed number of queries; request_refund in services.py re-chec
 this under a row lock, so these helpers only decide what to SHOW.
 """
 from refunds.models import Refund
-from refunds.services import REFUNDABLE_ORDER_STATUSES, RETURN_WINDOW_DAYS, _days_since_delivery
+from refunds.services import REFUNDABLE_ORDER_STATUSES, RETURN_WINDOW_DAYS, _days_since_delivery, customer_status
 
 # prefetches a customer order list/detail needs: order.items(+product), order.refunds(+items)
 ORDER_PREFETCH = ('items__product', 'refunds__items')
@@ -54,5 +54,6 @@ CUSTOMER_STATUS_LABELS = {
 }
 
 
+# a declined payout is internal (an admin resolves it); the customer sees "Refund approved"
 def status_label(status):
-    return CUSTOMER_STATUS_LABELS.get(status, 'Refund')
+    return CUSTOMER_STATUS_LABELS.get(customer_status(status), 'Refund')

@@ -43,9 +43,15 @@
 
             <section class="aria-card" aria-labelledby="ai-heading" id="ask-consent-card">
                 <h2 id="ai-heading" class="h3">AI service</h2>
+                {% if ai_mode == 'off' %}
+                <p class="sf-muted" id="ask-consent-text">AI answers are switched off on this site. Policy questions show the policy sections themselves; nothing is sent to an AI service.</p>
+                {% elif ai_mode == 'paused' %}
+                <p class="sf-muted" id="ask-consent-text">AI answers are paused for today. Policy questions show the policy sections themselves; nothing is sent to an AI service.</p>
+                {% else %}
                 <p class="sf-muted" id="ask-consent-text">{% if ai_consent %}Allowed for this visit: {{ ai_provider.label }}.{% else %}Off. Nothing is sent to an AI service unless you allow it.{% endif %}</p>
+                {% endif %}
                 <p class="sf-muted">Sizes, stock and prices always come straight from Aria’s catalogue.</p>
-                <button type="button" class="btn btn-secondary align-self-start" id="ask-consent-revoke"{% if not ai_consent %} hidden{% endif %}>Stop sharing with the AI service</button>
+                <button type="button" class="btn btn-secondary align-self-start" id="ask-consent-revoke"{% if not ai_consent or ai_mode != 'on' %} hidden{% endif %}>Stop sharing with the AI service</button>
             </section>
 
             <section class="aria-card" aria-labelledby="human-heading">
@@ -60,7 +66,6 @@
                 <div class="sf-assistant__identity">
                     <span class="status-badge status-badge--info"><img src="{% static 'img/icons/info.svg' %}" width="19" height="19" alt="">{% if is_staff_viewer %}Staff{% elif username %}Customer{% else %}Guest{% endif %}</span>
                     <div class="ask-identity-actions">
-                        <button type="button" class="btn btn-secondary btn-sm" id="ask-voice-replies" aria-pressed="false" hidden>Read replies aloud</button>
                         <a class="aria-iconbtn" href="{{ close_url }}" aria-label="Close Ask Aria">
                             <span class="sf-icon24"><img src="{% static 'img/icons/close.svg' %}" width="26" height="26" alt=""></span>
                         </a>
@@ -68,6 +73,9 @@
                 </div>
                 <h2 id="assistant-heading">Find your size or check stock</h2>
                 <p>Type or speak. Nothing changes in your cart without your approval.</p>
+                {% comment %}Own row: beside the badge and Close it wrapped to four lines at 390 px. The name stays
+                "Read replies aloud"; aria-pressed carries the state, the visible ": off" is for sighted users.{% endcomment %}
+                <button type="button" class="btn btn-secondary btn-sm ask-voice-toggle" id="ask-voice-replies" aria-pressed="false" hidden><span>Read replies aloud<span aria-hidden="true" data-voice-state>: off</span></span></button>
             </div>
 
             {% if context_product %}
@@ -113,7 +121,7 @@
                   data-browse-url="{% url 'products:browse' %}" data-help-url="{{ help_url }}"
                   data-help-label="{% if is_staff_viewer %}Staff order list{% else %}Talk to Aria staff{% endif %}"
                   data-signed-in="{{ username|yesno:'1,0' }}" data-can-shop="{{ can_shop|yesno:'1,0' }}"
-                  data-consent="{{ ai_consent|yesno:'1,0' }}" data-identity="{{ aria_identity }}"
+                  data-consent="{{ ai_consent|yesno:'1,0' }}" data-ai-mode="{{ ai_mode }}" data-identity="{{ aria_identity }}"
                   data-provider-label="{{ ai_provider.label }}" data-provider-where="{{ ai_provider.where }}"
                   {% if context_product %}data-product-id="{{ context_product.pk }}" data-product-url="{% url 'products:detail' context_product.pk %}"{% endif %}
                   novalidate>

@@ -64,9 +64,18 @@ class LoginForm(forms.Form):
     )
 
 class ProfileEditForm(forms.ModelForm):
+    # not the model field: a typed address only becomes Profile.email once confirmed, and the
+    # model's unique check would tell anyone which addresses are registered (accounts/verification.py)
+    email = forms.EmailField(max_length=254)
+
     class Meta:
         model = Profile
-        fields = ['first_name', 'last_name', 'phone', 'email']
+        fields = ['first_name', 'last_name', 'phone']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.instance and self.instance.pk:
+            self.fields['email'].initial = self.instance.shown_email
 
 class AddressForm(forms.ModelForm):
     class Meta:

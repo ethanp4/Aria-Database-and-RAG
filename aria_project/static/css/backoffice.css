@@ -145,7 +145,7 @@
 .bar-chart__value { white-space: nowrap; }
 @media (max-width: 575.98px) {
   .bar-chart { gap: 3px; }
-  .bar-chart__col { font-size: 13px; }
+  .bar-chart__col { font-size: var(--text-caption); }
 }
 
 /* daily orders: inline SVG line chart */

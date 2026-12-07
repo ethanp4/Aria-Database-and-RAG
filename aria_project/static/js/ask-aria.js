@@ -30,6 +30,7 @@
   var voiceButton = document.getElementById('ask-voice');
   var voiceNote = document.getElementById('ask-voice-note');
   var repliesButton = document.getElementById('ask-voice-replies');
+  var repliesState = repliesButton.querySelector('[data-voice-state]');
   var status = document.getElementById('ask-status');
   var announcer = document.getElementById('ask-announce');
   var capture = document.getElementById('ask-capture');
@@ -297,7 +298,8 @@
     var notice = document.getElementById('ask-stale');
     document.getElementById('ask-stale-text').textContent = name
       ? 'You’re now signed in as ' + name + ' in another tab — reload to continue.'
-      : 'You signed out in another tab — reload to continue.';
+      // not signed in now: an idle sign-out looks the same as signing out elsewhere, so no blame
+      : 'You’ve been signed out. Sign in again to continue.';
     notice.hidden = false;
     send.disabled = true;
     voiceButton.disabled = true;
@@ -327,6 +329,15 @@
         : 'Off. Nothing is sent to an AI service unless you allow it.';
     }
     if (consentRevoke) { consentRevoke.hidden = !value; }
+  }
+
+  // the server answered "paused" (today's model cap was reached while the page was open): no
+  // consent is asked for a model it won't call, and the consent line says why
+  function aiPaused() {
+    data.aiMode = 'paused';
+    if (consentText) {
+      consentText.textContent = 'AI answers are paused for today. Policy questions show the policy sections themselves; nothing is sent to an AI service.';
+    }
   }
 
   function saveConsent(value) {
@@ -661,8 +672,26 @@
           view.focus();
           return;
         }
-        undo.disabled = false;
-        setStatus('Couldn’t undo. Open your cart to remove the item.');
+        // any other failure: the Undo window is gone (its timer stopped), so drop the Undo
+        // button instead of leaving a frozen countdown that may fail again. Only a 400 (the
+        // server rejected the request before touching the cart) proves nothing was undone; a lost
+        // connection or a 404 does not, so those never claim the item is still in the cart.
+        var notApplied = !!(error && error.status === 400);
+        var failed = panelIn(li);
+        var failHeading = notApplied ? 'The item is still in your cart' : 'Aria couldn’t confirm the undo. Check your cart.';
+        heading(failed, notApplied ? 'Cart unchanged' : 'Cart not confirmed', 'Couldn’t undo', failHeading);
+        var reason = error && error.body && error.body.error;  // the server's message, if any
+        if (reason && !/[.!?]$/.test(String(reason).trim())) { reason = String(reason).trim() + '.'; }
+        failed.appendChild(card(result.name, ['Aria couldn’t remove it' + (reason ? ': ' + reason : '.')
+          + ' Open your cart to check or remove it.'], 'error'));
+        var row3 = actions(failed);
+        var cart = link('View cart', data.cartUrl, 'btn btn-primary');
+        row3.appendChild(cart);
+        spokenReply(li, notApplied ? 'Sorry, I couldn’t undo that. The item is still in your cart.'
+          : 'Sorry, I couldn’t confirm the undo. Check your cart.');
+        announce(notApplied ? 'Couldn’t undo. The item is still in your cart. View cart to remove it.'
+          : 'Aria couldn’t confirm the undo. Check your cart. View cart button available.');
+        cart.focus();
       });
     }
     undo.focus();
@@ -715,7 +744,9 @@
   // --- policy chatbot (signed in): chatbot:stream ------------------------------------------
 
   function runPolicy(li, question) {
-    if (!state.consent) {
+    // aiMode 'off' / 'paused' (task 20): no model will be called, so there is nothing to consent
+    // to; the server answers with the cited policy sections instead
+    if (!state.consent && data.aiMode === 'on') {
       resetBubble(li, 'assistant');
       li.appendChild(el('p', 'sf-bubble__text', 'This is a policy question. Aria’s AI model writes policy answers from Aria’s documents.'));
       consentPanel(li, 'policy', function () { ask(question, { reuse: li, policy: true }); }, function () {
@@ -731,7 +762,7 @@
     var dots = typing(li);
     var text = el('p', 'sf-bubble__text');
     li.appendChild(text);
-    var cited = [], suggestions = [], started = false, finished = false;
+    var cited = [], suggestions = [], excerpts = [], started = false, finished = false;
 
     function fail(message, refused) {
       resetBubble(li, 'refusal');
@@ -752,10 +783,23 @@
         text.textContent += payload.text || '';
       } else if (name === 'suggestions') {
         suggestions = payload.suggestions || [];
+      } else if (name === 'excerpts') {
+        excerpts = payload.excerpts || [];
       } else if (name === 'done') {
         finished = true;
         if (payload.refused) {
           fail(text.textContent, true);
+        } else if (payload.paused) {
+          // no model today: the note, then the policy sections themselves, then their sources
+          aiPaused();
+          excerpts.forEach(function (x) {
+            var title = x.heading && x.heading !== x.title ? x.title + ' · ' + x.heading : x.title;
+            li.appendChild(card(title, String(x.text || '').split('\n').filter(Boolean), 'source'));
+          });
+          sources(li, cited);
+          humanHelp(li);
+          spokenReply(li, 'Here are the policy sections. They are on screen.');
+          announce(text.textContent + ' Policy sections shown.');
         } else {
           sources(li, cited);
           spokenReply(li, 'Here’s what Aria’s policy says. The details are on screen.');
@@ -773,7 +817,12 @@
         staleReply(li, question);
         return;
       }
-      if (response.status === 409) { setConsent(false); return runPolicy(li, question); }
+      if (response.status === 409) {
+        // the server will call the model after consent: the model is on again (e.g. a new UTC day)
+        data.aiMode = 'on';
+        setConsent(false);
+        return runPolicy(li, question);
+      }
       if (response.status === 401 || response.status === 403) { fail('Your session has ended. Please sign in again.', false); return; }
       if (!response.ok || !response.body) {
         return response.json().catch(function () { return {}; }).then(function (body) {
@@ -874,7 +923,9 @@
       var why = {
         unchecked: 'it didn’t match the catalogue facts.',
         timeout: 'the AI took too long.',
-        busy: 'your previous answer is still being worded.'
+        busy: 'your previous answer is still being worded.',
+        paused: 'AI answers are paused for today.',
+        off: 'AI answers are switched off on this site.'
       }[reason] || 'the AI service isn’t responding.';
       li.insertBefore(el('p', 'ask-note', 'AI wording unavailable: ' + why + ' The answer above is from Aria’s catalogue.'),
         li.querySelector('.ask-actions'));
@@ -956,7 +1007,7 @@
   function setSpeakReplies(on) {
     state.speakReplies = on;
     repliesButton.setAttribute('aria-pressed', on ? 'true' : 'false');
-    repliesButton.textContent = on ? 'Read replies aloud: on' : 'Read replies aloud: off';
+    repliesState.textContent = on ? ': on' : ': off';
     try { window.localStorage.setItem('aria-voice-replies', on ? '1' : '0'); } catch (e) { /* private mode */ }
     if (!on) { voice.cancelSpeech(); }
   }

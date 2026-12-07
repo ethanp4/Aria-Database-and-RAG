@@ -329,13 +329,13 @@ a { color: var(--color-brand-primary); }
   .aria-topnav__inner { height: 64px; }
   .aria-wordmark { font-size: 28px; }
 }
-/* long category names: each label wraps to at most two lines (full name in title) so every
-   category stays visible instead of pushing search and the icons off the right edge at 1440px.
+/* category links show the short label (Category.nav_label, e.g. "Dive computers") on one line,
+   as in Figma D-00; a long unlabelled name is cut with an ellipsis (full name in title).
    Below 1280px the categories move into the menu button, so none is ever clipped while focusable. */
 .aria-topnav__links { flex: 0 1 auto; min-width: 0; gap: clamp(12px, 1.6vw, 24px); }
 .aria-topnav__links li { flex: 0 1 auto; min-width: 0; display: flex; }
-.aria-topnav__links a { max-width: 12ch; min-width: 0; white-space: normal; line-height: 1.2; }
-.aria-topnav__label { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.aria-topnav__links a { min-width: 0; }
+.aria-topnav__label { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .aria-topnav__inner > .aria-wordmark, .aria-topnav__utility { flex: 0 0 auto; }
 @media (max-width: 1279.98px) {
   .aria-topnav__links { display: none; }
@@ -374,8 +374,11 @@ a { color: var(--color-brand-primary); }
 .console-nav .dropdown-menu { --bs-dropdown-bg: var(--color-bg-surface); --bs-dropdown-color: var(--color-text-primary); --bs-dropdown-link-color: var(--color-text-primary); --bs-dropdown-link-hover-color: var(--color-text-primary); --bs-dropdown-link-hover-bg: var(--color-bg-subtle); --bs-dropdown-divider-bg: var(--color-border-default); font-size: var(--text-body); border-color: var(--color-border-default); border-radius: var(--radius-md); box-shadow: var(--shadow-card); }
 .console-nav .dropdown-item { min-height: var(--tap); display: flex; align-items: center; }
 .console-nav .dropdown-menu { --color-focus-ring: var(--color-brand-primary); }
-.console-nav__mobile { border-top-color: var(--color-bg-inverse-raised); }
-.console-nav__mobile a { color: var(--color-text-inverse); }
+/* doubled class: must beat the generic .aria-mobile-menu rules further down (light text on the inverse bar) */
+.aria-mobile-menu.console-nav__mobile { border-top-color: var(--color-bg-inverse-raised); }
+.aria-mobile-menu.console-nav__mobile a { color: var(--color-text-inverse); padding-left: 12px; } /* same on every item: the active bar sits in this gutter */
+/* active item: a left rule and heavier text, as the tabs' underline (not colour alone) */
+.aria-mobile-menu.console-nav__mobile a[aria-current="page"] { box-shadow: inset 4px 0 0 var(--color-text-inverse); font-weight: 700; }
 @media (max-width: 991.98px) {
   .console-nav__tabs, .console-nav__role { display: none; }
   .console-nav__area { margin-right: auto; }
@@ -403,6 +406,8 @@ a { color: var(--color-brand-primary); }
   font-size: var(--text-body-sm); font-weight: 500; text-decoration: none; box-shadow: var(--shadow-raised);
 }
 .ask-aria-fab:hover { background: var(--color-brand-primary-hover); color: var(--color-text-on-brand); }
+/* the fixed button must never cover footer text: room for it below the last footer line */
+body:has(> .ask-aria-fab) > .aria-footer { padding-bottom: calc(24px + 52px + 24px); }
 
 /* ---------- buttons (Figma Button: Primary / Secondary / Tertiary / Danger) ---------- */
 .btn {
@@ -443,6 +448,36 @@ a { color: var(--color-brand-primary); }
 }
 .text-action { display: flex; align-items: center; min-height: var(--tap); font-weight: 500; color: var(--color-brand-primary); text-decoration: none; }
 .text-action:hover { text-decoration: underline; }
+
+/* ---------- help bar + Help button (Figma 2325:340, component 2324:70) ---------- */
+/* Same place on every storefront screen: under the nav, location left, Help right.
+   Current=No: surface + control border, brand icon. Current=Yes (aria-current): brand fill. */
+.aria-helpbar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 8px clamp(16px, 4.44vw, 64px); /* same inset as .aria-topnav__inner: button lines up with the nav icons */
+  background: var(--color-bg-page); border-bottom: 1px solid var(--color-border-default);
+}
+.aria-helpbar__location {
+  flex: 1 1 auto; min-width: 0; margin: 0;
+  font-size: var(--text-body-sm); line-height: 1.5; color: var(--color-text-secondary);
+  overflow-wrap: anywhere;
+}
+.aria-helpbtn {
+  flex: 0 0 auto; margin-left: auto; display: inline-flex; align-items: center; gap: 8px;
+  min-height: var(--tap); padding: 10px 14px 10px 12px; border-radius: var(--radius-sm);
+  background: var(--color-bg-surface); border: 1px solid var(--color-border-control);
+  color: var(--color-text-primary); font-size: var(--text-body-sm); font-weight: 500; line-height: 1.5;
+  text-decoration: none;
+}
+.aria-helpbtn img { flex: 0 0 20px; width: 20px; height: 20px; color: var(--color-brand-primary); }
+.aria-helpbtn:hover { background: var(--color-brand-subtle); color: var(--color-text-primary); }
+.aria-helpbtn[aria-current="page"] {
+  background: var(--color-brand-primary); border-color: var(--color-brand-primary); color: var(--color-text-on-brand);
+}
+.aria-helpbtn[aria-current="page"] img { color: var(--color-text-on-brand); }
+.aria-helpbtn[aria-current="page"]:hover {
+  background: var(--color-brand-primary-hover); border-color: var(--color-brand-primary-hover); color: var(--color-text-on-brand);
+}
 
 /* ---------- cards ---------- */
 .card, .aria-card {
@@ -621,10 +656,15 @@ a { color: var(--color-brand-primary); }
 .page-link { min-width: var(--tap); min-height: var(--tap); display: flex; align-items: center; justify-content: center; border-radius: var(--radius-sm) !important; }
 
 /* ---------- stepper (checkout progress) ---------- */
-.aria-steps { display: flex; gap: 8px; list-style: none; padding: 0; margin: 0; flex-wrap: wrap; }
-.aria-steps li { display: flex; align-items: center; gap: 8px; font-size: var(--text-body-sm); font-weight: 500; color: var(--color-text-secondary); }
-.aria-steps li + li::before { content: ""; width: 24px; height: 1px; background: var(--color-border-strong); }
-.aria-steps li[aria-current="step"] { color: var(--color-brand-primary); font-weight: 600; }
+.aria-steps { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 8px; list-style: none; padding: 0; margin: 0; }
+.aria-steps li {
+  display: flex; align-items: center; gap: 6px; padding: 8px 0; border-bottom: 2px solid var(--color-border-control);
+  font-size: var(--text-body-sm); color: var(--color-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.aria-steps li img { flex: 0 0 auto; width: 12px; height: 12px; }
+/* Figma checkout stepper: done (check icon) and current (bold, aria-current) steps get the brand underline */
+.aria-steps li.is-done, .aria-steps li[aria-current="step"] { color: var(--color-text-primary); border-bottom-color: var(--color-brand-primary); }
+.aria-steps li[aria-current="step"] { font-weight: 600; }
 
 /* ---------- prototype stub notice (UI for features without a backend yet) ---------- */
 .prototype-notice {
@@ -675,6 +715,7 @@ a { color: var(--color-brand-primary); }
   img[src*="/icons/circle-check."] { -webkit-mask-image: url("../img/icons/circle-check.svg"); mask-image: url("../img/icons/circle-check.svg"); }
   img[src*="/icons/close."] { -webkit-mask-image: url("../img/icons/close.svg"); mask-image: url("../img/icons/close.svg"); }
   img[src*="/icons/info-warning."] { -webkit-mask-image: url("../img/icons/info-warning.svg"); mask-image: url("../img/icons/info-warning.svg"); }
+  img[src*="/icons/help."] { -webkit-mask-image: url("../img/icons/help.svg"); mask-image: url("../img/icons/help.svg"); }
   img[src*="/icons/info."] { -webkit-mask-image: url("../img/icons/info.svg"); mask-image: url("../img/icons/info.svg"); }
   img[src*="/icons/loader-circle."] { -webkit-mask-image: url("../img/icons/loader-circle.svg"); mask-image: url("../img/icons/loader-circle.svg"); }
   img[src*="/icons/message-circle."] { -webkit-mask-image: url("../img/icons/message-circle.svg"); mask-image: url("../img/icons/message-circle.svg"); }

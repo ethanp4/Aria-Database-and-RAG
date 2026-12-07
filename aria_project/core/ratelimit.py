@@ -12,6 +12,9 @@ ARIA_TRUSTED_PROXY_HOPS to the number of proxies that append to X-Forwarded-For;
 then the entry the outermost trusted proxy appended (counted from the right, so entries a client
 prepends are ignored). ARIA_TRUSTED_PROXY_CIDRS optionally restricts this to requests whose
 REMOTE_ADDR is one of those proxies.
+
+IPv6 (security review L4): one host usually owns a whole /64 and can rotate through it, so every
+counter keys an IPv6 client by its /64 network (ip_bucket); IPv4 clients stay per address.
 """
 import functools
 import hashlib
@@ -45,6 +48,15 @@ DEFAULT_LIMITS = {
     'chat': (20, 10 * 60),
     # policy chatbot questions per account per (UTC) day; the cap is settings.ARIA_CHAT_DAILY_LIMIT
     'chat_daily': lambda: (settings.ARIA_CHAT_DAILY_LIMIT, 24 * 60 * 60),
+    # AI consent given/withdrawn (each POST writes the session), per session and IP
+    'chat_consent': (20, 10 * 60),
+    # Ask Aria questions from guests per (UTC) day, per session and per IP (Final review B-M6);
+    # the cap is settings.ARIA_ASSISTANT_GUEST_DAILY_LIMIT
+    'assistant_guest_daily': lambda: (settings.ARIA_ASSISTANT_GUEST_DAILY_LIMIT, 24 * 60 * 60),
+    # verification emails (profile email change + resend), per account and per IP
+    'email_verify': (5, 60 * 60),
+    # CSP violation reports (browsers send them unauthenticated), per IP
+    'csp_report': (30, 10 * 60),
 }
 
 
@@ -58,6 +70,20 @@ def _valid_ip(value):
         return str(ipaddress.ip_address(value.strip()))
     except ValueError:
         return None
+
+
+def ip_bucket(ip):
+    """The rate-limit identity of a client IP: an IPv4 address as is, an IPv6 address as its /64
+    network (an IPv4-mapped IPv6 address is the IPv4 address). Anything unparsable is kept as is."""
+    try:
+        address = ipaddress.ip_address(str(ip).strip())
+    except ValueError:
+        return ip
+    if address.version == 6:
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network(f'{address}/64', strict=False))
+    return str(address)
 
 
 def _from_trusted_proxy(remote_addr):
@@ -94,7 +120,7 @@ def _keys(request, scope, window, extra=(), client=True):
     bucket = int(time.time() // window)
     keys = []
     if client:
-        keys.append(f'rl:{scope}:ip:{client_ip(request)}:{bucket}')
+        keys.append(f'rl:{scope}:ip:{ip_bucket(client_ip(request))}:{bucket}')
         session_key = getattr(request, 'session', None) and request.session.session_key
         if session_key:
             keys.append(f'rl:{scope}:s:{session_key}:{bucket}')
@@ -139,8 +165,7 @@ def _gen_key(kind, value):
 
 
 def _login_parts(request, username, namespace=''):
-    raw_ip = client_ip(request)
-    ip = _valid_ip(raw_ip) or raw_ip  # canonical form, as clear_login_limits uses
+    ip = ip_bucket(client_ip(request))  # canonical form (IPv6: its /64), as clear_login_limits uses
     user = f'{namespace}{(username or "").strip().lower()}'
     gens = cache.get_many([LOGIN_GEN_ALL, _gen_key('ip', ip), _gen_key('u', user)])
     g_all = gens.get(LOGIN_GEN_ALL, 0)
@@ -177,7 +202,7 @@ def clear_login_limits(username=None, ip=None):
         for namespace in ('', 'admin:'):
             cache.set(_gen_key('u', namespace + user), stamp, timeout=None)
     if ip is not None:
-        cache.set(_gen_key('ip', _valid_ip(ip) or ip.strip()), stamp, timeout=None)
+        cache.set(_gen_key('ip', ip_bucket(ip.strip())), stamp, timeout=None)
     return 'sign-in limits for ' + ' and '.join(
         part for part in (username and f'username {username.strip().lower()}', ip and f'IP {ip.strip()}') if part)
 

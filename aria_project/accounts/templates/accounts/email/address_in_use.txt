@@ -1,0 +1,10 @@
+{% autoescape off %}Hello from Aria,
+
+Someone asked to add this email address to an Aria account. It is already used by an Aria
+account, so nothing has changed.
+
+If this was you, sign in to your existing account instead (use the username you registered
+with). If it wasn't you, you can ignore this email.
+
+Aria Dive Supply
+{% endautoescape %}

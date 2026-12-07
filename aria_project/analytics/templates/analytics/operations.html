@@ -8,7 +8,7 @@
 
 <section class="console-card" aria-labelledby="pipe-heading">
     <h2 class="h3" id="pipe-heading">Where are this period’s orders now?</h2>
-    <p class="console-muted">Orders placed {{ filters.period_label }}, by current status · each order is in exactly one stage</p>
+    <p class="console-muted">Orders placed {{ filters.period_label }}, by current status · each order is in exactly one stage · {% if status_refreshed_at %}orders placed over {{ status_live_days }} days ago as of the last refresh, {{ status_refreshed_at|date:"M j, H:i" }}{% else %}all counted live (no daily refresh yet){% endif %}</p>
     <ol class="analytics-pipeline">
         {% for p in pipeline %}
         <li><a href="{% url 'orders:staff_list' %}?status={{ p.status }}"><span>{{ p.label }}</span><strong>{{ p.n|intcomma }}</strong><span class="console-muted">{{ p.detail }}</span></a></li>
@@ -20,7 +20,7 @@
 <div class="console-split">
     <section class="console-card" aria-labelledby="ship-heading">
         <h2 class="h3" id="ship-heading">Are we shipping on time?</h2>
-        <p class="console-muted">Orders shipped per week · late = more than {{ target_hours }} h from payment to shipping</p>
+        <p class="console-muted">Orders shipped per week · late = {{ target_hours }} h or more from payment to shipping</p>
         {% include "analytics/_chart.html" with spec=charts.weekly chart_id="chart-shipping" table_href=data_url|add:"?tab=operations&"|add:query|add:"#table-weekly" %}
     </section>
 
@@ -42,12 +42,12 @@
 
 <section class="console-card" aria-labelledby="carrier-heading">
     <h2 class="h3" id="carrier-heading">How is each carrier doing?</h2>
-    <p class="console-muted">Orders shipped {{ filters.period_label }} · delivery is counted once it is recorded</p>
+    <p class="console-muted">Orders shipped {{ filters.period_label }} · deliveries counted on the date delivered · medians estimated from hourly counts</p>
     {% if carriers %}
     <div class="console-table-wrap">
         <table class="console-table">
             <caption class="visually-hidden">Shipping by carrier</caption>
-            <thead><tr><th scope="col">Carrier</th><th scope="col" class="num">Shipped</th><th scope="col" class="num">On time</th><th scope="col" class="num">Median time to ship</th><th scope="col" class="num">Delivered</th><th scope="col" class="num">Median transit</th></tr></thead>
+            <thead><tr><th scope="col">Carrier</th><th scope="col" class="num">Shipped</th><th scope="col" class="num">On time</th><th scope="col" class="num">Median time to ship</th><th scope="col" class="num">Delivered in period</th><th scope="col" class="num">Median transit</th></tr></thead>
             <tbody>
                 {% for c in carriers %}
                 <tr>

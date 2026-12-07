@@ -11,8 +11,11 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   `DB_PASSWORD`, `DB_HOST`, `DB_PORT` (or one `DATABASE_URL`, used for Neon in production) from the
   environment or the `.env` file in the repo root (template: `.env.example`). ACID matters here.
 - RAG chatbot (built): pgvector + full-text hybrid retrieval over `rag/documents/`; providers in
-  `chatbot/providers.py`: chat = Claude API in production / Ollama locally (`ARIA_LLM_PROVIDER`),
+  `chatbot/providers.py`: chat = Azure OpenAI `gpt-4.1-mini` (`azure`, urllib, no SDK) or Claude API
+  (`claude`) in production / Ollama locally (`ARIA_LLM_PROVIDER`),
   embeddings = fastembed in production / Ollama locally (`ARIA_EMBED_PROVIDER`). See `rag/README.md`.
+  `ARIA_LLM_PROVIDER=off` answers with cited excerpts only; `ARIA_LLM_DAILY_CALLS` is a site-wide
+  daily cap on model calls (`chatbot/budget.py`).
 - Analytics (built): Plotly.js charts from JSON built server-side with SQL aggregates (`analytics/`).
   Apache Spark is not used.
 - Infra: Docker Compose for development with three services: `db` (`pgvector/pgvector:pg18-trixie`,
@@ -24,20 +27,25 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
 ## Project layout (`aria_project/`)
 - `aria/`: settings, root urls
 - `accounts/`: Account (login), Profile, Address models; register/login/logout/profile and
-  address-book views; `permissions.py` (role decorators); context processors that put `profile`, `account_id`, `username` in every template
+  address-book views; `permissions.py` (role decorators); context processors that put `profile`, `account_id`, `username` in every template;
+  `middleware.py` (back-office idle timeout); `verification.py` (email verification links)
 - `products/`: Category, Product, InventoryMovement, Promotion, PriceChange; browse page, admin
   dashboard, product/category create+edit, staff product list; `create_sample_data` management command
 - `core/`: home page, contact-staff form (SupportMessage), `ratelimit.py` (cache rate limiter,
-  trusted-proxy client IP), `health.py` (`GET /healthz`), `seed_business` management command
+  trusted-proxy client IP), `health.py` (`GET /healthz`), `csp_report.py` (CSP violation reports),
+  `seed_business` management command
   (12 months of synthetic business data, `docs/seed-data.md`)
 - `cart/`: session cart (`cart.py`), cart views, cart-count context processor
 - `orders/`: Order, OrderItem, Carrier models; `services.py` (`place_order`, `mark_shipped`),
   `pricing.py` (`quote()`, placeholder tax table), checkout, customer order history, guest order
-  link (`links.py`) and lookup, confirmation email (`emails.py`), staff order list/detail/mark shipped
+  link (`links.py`) and lookup, confirmation email (`emails.py`), staff order list/detail/mark shipped;
+  OrderEvent (append-only); `sweep.py` + `sweep_pending_payments` command (stuck PENDING_PAYMENT orders)
 - `payments/`: Payment model, `gateway.py` (`PaymentGateway` protocol + `FakeGateway`, startup guard
-  `ARIA_ALLOW_FAKE_GATEWAY`), `masking.py`, `test_cards.py`
+  `ARIA_ALLOW_FAKE_GATEWAY`), `masking.py`, `test_cards.py`; admin Payment follow-ups page (void failures,
+  declined/unknown refund payouts) and retry void
 - `refunds/`: Refund, RefundItem, RefundEvent (append-only), DuplicateRefundFlag; customer refund
-  request/detail/cancel, staff queue/detail/approve/decline/complete; `services.py`
+  request/detail/cancel, staff queue/detail/approve/decline/complete, admin resolution of a declined
+  payout (retry as a new attempt, or "refunded outside Aria"); `services.py`
 - `console/`: back-office home and staff list of support messages (staff + admin)
 - `analytics/`: admin business tabs (CSV export, Create sale, Set price) and staff refund workload
 - `chat/`: the Ask Aria page (renders only; the browser calls `assistant` and `chatbot`)
@@ -70,11 +78,12 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   (repo root, Git Bash, with `docker compose up -d db`):
   `MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps -v "$(pwd -W)/aria_project:/app" django python manage.py test`
 - Migrations: `python manage.py makemigrations` / `python manage.py migrate`
-- Sample data: `python manage.py create_sample_data --password <pw>`; default logins:
+- Sample data: `python manage.py create_sample_data --password <pw> --staff-password <staff pw>`; default logins:
   `create_default_accounts`; full business scenario: `seed_business` (`docs/seed-data.md`)
 - RAG index: `python rag/ingest_documents.py` (repo root); retrieval eval: `python manage.py rag_eval`
   (`rag/README.md`)
 - Analytics rollups: `python manage.py refresh_analytics_rollups` (daily job; `docs/deploy.md`)
+- Stuck checkouts: `python manage.py sweep_pending_payments --older-than 30m` (scheduled job; `docs/deploy.md`)
 - Unlock a sign-in lockout: `python manage.py clear_login_limits --username <u>` (or `--ip`, `--all`)
 - Deploy: `docs/deploy.md` (Neon, Azure Container Apps / Render, release steps)
 - Lint (repo root): `ruff check .` (config `ruff.toml`; dev tools in `requirements-dev.txt`).
@@ -88,10 +97,12 @@ ALL DATA IS SYNTHETIC. Never add real personal data to the repo, fixtures, or lo
   run as-is and does not match the models; use it only as a reference.
 - Implemented tables: `accounts`, `profiles`, `addresses`, `categories`, `products`,
   `inventory_movements`, `promotions`, `price_changes`, `carriers`, `orders`, `order_items`,
-  `payments`, `refunds`, `refund_items`, `refund_events`, `duplicate_refund_flags`,
+  `payments`, `order_events`, `refunds`, `refund_items`, `refund_events`, `duplicate_refund_flags`,
   `support_messages`; RAG index `rag_document_chunks` + `rag_index_meta` (raw SQL in
   `chatbot/migrations/0001`, rows written only by `rag/ingest_documents.py`); cache table
-  `aria_cache` (production, `createcachetable`).
+  `aria_cache` (production, `createcachetable`); analytics rollups `analytics_daily_orders`,
+  `analytics_daily_products`, `analytics_daily_shipping`, `analytics_daily_customers`,
+  `analytics_daily_status`, `analytics_rollup_state` (written only by `refresh_analytics_rollups`).
 - Policy documents are Markdown files in `rag/documents/{shared,customer,support}/`, indexed into
   `rag_document_chunks` (no `policy_documents` table). `accounts_receivable` / `accounts_payable`
   from the Phase 1 design are not built (an accounting system is out of scope).

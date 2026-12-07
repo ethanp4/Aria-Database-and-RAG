@@ -49,7 +49,18 @@ ACTIONS = {
                 'text': 'The customer sees the reason you give. This cannot be undone.'},
     'complete': {'title': 'Issue refund', 'button': 'Yes, issue refund',
                  'text': "This returns the money to the customer's original payment method. It cannot be undone."},
+    # admin only: resolving a payout the provider declined
+    'retry': {'title': 'Retry payout', 'button': 'Yes, retry payout',
+              'text': 'This sends the refund to the payment provider again as a new attempt. '
+                      'If the provider declines again, nothing is sent.'},
+    'outside': {'title': 'Record refund made outside Aria', 'button': 'Yes, mark as refunded',
+                'text': 'Use this only when the money has already gone back another way. Aria sends '
+                        'nothing; the refund is marked refunded and the items are restocked or written off.'},
 }
+
+
+ACTION_URLS = {'approve': 'staff_approve', 'undo': 'staff_undo', 'decline': 'staff_decline',
+               'complete': 'staff_complete', 'retry': 'staff_retry_payout', 'outside': 'staff_refunded_outside'}
 
 
 def _version(raw):
@@ -179,7 +190,9 @@ def _history(refund):
     return {
         'orders': agg['n'], 'total': agg['total'] or 0, 'recent': recent,
         'refunds': sum(by_status.values()),
-        'approved': by_status.get(Refund.Status.APPROVED, 0) + by_status.get(Refund.Status.REFUNDED, 0),
+        # staff approved a payout_declined refund too; only the provider refused the payout
+        'approved': sum(by_status.get(s, 0) for s in (Refund.Status.APPROVED, Refund.Status.PAYOUT_DECLINED,
+                                                      Refund.Status.REFUNDED)),
         'declined': by_status.get(Refund.Status.DECLINED, 0),
         'since': refund.account.created_at,
     }
@@ -195,6 +208,8 @@ def _toast(refund, done):
         return {'text': f'Declined {refund.reference}. The customer will see your reason.'}
     if done == 'refunded' and refund.status == Refund.Status.REFUNDED:
         return {'text': f'Refund {refund.reference} issued to the original payment method.'}
+    if done == 'refunded_outside' and refund.refunded_outside:
+        return {'text': f'{refund.reference} recorded as refunded outside Aria.'}
     return None
 
 
@@ -206,6 +221,9 @@ def _detail_context(request, refund):
     if assist_on:
         suggestion = assist.suggest(refund, declined_before=history['declined'] if history else 0)
     no_payout = refund.payout_attempted_at is None
+    viewer = current_account(request)
+    resolvable = (refund.status == Refund.Status.PAYOUT_DECLINED
+                  and viewer is not None and viewer.account_type == ROLE_ADMIN)
     second_person = (refund.status == Refund.Status.APPROVED
                      and services.needs_second_person(refund, current_account(request)))
     changed = None
@@ -231,6 +249,9 @@ def _detail_context(request, refund):
         'can_complete': refund.status == Refund.Status.APPROVED and not second_person,
         'needs_second_person': second_person,
         'payout_pending': refund.status == Refund.Status.APPROVED and not no_payout,
+        'payout_declined': refund.status == Refund.Status.PAYOUT_DECLINED,
+        # admin only: retry with a new attempt, or record a refund made outside Aria
+        'can_resolve': resolvable,
         'changed': changed,
         'toast': _toast(refund, request.GET.get('done')),
         'actions': ACTIONS,
@@ -256,6 +277,7 @@ def _confirm_page(request, refund, action, status=200, error=''):
         'refund': refund, 'action': action, 'copy': ACTIONS[action],
         'expected_version': request.POST.get('expected_version', refund.version),
         'decline_reason': request.POST.get('reason', ''),
+        'action_url': reverse(f'refunds:{ACTION_URLS[action]}', args=[refund.pk]),
         'customer': customer_name(refund), 'error': error, 'max_note': services.MAX_NOTE_LENGTH,
     }, status=status)
 
@@ -277,6 +299,12 @@ def _decide(request, refund_id, action):
         elif action == 'decline':
             services.decline(refund, actor, request.POST.get('reason', ''), version)
             done = 'declined'
+        elif action == 'retry':
+            services.retry_payout(refund, actor, version)
+            done = 'refunded'
+        elif action == 'outside':
+            services.mark_refunded_outside(refund, actor, request.POST.get('reason', ''), version)
+            done = 'refunded_outside'
         else:
             # complete() takes no version (a payout retry must stay possible), so check the
             # version the user saw here: never pay out from a page that is out of date
@@ -290,7 +318,7 @@ def _decide(request, refund_id, action):
         messages.error(request, 'The refund may have been sent; retry to confirm.')
         return redirect(_detail_url(refund))
     except services.InvalidRefund as e:
-        if action == 'decline':
+        if action in ('decline', 'outside'):
             return _confirm_page(request, refund, action, status=400, error=str(e))
         messages.error(request, str(e))
         return redirect(_detail_url(refund))
@@ -326,6 +354,18 @@ def decline_view(request, refund_id):
 @require_POST
 def complete_view(request, refund_id):
     return _decide(request, refund_id, 'complete')
+
+
+@role_required(ROLE_ADMIN)
+@require_POST
+def retry_payout_view(request, refund_id):
+    return _decide(request, refund_id, 'retry')
+
+
+@role_required(ROLE_ADMIN)
+@require_POST
+def refunded_outside_view(request, refund_id):
+    return _decide(request, refund_id, 'outside')
 
 
 # --- bulk ------------------------------------------------------------------------------------

@@ -37,6 +37,7 @@ from core.models import SupportMessage
 from orders.models import Carrier, Order, OrderItem
 from orders.pricing import current_prices, quote
 from payments.models import Payment
+from products.categories import storefront_defaults
 from products.models import Category, InventoryMovement, PriceChange, Product, Promotion
 from refunds.models import DuplicateRefundFlag, Refund, RefundEvent, RefundItem
 from refunds.services import RETURN_WINDOW_DAYS
@@ -155,7 +156,8 @@ class Seeder(RefundsMixin):
         rng = self.rng
         cats = {}
         for name, description, _ in catalogue.CATEGORIES:
-            cats[name], _ = Category.objects.get_or_create(name=name, defaults={'description': description})
+            cats[name], _ = Category.objects.get_or_create(
+                name=name, defaults={'description': description, **storefront_defaults(name)})
         defs = catalogue.products()
         total_pop = sum(d.popularity for d in defs)
         units_per_day = BASE['orders'] * self.scale * 2.0 / 365 * 1.5  # at the summer peak
@@ -250,6 +252,8 @@ class Seeder(RefundsMixin):
                 account_id=account_id, first_name=first, last_name=last, email=email,
                 phone=places.phone(rng, country, region) if rng.random() < 0.7 or role != ROLE_CUSTOMER else None,
                 department=department, job_title=title, created_at=created, updated_at=created,
+                # synthetic addresses, treated as verified so the demo sends order emails
+                email_verified_at=created,
             ))
             return account_id, username, email, country, region
 

@@ -53,6 +53,13 @@
                         <time class="console-muted" datetime="{{ event.at|date:'c' }}">{{ event.at|date:"M j, H:i" }}</time>
                     </li>
                     {% endfor %}
+                    {% for event in order_events %}
+                    <li>
+                        <span class="console-timeline__what">{{ event.get_action_display }}{% if event.actor %} by {{ event.actor.username }}{% endif %}</span>
+                        <time class="console-muted" datetime="{{ event.at|date:'c' }}">{{ event.at|date:"M j, H:i" }}</time>
+                        {% if event.note %}<span class="console-muted console-timeline__note">{{ event.note }}</span>{% endif %}
+                    </li>
+                    {% endfor %}
                     {% if order.delivered_at %}<li><span class="console-timeline__what">Delivered</span><time class="console-muted" datetime="{{ order.delivered_at|date:'c' }}">{{ order.delivered_at|date:"M j, H:i" }}</time></li>{% endif %}
                     {% if order.shipped_at %}<li><span class="console-timeline__what">Shipped{% if order.carrier %} with {{ order.carrier.name }}{% endif %}{% if order.tracking_number %} · tracking {% if tracking_url %}<a href="{{ tracking_url }}" rel="noopener noreferrer">{{ order.tracking_number }}</a>{% else %}{{ order.tracking_number }}{% endif %}{% endif %}</span><time class="console-muted" datetime="{{ order.shipped_at|date:'c' }}">{{ order.shipped_at|date:"M j, H:i" }}</time></li>{% endif %}
                     {% if order.confirmed_at %}<li><span class="console-timeline__what">Paid and confirmed{% if payment_display %} · {{ payment_display }}{% endif %}</span><time class="console-muted" datetime="{{ order.confirmed_at|date:'c' }}">{{ order.confirmed_at|date:"M j, H:i" }}</time></li>{% endif %}

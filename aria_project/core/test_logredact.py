@@ -31,3 +31,17 @@ class SettingsLoggingRedactionTests(SimpleTestCase):
         from core.logredact import RedactingFilter
         conf = runpy.run_path(str(settings.BASE_DIR / 'gunicorn.conf.py'))
         self.assertIs(conf['RedactingFilter'], RedactingFilter)
+
+
+class VerifyLinkRedactionTests(SimpleTestCase):
+    """Task 16 fix 1b: the email-verification link token is a bearer secret too."""
+
+    def test_verify_email_token_is_redacted(self):
+        from core.logredact import redact
+        line = 'Bad Request: /verify-email/eyJwIjoxfQ:1abc:sig-Value_x/ and GET /verify-email/tok123/?x=1'
+        out = redact(line)
+        self.assertEqual(out, 'Bad Request: /verify-email/[redacted]/ and GET /verify-email/[redacted]/?x=1')
+
+    def test_guest_link_redaction_unchanged(self):
+        from core.logredact import redact
+        self.assertEqual(redact('/orders/guest/7/abc/'), '/orders/guest/7/[redacted]/')
