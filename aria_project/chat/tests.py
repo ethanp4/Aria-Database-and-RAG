@@ -114,7 +114,13 @@ class AskAriaShoppingPageTests(TestCase):
         source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
         revert = source[source.index('function revert()'):source.index('// --- failure states')]
         self.assertNotIn('undo.disabled = false', revert)
-        self.assertIn("heading(failed, 'Cart unchanged', 'Couldn’t undo', 'The item is still in your cart')", revert)
+        # only a 400 (rejected before the cart is touched) proves the revert was not applied; a lost
+        # connection or a 404 must not claim "still in your cart"
+        self.assertIn('var notApplied = !!(error && error.status === 400);', revert)
+        self.assertIn("'Aria couldn’t confirm the undo. Check your cart.'", revert)
+        self.assertIn("'Sorry, I couldn’t confirm the undo. Check your cart.'", revert)
+        self.assertEqual(revert.count('still in your cart'), 3)  # all three behind notApplied
+        self.assertIn("/[.!?]$/.test(String(reason).trim())", revert)  # period before the next sentence
         self.assertIn("'error'", revert)
         css = (Path(settings.BASE_DIR) / 'static' / 'css' / 'assistant.css').read_text(encoding='utf-8')
         self.assertIn('.ask-card--error', css)

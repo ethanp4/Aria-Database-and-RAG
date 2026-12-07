@@ -135,6 +135,13 @@ class SizeAnswerTests(AssistantTestCase):
         sized = answer_of(ask(self.client, 'I bought a wetsuit, what size fits 178 cm and 75 kg?'))
         self.assertEqual(sized['title'], 'Medium-Tall is the chart match')
 
+    def test_sizing_with_service_wording_goes_to_policy_not_size_facts(self):
+        login(self.client, account('buyer3'))
+        for text in ("I ordered a wetsuit, wrong size, I'm 178 cm, can I exchange it?",
+                     "My wetsuit arrived damaged, I'm 178 cm, can I get a refund?"):
+            self.assertEqual(answer_of(ask(self.client, text))['kind'], 'policy', text)
+        self.assertEqual(answer_of(ask(self.client, 'I bought a wetsuit, what size fits 178 cm?'))['kind'], 'answer')
+
     def test_bought_gear_status_questions_stay_order_questions(self):
         login(self.client, account('buyer2'))
         self.assertEqual(answer_of(ask(self.client, 'Where is my order? I bought a wetsuit, 178 cm.'))['kind'],

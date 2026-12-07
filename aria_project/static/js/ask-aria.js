@@ -663,17 +663,24 @@
           return;
         }
         // any other failure: the Undo window is gone (its timer stopped), so drop the Undo
-        // button instead of leaving a frozen countdown that may fail again
+        // button instead of leaving a frozen countdown that may fail again. Only a 400 (the
+        // server rejected the request before touching the cart) proves nothing was undone; a lost
+        // connection or a 404 does not, so those never claim the item is still in the cart.
+        var notApplied = !!(error && error.status === 400);
         var failed = panelIn(li);
-        heading(failed, 'Cart unchanged', 'Couldn’t undo', 'The item is still in your cart');
+        var failHeading = notApplied ? 'The item is still in your cart' : 'Aria couldn’t confirm the undo. Check your cart.';
+        heading(failed, notApplied ? 'Cart unchanged' : 'Cart not confirmed', 'Couldn’t undo', failHeading);
         var reason = error && error.body && error.body.error;  // the server's message, if any
+        if (reason && !/[.!?]$/.test(String(reason).trim())) { reason = String(reason).trim() + '.'; }
         failed.appendChild(card(result.name, ['Aria couldn’t remove it' + (reason ? ': ' + reason : '.')
-          + ' Open your cart to remove it.'], 'error'));
+          + ' Open your cart to check or remove it.'], 'error'));
         var row3 = actions(failed);
         var cart = link('View cart', data.cartUrl, 'btn btn-primary');
         row3.appendChild(cart);
-        spokenReply(li, 'Sorry, I couldn’t undo that. The item is still in your cart.');
-        announce('Couldn’t undo. The item is still in your cart. View cart to remove it.');
+        spokenReply(li, notApplied ? 'Sorry, I couldn’t undo that. The item is still in your cart.'
+          : 'Sorry, I couldn’t confirm the undo. Check your cart.');
+        announce(notApplied ? 'Couldn’t undo. The item is still in your cart. View cart to remove it.'
+          : 'Aria couldn’t confirm the undo. Check your cart. View cart button available.');
         cart.focus();
       });
     }

@@ -378,7 +378,7 @@ a { color: var(--color-brand-primary); }
 .aria-mobile-menu.console-nav__mobile { border-top-color: var(--color-bg-inverse-raised); }
 .aria-mobile-menu.console-nav__mobile a { color: var(--color-text-inverse); }
 /* active item: a left rule and heavier text, as the tabs' underline (not colour alone) */
-.aria-mobile-menu.console-nav__mobile a[aria-current="page"] { box-shadow: inset 4px 0 0 var(--color-text-inverse); padding-left: 12px; font-weight: 700; }
+.aria-mobile-menu.console-nav__mobile a[aria-current="page"] { box-shadow: inset 4px 0 0 var(--color-text-inverse); font-weight: 700; }
 @media (max-width: 991.98px) {
   .console-nav__tabs, .console-nav__role { display: none; }
   .console-nav__area { margin-right: auto; }
