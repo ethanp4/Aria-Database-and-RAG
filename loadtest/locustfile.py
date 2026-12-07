@@ -89,7 +89,16 @@ def _report_outcomes(environment, **kwargs):
         print(f'OUTCOME {name}: {count} ({count / seconds:.2f}/s)', flush=True)
 
 
-class Browser(HttpUser):
+class _AriaUser(HttpUser):
+    """Shared setup. Over HTTPS, Django's CSRF check also requires a same-origin Referer on every
+    POST, and Locust sends none, so set one for the whole session (harmless over plain HTTP)."""
+    abstract = True
+
+    def on_start(self):
+        self.client.headers['Referer'] = self.host.rstrip('/') + '/'
+
+
+class Browser(_AriaUser):
     """Anonymous storefront traffic."""
     weight = 80
     wait_time = constant_throughput(1)
@@ -111,7 +120,7 @@ class Browser(HttpUser):
         self.client.get(f'/products/{random.choice(PRODUCTS)}/', name='/products/[id]/')
 
 
-class Buyer(HttpUser):
+class Buyer(_AriaUser):
     """Guest checkout with the approving FakeGateway test card."""
     weight = 40
     wait_time = constant_throughput(0.1)
@@ -153,12 +162,13 @@ class Buyer(HttpUser):
                 placed.failure('checkout did not confirm')
 
 
-class _SignedIn(HttpUser):
+class _SignedIn(_AriaUser):
     abstract = True
     usernames = []
     password = PASSWORD
 
     def on_start(self):
+        super().on_start()
         self.client.get('/login/', name='/login/ GET')
         username = random.choice(self.usernames)
         with self.client.post('/login/', name='/login/ POST', catch_response=True, data={

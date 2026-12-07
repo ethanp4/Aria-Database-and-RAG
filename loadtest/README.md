@@ -33,6 +33,11 @@ Production settings, gunicorn, the compose network (so it reaches `db`), a diffe
 redirect and secure cookies are switched off with `ARIA_HTTPS=false` because the test talks plain HTTP
 on localhost (production keeps the default, on). `--cpus 2` models one 2-vCPU container replica.
 
+Against an HTTPS deployment (a cloud test app), Django's CSRF check also requires a same-origin
+`Referer` on every POST. The locustfile sets one for each simulated user (`_AriaUser.on_start`), so
+login, cart and checkout POSTs work over HTTPS too; without it every POST fails with 403. Point load
+tests at a throwaway app and database, never production.
+
 ```bash
 MSYS_NO_PATHCONV=1 docker run -d --name aria-sut --network aria-database-and-rag_default \
   --cpus 2 --memory 3g -p 127.0.0.1:8100:8000 -v "$(pwd -W)/aria_project:/app" \
