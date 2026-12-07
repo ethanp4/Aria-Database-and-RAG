@@ -48,7 +48,7 @@ class Profile(models.Model):
     # someone merely typed never takes the unique slot from its real owner.
     email = models.EmailField(unique=True, null=True, blank=True)
     email_verified_at = models.DateTimeField(null=True, blank=True)
-    pending_email = models.EmailField(blank=True, default='')
+    pending_email = models.EmailField(blank=True, default='', db_default='')
     department = models.CharField(max_length=20, choices=Department.choices, blank=True, default='')
     job_title = models.CharField(max_length=100, blank=True, default='')
     created_at = models.DateTimeField(auto_now_add=True)

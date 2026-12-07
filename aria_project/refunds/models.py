@@ -67,9 +67,9 @@ class Refund(models.Model):
     gateway_ref = models.CharField(max_length=255, null=True, blank=True)
     # payout attempt number: the gateway key is refund-<idempotency_key> for attempt 1 and
     # refund-<idempotency_key>-a<n> after an admin retries a declined payout (services.payout_key)
-    payout_attempt = models.PositiveSmallIntegerField(default=1)
+    payout_attempt = models.PositiveSmallIntegerField(default=1, db_default=1)
     # an admin recorded that the money went back outside Aria (no gateway refund, no gateway_ref)
-    refunded_outside = models.BooleanField(default=False)
+    refunded_outside = models.BooleanField(default=False, db_default=False)
 
     # optimistic concurrency: every transition increments it; callers pass the version they saw
     version = models.PositiveIntegerField(default=1)

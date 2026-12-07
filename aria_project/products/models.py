@@ -10,9 +10,9 @@ class Category(models.Model):
     name = models.CharField(max_length=100, unique=True)
     description = models.TextField(blank=True, null=True)
     # storefront header/footer/landing: a short label ("Dive computers") and the display order
-    nav_label = models.CharField('Short label', max_length=30, blank=True, default='',
+    nav_label = models.CharField('Short label', max_length=30, blank=True, default='', db_default='',
                                  help_text='Shown in the store menu, e.g. "Dive computers". Leave blank to use the name.')
-    position = models.PositiveSmallIntegerField('Display order', default=100,
+    position = models.PositiveSmallIntegerField('Display order', default=100, db_default=100,
                                                 help_text='Lower numbers come first in the store menu.')
 
     class Meta:
