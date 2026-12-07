@@ -63,6 +63,10 @@
 .console-actions { display: flex; flex-direction: column; gap: 12px; }
 .console-actions .btn { width: 100%; }
 .console-actions--row { flex-direction: row; flex-wrap: wrap; align-items: center; }
+/* payment follow-ups: "Mark reconciled" opens a note field in the row (no script needed) */
+.followup-reconcile > summary { list-style: none; }
+.followup-reconcile > summary::-webkit-details-marker { display: none; }
+.followup-reconcile form { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; min-width: 16rem; }
 .console-actions--row .btn { width: auto; }
 
 /* ---------- Home: KPI cards ---------- */

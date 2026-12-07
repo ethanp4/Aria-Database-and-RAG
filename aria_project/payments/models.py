@@ -38,6 +38,9 @@ class Payment(models.Model):
     # running total of completed refunds (refunds.services.complete); never above amount
     refunded_amount = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'))
     created_at = models.DateTimeField(auto_now_add=True)
+    # VOID_FAILED only: when an admin recorded that the hold was settled outside Aria (note in the
+    # OrderEvent); the payment then leaves the follow-ups list. Status stays VOID_FAILED (what happened)
+    reconciled_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'payments'

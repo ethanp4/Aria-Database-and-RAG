@@ -418,7 +418,7 @@ def refund_money_and_open(f, now):
 def unreleased_holds():
     """Payments whose authorization release failed and that nobody has reconciled yet (the
     "Authorization not released" list on the Payment follow-ups page)."""
-    return Payment.objects.filter(status=Payment.Status.VOID_FAILED).count()
+    return Payment.objects.filter(status=Payment.Status.VOID_FAILED, reconciled_at__isnull=True).count()
 
 
 def open_flags():

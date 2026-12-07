@@ -253,6 +253,11 @@ class AggregateTests(Fixture):
         # money owed or held is not a country question: shown whatever the filter
         ca = business.overview(self.filters(country='CA'))['attention']
         self.assertEqual(len([i for i in ca if i['url'] == followups]), 2)
+        # a hold an admin reconciled no longer needs attention
+        Payment.objects.filter(pk=held.pk).update(reconciled_at=self.now)
+        cache.clear()
+        titles = [i['title'] for i in business.overview(self.filters())['attention']]
+        self.assertNotIn('1 card authorization not released', titles)
 
     def test_products_figures(self):
         data = business.products(self.filters())

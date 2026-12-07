@@ -106,6 +106,8 @@ POLICY = {
     # payment follow-ups (void failures, declined/unknown payouts) and retrying a void: admin only
     'payments:followups': ADMIN,
     'payments:retry_void': ADMIN,
+    # recording that a hold whose void failed was settled outside Aria: admin only, POST
+    'payments:reconcile_void': ADMIN,
     # analytics (Task 5): business tabs, their data tables/CSV and pricing writes are admin only
     'analytics:dashboard': ADMIN,
     'analytics:sales': ADMIN,
@@ -140,7 +142,7 @@ POST_ONLY = {'accounts:logout', 'accounts:resend_verification', 'core:csp_report
              'refunds:staff_complete', 'refunds:staff_bulk', 'refunds:staff_bulk_undo',
              'refunds:staff_assist', 'refunds:flag_review', 'console:support_status',
              'analytics:sale_end', 'refunds:staff_retry_payout', 'refunds:staff_refunded_outside',
-             'payments:retry_void'}
+             'payments:retry_void', 'payments:reconcile_void'}
 
 LOGIN_URL = reverse('accounts:login')
 
@@ -228,6 +230,7 @@ class UrlGuardTests(TestCase):
             'refunds:staff_retry_payout': [999999],
             'refunds:staff_refunded_outside': [999999],
             'payments:retry_void': [999999],
+            'payments:reconcile_void': [999999],
             'console:support_status': [999999],
             'analytics:export': ['overview'],
             'analytics:set_price': [self.product.pk],

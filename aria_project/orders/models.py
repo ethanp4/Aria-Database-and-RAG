@@ -188,6 +188,8 @@ class OrderEvent(models.Model):
         PAYMENT_SWEPT = 'payment_swept', 'Stuck payment closed'
         VOID_FAILED = 'void_failed', 'Authorization release failed'
         VOID_RETRIED = 'void_retried', 'Authorization released'
+        # an admin recorded how a hold whose release failed was settled (payments/services.py)
+        VOID_RECONCILED = 'void_reconciled', 'Authorization hold reconciled'
 
     event_id = models.BigAutoField(primary_key=True)
     order = models.ForeignKey(Order, on_delete=models.RESTRICT, related_name='events')
@@ -205,7 +207,7 @@ class OrderEvent(models.Model):
         indexes = [models.Index(fields=['order', 'at'], name='idx_order_events_order_at')]
         constraints = [
             models.CheckConstraint(
-                condition=Q(action__in=['payment_swept', 'void_failed', 'void_retried']),
+                condition=Q(action__in=['payment_swept', 'void_failed', 'void_retried', 'void_reconciled']),
                 name='order_event_action_valid',
             ),
         ]

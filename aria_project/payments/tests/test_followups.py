@@ -82,6 +82,57 @@ class RetryVoidTests(FollowupBase):
         self.assertContains(r, 'Nothing to do')
 
 
+class MarkReconciledTests(FollowupBase):
+    """A-I1: a VOID_FAILED hold the admin settled with the gateway (e.g. it was captured, or the
+    void can never succeed) leaves the follow-ups list with a required note and an OrderEvent."""
+
+    def test_reconciled_with_a_note_leaves_the_list_and_is_recorded(self):
+        payment = self.void_failed_payment()
+        with self.assertRaises(services.InvalidNote):
+            services.mark_reconciled(payment, self.admin, '   ')
+        p, changed = services.mark_reconciled(payment, self.admin, 'Captured by mistake; refunded in the gateway')
+        self.assertTrue(changed)
+        self.assertEqual(p.status, Payment.Status.VOID_FAILED)      # what happened stays true
+        self.assertIsNotNone(p.reconciled_at)
+        event = OrderEvent.objects.get(order=payment.order)
+        self.assertEqual((event.action, event.actor_id), ('void_reconciled', self.admin.pk))
+        self.assertIn('refunded in the gateway', event.note)
+        # idempotent: a second submit changes nothing and writes no second event
+        p, changed = services.mark_reconciled(payment, self.admin, 'again')
+        self.assertFalse(changed)
+        self.assertEqual(OrderEvent.objects.filter(order=payment.order).count(), 1)
+        # a reconciled hold is not voided again by a stale "Retry void"
+        gw = FakeGateway()
+        p, released = services.retry_void(payment, self.admin, gateway=gw)
+        self.assertEqual((released, gw.calls), (False, []))
+
+    def test_only_void_failed_payments_and_only_admins(self):
+        payment = self.void_failed_payment()
+        with self.assertRaises(PermissionDenied):
+            services.mark_reconciled(payment, self.staff, 'note')
+        captured = self.order.confirmed_payment
+        p, changed = services.mark_reconciled(captured, self.admin, 'note')
+        self.assertFalse(changed)
+        self.assertIsNone(p.reconciled_at)
+
+    def test_view_admin_only_and_page_hides_reconciled(self):
+        payment = self.void_failed_payment()
+        url = reverse('payments:reconcile_void', args=[payment.pk])
+        login(self.client, self.staff)
+        self.assertEqual(self.client.post(url, {'note': 'x'}).status_code, 403)
+        login(self.client, self.admin)
+        page = self.client.get(reverse('payments:followups'))
+        self.assertContains(page, 'Mark reconciled')
+        r = self.client.post(url, {'note': ''}, follow=True)
+        self.assertContains(r, 'Please say how the hold was settled')
+        payment.refresh_from_db()
+        self.assertIsNone(payment.reconciled_at)
+        r = self.client.post(url, {'note': 'Expired at the provider on Dec 3'}, follow=True)
+        self.assertContains(r, 'marked reconciled')
+        self.assertContains(r, 'Nothing to release.')
+        self.assertNotContains(r, url)
+
+
 class FollowupsPageTests(FollowupBase):
     def test_lists_each_kind_masked(self):
         payment = self.void_failed_payment()

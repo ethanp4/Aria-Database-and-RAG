@@ -15,7 +15,7 @@
 
     <section class="console-card" aria-labelledby="void-heading">
         <h2 class="h3" id="void-heading">Authorization not released · {{ void_failed_count.0|intcomma }}{% if void_failed_count.1 %}+{% endif %}</h2>
-        <p class="console-muted">The order was not confirmed, but releasing the card authorization failed. The hold may still be on the customer's card until the provider lets it expire. It can also mean the money was actually captured (for example a crash after capture, before the order was saved), so check the payment with the gateway before retrying the void and reconcile if it was charged.</p>
+        <p class="console-muted">The order was not confirmed, but releasing the card authorization failed. The hold may still be on the customer's card until the provider lets it expire. It can also mean the money was actually captured (for example a crash after capture, before the order was saved), so check the payment with the gateway before retrying the void and reconcile if it was charged. When a void can't succeed (already captured or expired), settle it with the gateway, then use "Mark reconciled" with a note: the note goes into the order's history and the payment leaves this list.</p>
         {% if void_failed %}
         <div class="console-table-wrap">
             <table class="console-table">
@@ -30,10 +30,25 @@
                         <td>{{ p.display }}</td>
                         <td class="num">CAD {{ p.amount|floatformat:2|intcomma }}</td>
                         <td>
-                            <form method="post" action="{% url 'payments:retry_void' p.pk %}">
-                                {% csrf_token %}
-                                <button type="submit" class="btn btn-secondary">Retry void<span class="visually-hidden"> on {{ p.order.reference }}</span></button>
-                            </form>
+                            <div class="console-actions">
+                                <form method="post" action="{% url 'payments:retry_void' p.pk %}">
+                                    {% csrf_token %}
+                                    <button type="submit" class="btn btn-secondary">Retry void<span class="visually-hidden"> on {{ p.order.reference }}</span></button>
+                                </form>
+                                <details class="followup-reconcile">
+                                    <summary class="btn btn-secondary">Mark reconciled<span class="visually-hidden"> on {{ p.order.reference }}</span></summary>
+                                    <form method="post" action="{% url 'payments:reconcile_void' p.pk %}">
+                                        {% csrf_token %}
+                                        <div class="aria-field">
+                                            <div class="aria-field__body">
+                                                <label for="reconcile-note-{{ p.pk }}">How it was settled (staff only)</label>
+                                                <textarea id="reconcile-note-{{ p.pk }}" name="note" rows="2" maxlength="{{ max_note }}" required></textarea>
+                                            </div>
+                                        </div>
+                                        <button type="submit" class="btn btn-primary">Save and remove from list</button>
+                                    </form>
+                                </details>
+                            </div>
                         </td>
                     </tr>
                     {% endfor %}
