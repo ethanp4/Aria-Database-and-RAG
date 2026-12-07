@@ -4,7 +4,8 @@ How Aria was load and stress tested against the target of **1,000,000 transactio
 was slow, what was changed, and how to size production. All measurements were taken on one laptop
 (below) against the full synthetic seed (`seed_business`, docs/seed-data.md). ALL DATA IS SYNTHETIC.
 
-**Short version.** One 2-vCPU app container with the default 2 gunicorn processes x 4 threads served
+**Short version.** In the earlier tuning round (before the hardening changes), one 2-vCPU app container
+with the default 2 gunicorn processes x 4 threads served
 the expected peak (about 4 checkouts/s plus 20x that in browsing, ~109 HTTP requests/s) for 5 minutes at
 p50 190 ms / p95 480 ms with no errors, using about 0.2 of a CPU core on Postgres. Before this work
 the same container could not keep up (84 req/s served, p50 1.4 s, p95 2.4 s). The app tier, not the
@@ -339,8 +340,10 @@ checkouts/s with this mix). The limit is app CPU (Postgres averaged 21 % of one 
 queries); past it, latency grows and nothing fails: 21,502 requests, 0 errors, 749 orders confirmed.
 This is lower than the 145-165 req/s estimated earlier: the replica now spends ~1.6-1.9 % CPU per
 req/s against ~1.2 % in the tuned baseline above, i.e. the pages added since (landing sections, header
-category menus, session idle timeout, CSP nonces) cost roughly 25-50 % more CPU per request. Not profiled
-in this sweep; see section 9.
+category menus, session idle timeout, CSP nonces) may cost 25-50 % more CPU per request. That attribution
+is an unprofiled hypothesis. The same table shows ~1.2-1.5 % CPU per req/s at low load (70-105 users: 57 req/s
+at ~75 %, 85 req/s at ~100-130 %), close to the 1.2 % baseline; the extra cost appears only near
+saturation, where thread contention and queueing also inflate CPU. Not profiled in this sweep; see section 9.
 
 **Soak, 140 users for 10 minutes** (the expected peak), run twice:
 
@@ -413,7 +416,8 @@ instances plus Neon at 1-2 CU around the clock; check current pricing (docs/depl
   `idx_refunds_open_risk` (open ones) overlap. Both are tiny at 4.9k refunds (0.2 MB / 16 kB) and the
   partial one keeps the open-queue sort cheap as closed refunds pile up; revisit (keep one) if refund
   volume or write cost grows.
-- **CPU per request grew ~25-50 %** between the tuned baseline and the 2026-12-07 stress run (section 6).
+- **CPU per request near saturation looked ~25-50 % higher** than the tuned baseline in the 2026-12-07 stress run
+  (section 6), but at low load it is ~1.2-1.5 % per req/s, near the baseline; the cause is an unprofiled hypothesis.
   Profile a storefront page and the home page again (cProfile, as in section 7) before the first big sale;
   the likely candidates are the landing sections, header category menus and per-request session writes.
 - **Template rendering** is the main per-request cost: cached template fragments for navigation and
