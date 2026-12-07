@@ -134,7 +134,7 @@ env vars), never in the image or the repo:
 | `ARIA_ALLOW_FAKE_GATEWAY` | no | `true` **only for a demo deployment** (see below) |
 | `ARIA_EMAIL_BACKEND`, `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_USE_TLS`, `DEFAULT_FROM_EMAIL` | no | `smtp` and the relay's settings. The default `console` only logs emails, and `check --deploy` reports it (mail.E001) |
 | `WEB_CONCURRENCY`, `GUNICORN_THREADS` | no | processes × threads; default 2 × 4. Each process holds the embedding model (~100–200 MB RAM). Keep processes at about the container's vCPU count (docs/performance-and-scale.md) |
-| `GUNICORN_MAX_REQUESTS`, `GUNICORN_KEEPALIVE` | no | worker recycling (default 20000 requests) and keep-alive seconds (default 5); measured in docs/performance-and-scale.md |
+| `GUNICORN_MAX_REQUESTS`, `GUNICORN_KEEPALIVE` | no | worker recycling (default 0 = off) and keep-alive seconds (default 5). If you turn recycling on, also set keep-alive to 0, or the surviving worker keeps all connections (docs/performance-and-scale.md, soak) |
 | `ARIA_ANALYTICS_ROLLUPS` | no | default on: long-range analytics read the daily rollups; `false` reads raw orders |
 | `DJANGO_HSTS_SECONDS` | no | default one year; use `3600` for the first deploy on a new custom domain |
 | `ARIA_CHAT_DAILY_LIMIT` | no | policy-chatbot questions per account per UTC day; default `100` |

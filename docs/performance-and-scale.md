@@ -10,8 +10,10 @@ p50 190 ms / p95 480 ms with no errors, using about 0.2 of a CPU core on Postgre
 the same container could not keep up (84 req/s served, p50 1.4 s, p95 2.4 s). The app tier, not the
 database, is the limit: it is CPU bound on Django template rendering. For production: 2 replicas of
 2 vCPU (autoscale to 4) and Neon autoscaling 1-4 CU, with the daily analytics rollup job scheduled.
-The step-up stress and 10-minute soak runs did not complete in this round (section 6). Details and
-caveats below.
+The later step-up stress (2026-12-07, code with all hardening changes) put one replica's breaking point at
+~110-115 req/s, i.e. right at peak: plan on two replicas for peak, not one (section 6). The 10-minute soak
+found that gunicorn worker recycling piled all keep-alive connections onto one worker; recycling is now
+off by default. Details and caveats below.
 
 ## 1. Target in numbers
 
@@ -61,7 +63,7 @@ active queries), sampled every 2 s. EXPLAIN (ANALYZE, BUFFERS) for queries, cPro
 
 **Runs.** (a) baseline: 140 users for 5 minutes; (b) step-up stress: `loadtest/stepload.py` starts at 70
 users and adds 35 users (~1 checkout/s) every 60 s until the rolling p95 passes 2 s or a step's error
-rate passes 1 %; (c) soak: 140 users for 10 minutes ((b) and (c) did not complete, section 6). Tuning
+rate passes 1 %; (c) soak: 140 users for 10 minutes ((b) and (c) ran in the 2026-12-07 sweep, section 6). Tuning
 comparisons ran 2 minutes each.
 
 ## 3. Database: query plans and indexes
@@ -305,7 +307,8 @@ What the numbers say:
   at this load (a per-process CPU sample showed the busy worker being replaced mid-run). Each restart
   re-imports Django and starts with cold template and query caches. Raising it to 20,000 (still a
   restart every few minutes at peak, hours when quiet) was the single biggest win:
-  p95 1.7 s -> 0.44 s, full load served. It is now the default (`GUNICORN_MAX_REQUESTS`).
+  p95 1.7 s -> 0.44 s, full load served. (Superseded by the 10-minute soak in the next section:
+  recycling is now off by default.)
 - **Keep-alive stays on (5 s).** Closing connections after every response spread work more evenly but
   cost more CPU per request and a worse tail. It is configurable (`GUNICORN_KEEPALIVE`) for platforms
   whose proxy holds few long-lived connections.
@@ -315,22 +318,51 @@ What the numbers say:
   connections save a TLS handshake per request against Neon. Cache TTLs (analytics 10 min, workload 60 s,
   popular products 30 min) were not the limiting factor and stay.
 
-### Step-up stress and soak: not completed in this round
+### Step-up stress and soak (verification sweep, 2026-12-07)
 
-Both runs were started after the tuned baseline but were stopped by the host when the laptop ran low on
-memory (Locust, Postgres, the app container, the dev stack and a local LLM container shared 15.7 GB), so
-there is **no measured breaking point or soak result** yet. Run them with the commands in
-`loadtest/README.md` (`stepload.py` stops by itself at p95 > 2 s or > 1 % errors) on a machine with more
-free memory, or on the staging platform.
+Same method and one 2-vCPU replica (2 processes x 4 threads), code at the end of the hardening branch
+(tasks 13-19), a fresh `aria_load` copy (120k orders), Ollama and the dev server stopped to free memory.
+The app container was capped at 1.5 GB (it used 125-160 MB). Host free memory never went below 1.7 GB.
 
-What the measurements so far do support, as an estimate only:
-- The tuned 2-vCPU replica served 109 req/s at an average of 133 % of its 200 % CPU, so CPU-bound
-  capacity is roughly 145-165 req/s (about 5-6 checkouts/s with the same mix) before latency climbs
-  sharply. Untuned, it saturated at ~84-89 req/s.
-- No errors at all in the baseline and tuning runs (one failed sign-in in two runs came from a stray
-  `staff` username in the input file, since removed).
-- Five minutes at peak showed no growth in latency or memory (app container ~230-280 MB of 3 GB). A
-  10-minute soak is still owed; worker recycling (`max_requests`) bounds any slow leak.
+**Step-up stress** (`stepload.py`: start 70 users, +35 every 60 s, stop when the rolling p95 passes 2 s or a
+step has > 1 % errors). Per step, at the end of the step:
+
+| Users | HTTP req/s | p50 / p95 / p99 (ms) | Errors | App CPU (of 200 %) |
+|---|---|---|---|---|
+| 70 | 57 | 99 / 220 / 280 | 0 | ~75 % |
+| 105 | 85 | 110 / 260 / 430 | 0 | ~100-130 % |
+| 140 | 104 | 650 / 1,700 / 2,500 | 0 | ~200 % |
+| 175 | 114 | 1,400 / 3,300 / 3,900 | 0 | ~180-200 % (stopped: p95 > 2 s) |
+
+**Breaking point: ~110-115 HTTP req/s per 2-vCPU replica**, between 105 and 140 users (about 3-4
+checkouts/s with this mix). The limit is app CPU (Postgres averaged 21 % of one core, at most 2 active
+queries); past it, latency grows and nothing fails: 21,502 requests, 0 errors, 749 orders confirmed.
+This is lower than the 145-165 req/s estimated earlier: the replica now spends ~1.6-1.9 % CPU per
+req/s against ~1.2 % in the tuned baseline above, i.e. the pages added since (landing sections, header
+category menus, session idle timeout, CSP nonces) cost roughly 25-50 % more CPU per request. Not profiled
+in this sweep; see section 9.
+
+**Soak, 140 users for 10 minutes** (the expected peak), run twice:
+
+| Run | Minutes 0-5 | Minutes 6-10 | Total |
+|---|---|---|---|
+| Worker recycling at 20,000 requests (the old default) | 114 req/s, p50 210-240 ms, p95 540-590 ms | **72-85 req/s, p50 1.3-1.8 s, p95 2.0-3.4 s**, app CPU fell to ~110 % | 57,941 requests, 0 errors, 2,256 orders confirmed |
+| Recycling off (`GUNICORN_MAX_REQUESTS=0`, now the default) | 103-108 req/s, p50 0.8-0.9 s, p95 1.6-1.8 s | 105-114 req/s, p50 0.9-1.0 s, p95 1.8-2.2 s | 63,008 requests, 0 errors, 2,068 confirmed + 255 clean out-of-stock (no charge) |
+
+What the soak found: with 2 x 4 at ~110 req/s each worker reached 20,000 requests after ~5.7 minutes
+and was recycled. Locust's (and a proxy's) keep-alive connections from the recycled worker reconnected
+to the worker that was still up and stayed there, so the replacement got almost no traffic: after the
+run one worker had used 4 min 13 s of CPU and the other 18 s. One process (one core, one GIL) then
+served nearly everything, throughput dropped by a third and latency tripled, and it did not recover.
+With recycling off the second run held steady for the whole 10 minutes. Memory stayed flat in both
+(app 139 -> 158 MB, Postgres 198 -> 240 MB), so there is no sign of a leak that recycling would need to
+bound; every deploy or replica restart starts fresh workers. The default is now 0 (`gunicorn.conf.py`);
+if recycling is ever needed, set `GUNICORN_KEEPALIVE=0` with it so connections spread again.
+
+The second soak's latency (p95 ~2 s) is the replica sitting right at its knee: 140 users offer ~110
+req/s, which is what one 2-vCPU replica can serve on this laptop. The first five minutes of the first
+run (p95 0.55 s at the same load) show how close to the edge it is; background load on the shared laptop
+moves it either way. Run-to-run noise on this machine is about +-10 % in throughput.
 
 ## 7. Where the time goes
 
@@ -345,13 +377,14 @@ What the measurements so far do support, as an estimate only:
 
 ## 8. Sizing for 1,000,000 transactions per month
 
-From the tuned measurements: one 2-vCPU replica serves peak (~109 req/s) at ~65 % of its CPU; the
+From the measurements: one 2-vCPU replica breaks at ~110-115 req/s with the current code (step-up
+stress, section 6), which is the expected peak, so peak needs two replicas each at ~50-60 % CPU; the
 database needs well under one core for this traffic.
 
 | Component | Recommendation | Why |
 |---|---|---|
-| App replicas | **2 x (2 vCPU, 4 GiB)**, autoscale on CPU/concurrent requests to 4 | 1 replica carries peak with ~30 % headroom; the second is for redundancy, deploys and bursts; 4 covers ~2x peak. 4 GiB because each process holds the embedding model (~100-200 MB) |
-| Gunicorn | `WEB_CONCURRENCY` = vCPUs (2), `GUNICORN_THREADS=4`, `GUNICORN_MAX_REQUESTS=20000` (default) | section 6 |
+| App replicas | **2 x (2 vCPU, 4 GiB)**, autoscale on CPU/concurrent requests to 4 | 2 replicas carry peak at ~50-60 % CPU each (one alone is at its breaking point); autoscale out at ~60 % CPU; 4 covers ~2x peak. Keep the minimum at 2 so a deploy or a lost replica does not leave one replica at its limit. 4 GiB because each process holds the embedding model (~100-200 MB) |
+| Gunicorn | `WEB_CONCURRENCY` = vCPUs (2), `GUNICORN_THREADS=4`, worker recycling off (`GUNICORN_MAX_REQUESTS=0`, default) | section 6 (soak) |
 | Neon | Launch/Scale plan, **autoscaling 1-4 CU, scale-to-zero off**, pooled connection string for the app | ~0.25 core at peak here; 1 CU (~4 GB RAM) keeps the hot indexes in memory today. At 12M orders/year the database grows ~25 GB/year (100x the 257 MB seed incl. indexes) and analytics/staff search need more cache: plan for 2 CU baseline after the first year |
 | Connections | ~8 per replica (2 x 4) through Neon's pooler; 4 replicas = 32 | far below pooler limits |
 | Read replica | not needed yet | the database is not the bottleneck; consider one for analytics/CSV export once the operations/customers tabs (below) grow |
@@ -380,6 +413,9 @@ instances plus Neon at 1-2 CU around the clock; check current pricing (docs/depl
   `idx_refunds_open_risk` (open ones) overlap. Both are tiny at 4.9k refunds (0.2 MB / 16 kB) and the
   partial one keeps the open-queue sort cheap as closed refunds pile up; revisit (keep one) if refund
   volume or write cost grows.
+- **CPU per request grew ~25-50 %** between the tuned baseline and the 2026-12-07 stress run (section 6).
+  Profile a storefront page and the home page again (cProfile, as in section 7) before the first big sale;
+  the likely candidates are the landing sections, header category menus and per-request session writes.
 - **Template rendering** is the main per-request cost: cached template fragments for navigation and
   category menus, or fewer `{% url %}` calls in the base template, would raise throughput per vCPU.
 - **Partitioning** `orders` / `order_items` by month becomes worthwhile beyond a few years of data at
