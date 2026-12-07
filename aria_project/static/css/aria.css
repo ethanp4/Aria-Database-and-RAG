@@ -376,7 +376,7 @@ a { color: var(--color-brand-primary); }
 .console-nav .dropdown-menu { --color-focus-ring: var(--color-brand-primary); }
 /* doubled class: must beat the generic .aria-mobile-menu rules further down (light text on the inverse bar) */
 .aria-mobile-menu.console-nav__mobile { border-top-color: var(--color-bg-inverse-raised); }
-.aria-mobile-menu.console-nav__mobile a { color: var(--color-text-inverse); }
+.aria-mobile-menu.console-nav__mobile a { color: var(--color-text-inverse); padding-left: 12px; } /* same on every item: the active bar sits in this gutter */
 /* active item: a left rule and heavier text, as the tabs' underline (not colour alone) */
 .aria-mobile-menu.console-nav__mobile a[aria-current="page"] { box-shadow: inset 4px 0 0 var(--color-text-inverse); font-weight: 700; }
 @media (max-width: 991.98px) {
