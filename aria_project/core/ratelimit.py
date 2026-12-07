@@ -1,9 +1,17 @@
 """Small fixed-window rate limiter on Django's cache (locmem by default; no new dependency).
 
 Counts attempts per client IP and per session. Use it for public forms that can be abused
-(guest order lookup, guest contact form). With several app instances, configure a shared
-cache (e.g. Redis) or each instance counts on its own.
+(guest order lookup, guest contact form). With several app instances the cache must be shared:
+production uses Django's DatabaseCache (settings ARIA_CACHE_BACKEND, docs/deploy.md), so every
+instance counts against the same table.
+
+Client IP: REMOTE_ADDR by default. Behind a reverse proxy (Azure Container Apps, Render) set
+ARIA_TRUSTED_PROXY_HOPS to the number of proxies that append to X-Forwarded-For; the client is
+then the entry the outermost trusted proxy appended (counted from the right, so entries a client
+prepends are ignored). ARIA_TRUSTED_PROXY_CIDRS optionally restricts this to requests whose
+REMOTE_ADDR is one of those proxies.
 """
+import ipaddress
 import time
 
 from django.conf import settings
@@ -22,14 +30,40 @@ def _limit(scope):
     return getattr(settings, 'ARIA_RATE_LIMITS', {}).get(scope, DEFAULT_LIMITS[scope])
 
 
-def _client_ip(request):
-    # REMOTE_ADDR only: X-Forwarded-For is client controlled unless a trusted proxy sets it
-    return request.META.get('REMOTE_ADDR', '') or 'unknown'
+def _valid_ip(value):
+    try:
+        return str(ipaddress.ip_address(value.strip()))
+    except ValueError:
+        return None
+
+
+def _from_trusted_proxy(remote_addr):
+    cidrs = getattr(settings, 'ARIA_TRUSTED_PROXY_CIDRS', [])
+    if not cidrs:
+        return True  # the platform guarantees every request arrives through its proxy
+    address = _valid_ip(remote_addr)
+    if address is None:
+        return False
+    address = ipaddress.ip_address(address)
+    return any(address in ipaddress.ip_network(cidr, strict=False) for cidr in cidrs)
+
+
+def client_ip(request):
+    """The client's IP for rate limiting (see the module docstring for the proxy rules)."""
+    remote = request.META.get('REMOTE_ADDR', '') or 'unknown'
+    hops = getattr(settings, 'ARIA_TRUSTED_PROXY_HOPS', 0)
+    if hops <= 0 or not _from_trusted_proxy(remote):
+        # X-Forwarded-For is client controlled unless a trusted proxy sets it
+        return remote
+    forwarded = [part for part in request.META.get('HTTP_X_FORWARDED_FOR', '').split(',') if part.strip()]
+    if len(forwarded) < hops:
+        return remote  # misconfigured hop count or a request that skipped the proxy: be conservative
+    return _valid_ip(forwarded[-hops]) or remote
 
 
 def _keys(request, scope, window):
     bucket = int(time.time() // window)
-    keys = [f'rl:{scope}:ip:{_client_ip(request)}:{bucket}']
+    keys = [f'rl:{scope}:ip:{client_ip(request)}:{bucket}']
     session_key = getattr(request, 'session', None) and request.session.session_key
     if session_key:
         keys.append(f'rl:{scope}:s:{session_key}:{bucket}')

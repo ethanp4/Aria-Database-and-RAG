@@ -2,6 +2,7 @@
 import uuid
 from decimal import Decimal
 
+from django.contrib.sessions.backends.db import SessionStore
 from django.core.cache import cache
 from django.test import RequestFactory, TestCase, override_settings
 from django.urls import reverse
@@ -186,3 +187,53 @@ class RateLimitTests(TestCase):
         self.assertTrue(ratelimit.is_limited(self.request(), 'orders_lookup'))
         # scopes are independent
         self.assertFalse(ratelimit.is_limited(self.request(), 'contact_guest'))
+
+
+class ClientIpTests(TestCase):
+    """X-Forwarded-For is client controlled: read it only behind a configured trusted proxy."""
+
+    def ip(self, remote='203.0.113.9', xff=None):
+        extra = {'REMOTE_ADDR': remote}
+        if xff is not None:
+            extra['HTTP_X_FORWARDED_FOR'] = xff
+        return ratelimit.client_ip(RequestFactory().get('/', **extra))
+
+    def test_default_ignores_forwarded_for(self):
+        self.assertEqual(self.ip(xff='198.51.100.7'), '203.0.113.9')
+
+    @override_settings(ARIA_TRUSTED_PROXY_HOPS=1, ARIA_TRUSTED_PROXY_CIDRS=[])
+    def test_one_trusted_hop_uses_the_address_the_proxy_appended(self):
+        # a client can prepend fake entries; only the rightmost (added by our proxy) counts
+        self.assertEqual(self.ip(xff='1.1.1.1, 198.51.100.7'), '198.51.100.7')
+
+    @override_settings(ARIA_TRUSTED_PROXY_HOPS=2, ARIA_TRUSTED_PROXY_CIDRS=[])
+    def test_two_hops_skip_the_inner_proxy(self):
+        self.assertEqual(self.ip(xff='1.1.1.1, 198.51.100.7, 10.0.0.5'), '198.51.100.7')
+
+    @override_settings(ARIA_TRUSTED_PROXY_HOPS=2, ARIA_TRUSTED_PROXY_CIDRS=[])
+    def test_short_or_missing_header_falls_back_to_remote_addr(self):
+        self.assertEqual(self.ip(xff='198.51.100.7'), '203.0.113.9')
+        self.assertEqual(self.ip(), '203.0.113.9')
+
+    @override_settings(ARIA_TRUSTED_PROXY_HOPS=1, ARIA_TRUSTED_PROXY_CIDRS=['10.0.0.0/8'])
+    def test_header_is_ignored_unless_the_peer_is_a_trusted_proxy(self):
+        self.assertEqual(self.ip(remote='10.1.2.3', xff='198.51.100.7'), '198.51.100.7')
+        self.assertEqual(self.ip(remote='203.0.113.9', xff='198.51.100.7'), '203.0.113.9')
+
+    @override_settings(ARIA_TRUSTED_PROXY_HOPS=1, ARIA_TRUSTED_PROXY_CIDRS=[])
+    def test_garbage_in_the_header_is_not_used(self):
+        self.assertEqual(self.ip(xff='not-an-ip'), '203.0.113.9')
+        self.assertEqual(self.ip(xff='2001:db8::1'), '2001:db8::1')
+
+    @override_settings(ARIA_TRUSTED_PROXY_HOPS=1, ARIA_TRUSTED_PROXY_CIDRS=[],
+                       ARIA_RATE_LIMITS={'orders_lookup': (1, 900)})
+    def test_rate_limit_counts_the_forwarded_client_not_the_proxy(self):
+        cache.clear()
+        factory = RequestFactory()
+
+        def hit(client):
+            request = factory.post('/', REMOTE_ADDR='10.0.0.2', HTTP_X_FORWARDED_FOR=client)
+            request.session = SessionStore()  # no session key: count by IP only
+            return ratelimit.hit(request, 'orders_lookup')
+
+        self.assertEqual([hit('198.51.100.7'), hit('198.51.100.7'), hit('198.51.100.8')], [True, False, True])
