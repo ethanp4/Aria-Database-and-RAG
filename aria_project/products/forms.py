@@ -203,6 +203,8 @@ class ProductForm(forms.ModelForm):
             self.fields['original_stock'].initial = self.instance.stock_quantity
             self.fields['original_price'].initial = self.instance.unit_price
         self.fields['cost'].required = False
+        # every price is CAD (multicurrency is out of scope): shown, never editable
+        self.fields['currency'].disabled = True
         # Query the number of products in that category for displaying in the dropdown
         self.fields['category'].queryset = Category.objects.annotate(
             product_count=Count('product'),
@@ -251,7 +253,7 @@ class ProductForm(forms.ModelForm):
         if chart in (None, '', []):
             return None
         if (not isinstance(chart, list) or not all(isinstance(r, dict) for r in chart)
-                or len({tuple(r.keys()) for r in chart}) != 1):
+                or len({frozenset(r) for r in chart}) != 1):  # same keys, any order
             raise forms.ValidationError('Use a JSON list of rows that all have the same keys.')
         return chart
 

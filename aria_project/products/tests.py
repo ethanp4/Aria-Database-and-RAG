@@ -573,6 +573,27 @@ class ProductManagementTests(TestCase):
         self.assertContains(response, 'name="original_price"')
         self.assertEqual(str(response.context['form']['original_price'].value()), '12.50')
 
+    def test_currency_is_read_only(self):
+        # B-M9: multicurrency is out of scope; a posted currency is ignored on create and edit
+        self.client.post(reverse('products:product_create'), self.product_data(currency='USD'))
+        product = Product.objects.get(sku='MUG-01')
+        self.assertEqual(product.currency, 'CAD')
+        r = self.client.post(reverse('products:product_edit', args=[product.product_id]),
+                             self.product_data(currency='USD', original_stock='8'))
+        self.assertRedirects(r, reverse('products:staff_list'))
+        product.refresh_from_db()
+        self.assertEqual(product.currency, 'CAD')
+
+    def test_size_chart_rows_may_list_their_keys_in_any_order(self):
+        # B-M8
+        product = self.make_mug(stock=8)
+        chart = '[{"size": "M", "eu": "40-41"}, {"eu": "42-43", "size": "L"}]'
+        r = self.client.post(reverse('products:product_edit', args=[product.product_id]),
+                             self.product_data(size_chart=chart, original_stock='8'))
+        self.assertRedirects(r, reverse('products:staff_list'))
+        product.refresh_from_db()
+        self.assertEqual(len(product.size_chart), 2)
+
     def test_edit_without_original_stock_is_rejected(self):
         product = self.make_mug(stock=8)
 
