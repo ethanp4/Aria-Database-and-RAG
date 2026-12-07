@@ -50,6 +50,23 @@ class BudgetCounterTests(IndexedTestCase):
         self.assertFalse(budget.reserve())
 
     @override_settings(ARIA_LLM_DAILY_CALLS=5)
+    def test_the_hint_only_ever_moves_up(self):
+        # a slow process that read an old hint and claimed a low free slot must not pull the hint
+        # back below what another process already wrote (T20 minor)
+        day = budget._day()
+        budget.cache.set(budget._next_key(day), 3, timeout=budget.KEY_TTL)
+        real_get = budget.cache.get
+        stale_reads = [0]                               # the first hint read is out of date
+
+        def get(key, *args, **kwargs):
+            if key == budget._next_key(day) and stale_reads:
+                return stale_reads.pop()
+            return real_get(key, *args, **kwargs)
+        with mock.patch.object(budget.cache, 'get', side_effect=get):
+            self.assertTrue(budget.reserve())          # took slot 0 from the stale start
+        self.assertEqual(budget.cache.get(budget._next_key(day)), 3)
+
+    @override_settings(ARIA_LLM_DAILY_CALLS=5)
     def test_concurrent_reservations_never_exceed_the_cap(self):
         # many workers racing for the last calls: each slot is claimed by one add() only
         import threading

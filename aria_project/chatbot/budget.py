@@ -76,6 +76,14 @@ def mode():
     return 'paused' if exhausted() else 'on'
 
 
+def _raise_hint(day, value):
+    """Move the "next" hint up to `value`, never down: a process that started from an old hint and
+    found a low free slot must not undo another process's progress (read, then write if larger;
+    a lost race only leaves the hint low, which costs extra add() attempts, never a call)."""
+    if (cache.get(_next_key(day)) or 0) < value:
+        cache.set(_next_key(day), value, timeout=KEY_TTL)
+
+
 def reserve():
     """Take one chat-model call for today. True: the caller may make exactly one model call."""
     cap = _cap()
@@ -83,7 +91,7 @@ def reserve():
     start = min(max(0, cache.get(_next_key(day)) or 0), cap)
     for n in range(start, cap):
         if cache.add(_slot_key(day, n), 1, timeout=KEY_TTL):
-            cache.set(_next_key(day), n + 1, timeout=KEY_TTL)
+            _raise_hint(day, n + 1)
             if n + 1 == cap:
                 # the day's last call: logged once (docs/deploy.md weekly checklist)
                 logger.warning('daily chat-model cap reached: %s calls on %s UTC; '
