@@ -4,12 +4,11 @@ single-column idx_order_items_product (Task 12 performance).
 EXPLAIN on the 120k-order seed: the staff search read every order (seq/backward index scan
 with a filter, 400 ms-2.4 s); pg_stat_user_indexes showed 0 scans on idx_order_items_product,
 whose lookups idx_order_items_product_order (product, -order) also serves. CONCURRENTLY needs a
-non-atomic migration and a direct, non-pooled connection (docs/deploy.md).
+non-atomic migration and a direct, non-pooled connection (docs/deploy.md). pg_trgm is created by
+accounts/0007 (a dependency).
 """
 from django.contrib.postgres.indexes import GinIndex, OpClass
-from django.contrib.postgres.operations import (
-    AddIndexConcurrently, RemoveIndexConcurrently, TrigramExtension,
-)
+from django.contrib.postgres.operations import AddIndexConcurrently, RemoveIndexConcurrently
 from django.db import migrations
 from django.db.models.functions import Upper
 
@@ -24,7 +23,6 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        TrigramExtension(),
         RemoveIndexConcurrently(
             model_name='orderitem',
             name='idx_order_items_product',

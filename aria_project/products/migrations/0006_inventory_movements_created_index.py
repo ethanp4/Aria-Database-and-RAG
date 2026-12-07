@@ -8,7 +8,6 @@ class Migration(migrations.Migration):
     atomic = False
 
     dependencies = [
-        ('orders', '0006_search_trgm_indexes'),
         ('products', '0005_price_change'),
     ]
 

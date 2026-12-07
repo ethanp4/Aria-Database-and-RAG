@@ -209,6 +209,20 @@ python manage.py refresh_analytics_rollups --rebuild
   with the direct connection string (Container Apps scheduled job, Render Cron Job or cron; commands in
   docs/performance-and-scale.md, "Scheduling the rollups"). If it stops running, analytics stays
   correct but long-range tabs get slower.
+- **Index migrations run `CREATE INDEX CONCURRENTLY`** (non-atomic migrations: accounts 0007, orders
+  0006, products 0006, refunds 0004). They don't block writes, but if one is interrupted (timeout,
+  lost connection, release job killed) Postgres leaves an **INVALID** index behind and Django does not
+  record the migration, so the next `migrate` fails with "relation ... already exists". Recover:
+  ```sql
+  -- list invalid indexes
+  SELECT indexrelid::regclass FROM pg_index WHERE NOT indisvalid;
+  -- drop each one the interrupted migration created, e.g.
+  DROP INDEX CONCURRENTLY IF EXISTS idx_orders_email_trgm;
+  ```
+  then run `python manage.py migrate` again. Operations of that migration that had already finished
+  are not undone, so if the rerun reports an index that exists and **is** valid, drop it the same way
+  and rerun. Run the release with the direct host (a pooler in transaction mode can't run
+  `CONCURRENTLY`).
 
 - `migrate` creates the `vector` extension and the RAG tables (if the indexer hasn't already). All of
   it is `IF NOT EXISTS`, so it is safe on databases indexed before the migration existed.
