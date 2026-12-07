@@ -235,14 +235,18 @@ def find_products(types, limit=MAX_PRODUCTS):
 
 
 def find_by_name(phrase, limit=MAX_PRODUCTS):
-    """Active products whose name contains the phrase, last word singular ('tank straps' -> 'tank strap')."""
+    """Active products whose name contains every word of the phrase, each word singular or plural
+    ('tanks cams bands' finds 'Tank cam band')."""
     words = phrase.lower().split()
     if not words:
         return []
-    if len(words[-1]) > 3 and words[-1].endswith('s') and not words[-1].endswith('ss'):
-        words[-1] = words[-1][:-1]
-    return list(Product.objects.filter(is_active=True, name__icontains=' '.join(words))
-                .select_related('category').order_by('name', 'product_id')[:limit])
+    match = Q(is_active=True)
+    for word in words:
+        # 'straps' -> 'strap' (which 'straps' also contains); 'glass' keeps its s
+        if len(word) > 3 and word.endswith('s') and not word.endswith('ss'):
+            word = word[:-1]
+        match &= Q(name__icontains=word)
+    return list(Product.objects.filter(match).select_related('category').order_by('name', 'product_id')[:limit])
 
 
 def family_of(product):

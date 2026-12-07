@@ -483,10 +483,12 @@ def compose(text, *, account=None, product=None, can_shop=True):
         types = [t for t in types if t != 'tank']
     if question.types and product is not None and _type_of(product) not in question.types:
         product = None  # the question is about another kind of gear than the page's product
-    if question.accessory and not question.types:
-        # a named tank accessory: a plain product-name search, never the cylinder answer
-        return _list_answer(question, [], None, can_shop, items=catalogue.find_by_name(question.accessory),
-                            label=question.accessory)
+    if question.accessory and question.types == ['tank']:
+        # "tank pressure transmitters": a product-name search when a product's name matches;
+        # otherwise ("tank price", "tank sizes") it stays a cylinder question below
+        accessories = catalogue.find_by_name(question.accessory)
+        if accessories:
+            return _list_answer(question, [], None, can_shop, items=accessories, label=question.accessory)
     catalogue_question = bool(types) and bool(question.wants)
     if not catalogue_question and (question.measurements or question.water_temp_c is not None):
         catalogue_question = True

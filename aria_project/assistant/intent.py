@@ -12,8 +12,9 @@ parse(text) -> Question:
     valve         'din' | 'yoke' | None (the shopper's tank valve)
     twin          the shopper mentioned twin cylinders
     oxygen        the shopper said "oxygen" or "O2" (as in "oxygen tank")
-    accessory     a tank accessory named in the question ("tank pressure transmitters"), or None;
-                  then 'tank' (a cylinder) is not one of the types
+    accessory     "tank"/"cylinder" plus the next word(s) ("tank pressure transmitters"), or None: a
+                  possible accessory name. answers.compose treats it as one only when a catalogue
+                  product name matches; otherwise it stays a cylinder question ("tank price")
     policy        the question names a store-policy or service topic (returns, refunds, shipping,
                   warranty, cancelling, tax, privacy, account): it goes to the policy chatbot even
                   when it names gear ("can I return a wetsuit?"), unless body measurements or a
@@ -214,7 +215,6 @@ def parse(text):
     accessory = _ACCESSORY.search(text)
     if accessory:
         question.accessory = ' '.join(part.lower() for part in accessory.groups() if part)
-        question.types = [t for t in question.types if t != 'tank']
 
     wants = {name for name, pattern in _WANTS.items() if pattern.search(text)}
     if question.measurements:

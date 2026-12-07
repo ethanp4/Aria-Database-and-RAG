@@ -286,11 +286,32 @@ class BrowseTests(AssistantTestCase):
         self.assertEqual([row['id'] for row in answer['products']], [transmitter.pk])
         self.assertNotIn('scuba cylinders', json.dumps(answer))
 
-    def test_a_tank_accessory_aria_does_not_stock_is_not_a_cylinder_answer(self):
+    def test_plural_only_question_matches_a_singular_product_name(self):
+        # every word may be plural in the question and singular in the name
+        bands = product('TB-2', 'Tank cam band', category=category('Accessories & Safety'))
+        answer = answer_of(ask(self.client, 'do you sell tanks cams bands'))
+        self.assertEqual([row['id'] for row in answer['products']], [bands.pk])
+
+    def test_a_word_after_tank_that_names_no_product_stays_a_cylinder_question(self):
+        # fix round 2: only a real product name makes "tank <noun>" an accessory search
+        cylinder = product('AL80', 'Aluminium 80', price='329.00', category=category('Tanks & Cylinders'))
+        for text in ('how much do tanks cost', 'tank price', 'steel tank prices', 'tank sizes',
+                     'aluminium tanks under 200', 'do you sell tank straps'):
+            with self.subTest(text=text):
+                answer = answer_of(ask(self.client, text))
+                self.assertEqual([row['id'] for row in answer['products']], [cylinder.pk])
+                self.assertNotIn('in the catalogue', answer['title'])
+
+    def test_oxygen_tank_price_keeps_the_not_oxygen_note(self):
+        cylinder = product('AL80', 'Aluminium 80', price='329.00', category=category('Tanks & Cylinders'))
+        answer = answer_of(ask(self.client, 'oxygen tank price'))
+        self.assertEqual([row['id'] for row in answer['products']], [cylinder.pk])
+        self.assertIn('not pure oxygen', answer['note'])
+
+    def test_no_cylinders_and_no_matching_accessory_gives_the_cylinder_answer(self):
         answer = answer_of(ask(self.client, 'do you sell tank straps'))
         self.assertEqual(answer['products'], [])
-        self.assertNotIn('scuba cylinders', json.dumps(answer))
-        self.assertIn('tank straps', answer['title'])
+        self.assertIn('scuba cylinders', answer['title'])
         self.assertTrue(answer['human'])
 
     def test_tank_words_in_a_compatibility_question_still_check_compatibility(self):
