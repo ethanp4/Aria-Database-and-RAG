@@ -1,0 +1,38 @@
+# Render Blueprint for the Django app (Neon and Azure OpenAI are hosted elsewhere). Guide: docs/deploy.md
+# `sync: false` values are typed into the Render dashboard, never committed.
+services:
+  - type: web
+    name: aria-web
+    runtime: docker
+    plan: free
+    region: frankfurt
+    branch: master
+    envVars:
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: DJANGO_ALLOWED_HOSTS
+        sync: false
+      - key: DJANGO_CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: ARIA_TRUSTED_PROXY_HOPS
+        value: "1"
+      - key: ARIA_ALLOW_FAKE_GATEWAY
+        value: "true"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: PRELOAD_EMBED_MODEL
+        value: "true"
+      - key: ARIA_EMBED_PROVIDER
+        value: fastembed
+      - key: ARIA_LLM_PROVIDER
+        value: azure
+      - key: ARIA_AZURE_OPENAI_ENDPOINT
+        sync: false
+      - key: ARIA_AZURE_OPENAI_API_KEY
+        sync: false
+      - key: ARIA_AZURE_OPENAI_DEPLOYMENT
+        value: aria-chat
+      - key: ARIA_LLM_DAILY_CALLS
+        value: "300"
