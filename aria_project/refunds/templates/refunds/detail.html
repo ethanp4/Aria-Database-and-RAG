@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static product_photos %}
 
 {% block title %}Refund {{ refund.reference }}{% endblock %}
 
@@ -23,7 +23,7 @@
             <ul class="checkout-lines">
                 {% for item in items %}
                 <li class="checkout-line">
-                    {% if item.order_item.product.image %}<img class="checkout-line__thumb" src="{% static item.order_item.product.image %}" alt="" width="80" height="80">{% else %}<div class="checkout-line__thumb" aria-hidden="true">No photo</div>{% endif %}
+                    <img class="checkout-line__thumb" src="{% static item.order_item.product|product_photo %}" alt="" width="80" height="80">
                     <div class="checkout-line__text">
                         <p class="checkout-line__name fw-semibold">{{ item.order_item.product.name }}</p>
                         <p class="checkout-line__meta">Qty {{ item.quantity }}</p>
