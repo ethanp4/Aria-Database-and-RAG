@@ -12,6 +12,7 @@ from django.utils import timezone
 from orders.pricing import current_prices
 
 from .models import Product
+from .photos import DEFAULT_PHOTO
 
 # order statuses that count as a sale for "Popular this week"
 SOLD_STATUSES = ('CONFIRMED', 'SHIPPED', 'DELIVERED')
@@ -28,7 +29,7 @@ def with_prices(products):
 
 
 # a real photo for a category none of whose products is photographed yet (never a text tile)
-DEFAULT_CATEGORY_PHOTO = 'img/photos/reef-hero.jpg'
+DEFAULT_CATEGORY_PHOTO = DEFAULT_PHOTO
 
 
 # {category_id: static image path} from the first active product with a photo in each category;

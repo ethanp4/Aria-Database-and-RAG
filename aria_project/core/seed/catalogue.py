@@ -10,18 +10,21 @@ northern summer, 'cold' in autumn/winter, None flat); both are used only by the 
 """
 from dataclasses import dataclass, field
 
-CATEGORIES = (
-    ('Masks & Snorkels', 'Masks, snorkels and sets for clear underwater vision.', 'img/photos/mask-snorkel.png'),
-    ('Fins & Boots', 'Open-heel and full-foot fins, dive boots and fin accessories.', 'img/photos/fins.png'),
-    ('Wetsuits & Exposure', 'Wetsuits, hoods and gloves for every water temperature.', 'img/photos/wetsuit.jpg'),
-    ('BCDs', 'Jacket, back-inflate, travel and wing buoyancy compensators.', ''),
-    ('Regulators & Air', 'First and second stages, alternates, gauges and hoses.', ''),
-    ('Dive Computers & Instruments', 'Dive computers, transmitters, compasses and gauges.',
-     'img/photos/dive-computer.png'),
-    ('Dive Lights', 'Primary, backup and video lights for night and cave diving.', 'img/photos/dive-light.jpg'),
-    ('Accessories & Safety', 'Surface marker buoys, reels, cutters, bags and spares.', ''),
+from products.photos import CATEGORY_PHOTOS
+
+# (name, description, shared photo); photos come from products/photos.py, which also gives gloves,
+# hoods and boots their own photo inside a shared category (generate.py uses photo_for)
+_CATEGORY_TEXT = (
+    ('Masks & Snorkels', 'Masks, snorkels and sets for clear underwater vision.'),
+    ('Fins & Boots', 'Open-heel and full-foot fins, dive boots and fin accessories.'),
+    ('Wetsuits & Exposure', 'Wetsuits, hoods and gloves for every water temperature.'),
+    ('BCDs', 'Jacket, back-inflate, travel and wing buoyancy compensators.'),
+    ('Regulators & Air', 'First and second stages, alternates, gauges and hoses.'),
+    ('Dive Computers & Instruments', 'Dive computers, transmitters, compasses and gauges.'),
+    ('Dive Lights', 'Primary, backup and video lights for night and cave diving.'),
+    ('Accessories & Safety', 'Surface marker buoys, reels, cutters, bags and spares.'),
 )
-PHOTO = {name: photo for name, _, photo in CATEGORIES}
+CATEGORIES = tuple((name, description, CATEGORY_PHOTOS[name]) for name, description in _CATEGORY_TEXT)
 
 WETSUIT_CHART = [
     {'size': 'S', 'height_cm': '164-172', 'weight_kg': '55-65', 'chest_cm': '86-91', 'waist_cm': '71-76'},
