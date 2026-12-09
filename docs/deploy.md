@@ -237,6 +237,8 @@ python manage.py refresh_analytics_rollups --rebuild
 # any release whose migrations add a rollup table (they forget the covered range: analytics 0002,
 # 0003): refresh right after migrate, or every tab reads raw orders until the nightly job
 python manage.py refresh_analytics_rollups
+# once, on a database seeded before the per-type product photos (dry run first: no --apply)
+python manage.py fill_product_images --apply
 ```
 
 - **Scheduled jobs** (Container Apps scheduled jobs, Render Cron Jobs or cron; all with the direct

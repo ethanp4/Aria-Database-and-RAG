@@ -15,7 +15,7 @@ real customer data with this command and never run it against a production datab
 |---|---|
 | Staff accounts | 350 (340 `staff` in fulfilment, customer service, finance, delivery + 10 `admin`); department and job title in `Profile` |
 | Customers | 60,000 (`user`), ~60% Canada / ~40% US, province/state spread by population; shipping and billing addresses |
-| Catalogue | 8 categories, ~150 SKUs with cost, photos, attributes and size charts. Sized lines follow the Ask Aria convention (`attributes.family` + `attributes.size`, one SKU per size) and carry compatibility facts (regulator `connection` DIN/yoke, `inflator_fitting`, `tank_mount`, wetsuit `thickness_mm`) |
+| Catalogue | 8 categories, ~150 SKUs with cost, photos (one per category plus gloves, hoods and boots; mapping in `products/photos.py`, `fill_product_images --apply` brings an older seed up to date), attributes and size charts. Sized lines follow the Ask Aria convention (`attributes.family` + `attributes.size`, one SKU per size) and carry compatibility facts (regulator `connection` DIN/yoke, `inflator_fitting`, `tank_mount`, wetsuit `thickness_mm`) |
 | Orders | ~120,000 over the 12 months ending today, summer peak and a Nov/Dec bump (Black Friday week), 1–4 lines each, ~18% guest checkouts |
 | Payments | ~97% captured; declines and timeouts leave the order `PAYMENT_FAILED` (never Confirmed); a few `OUT_OF_STOCK` races (voided) |
 | Shipping | carriers and tracking numbers; recent orders still `CONFIRMED` (awaiting shipment) or `SHIPPED` |
