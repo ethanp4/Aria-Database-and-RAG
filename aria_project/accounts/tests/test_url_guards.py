@@ -128,8 +128,9 @@ POLICY = {
     'analytics:team_workload': STAFF,
     # chatbot: guests, customers and staff may ask questions (CLAUDE.md roles)
     'chat:ask': PUBLIC,
-    # RAG chatbot stream: any signed-in role; sources are role-scoped inside the view
-    'chatbot:stream': API_LOGIN,
+    # RAG chatbot stream: any role; guests get the cited policy sections only (no model), and
+    # sources are role-scoped inside the view
+    'chatbot:stream': PUBLIC,
     # AI consent (Figma AI-09): anyone may agree or withdraw for their own session
     'chatbot:consent': PUBLIC,
     # Ask Aria shopping assistant: public read-only catalogue facts, rate limited; order status

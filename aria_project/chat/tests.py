@@ -275,10 +275,19 @@ class AskAriaCostModeTests(TestCase):
 
     def test_script_skips_the_consent_panel_when_no_model_is_called(self):
         source = (Path(settings.BASE_DIR) / 'static' / 'js' / 'ask-aria.js').read_text(encoding='utf-8')
-        self.assertIn("if (!state.consent && data.aiMode === 'on')", source)
+        self.assertIn("if (state.signedIn && !state.consent && data.aiMode === 'on')", source)
         self.assertIn("} else if (payload.paused) {", source)  # excerpts rendered, not an error
         self.assertIn("paused: 'AI answers are paused for today.'", source)
         # C-M4: once a reply says the cap is reached, the page stops offering consent for a model
         # the server won't call, and the consent line says so
-        self.assertIn("aiPaused();", source)
+        self.assertIn("if (state.signedIn) { aiPaused(); }", source)
         self.assertIn("data.aiMode = 'paused';", source)
+
+
+class WordmarkLinkTests(TestCase):
+    """The "aria" wordmark opens the hero landing page (it pointed at Browse, so nothing linked home)."""
+
+    def test_wordmark_goes_home(self):
+        from django.urls import reverse
+        page = self.client.get(reverse('products:browse')).content.decode()
+        self.assertIn(f'class="aria-wordmark" href="{reverse("core:home")}"', page)

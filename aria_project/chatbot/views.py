@@ -16,6 +16,10 @@ excerpts {excerpts:[{title, heading, path, text}]} (what the model would have be
 done {paused: true}. No consent is asked and the provider is never called. Refusals (invariant 6)
 and the no-orders message come first and are unchanged.
 
+Guests (not signed in) get only the cited-sections answer (sources, token NOTE_GUEST, excerpts,
+done {paused: true}) or a refusal: never the model, no consent, no order records, shared/ and
+customer/ documents only, limited per IP.
+
 Abuse and cost limits (checked before retrieval, so a refused request costs nothing): per account
 and per IP (core/ratelimit.py scope 'chat'), a daily per-account cap (ARIA_CHAT_DAILY_LIMIT) and
 one open stream per account (a cache lock held until the stream ends, ARIA_CHAT_STREAM_LOCK_SECONDS
@@ -58,6 +62,7 @@ REFUSAL = (
 )
 NOTE_PAUSED = 'AI answers are paused for today — here are the policy sections.'
 NOTE_OFF = 'AI answers are switched off on this site — here are the policy sections.'
+NOTE_GUEST = 'Here is what Aria’s policy says. Sign in for an answer written for your question.'
 NO_ORDERS = (
     "I can't find any orders on your account. If you checked out as a guest, use Find my order "
     "with your order number and email, or contact our support team and a staff member will help you."
@@ -254,21 +259,58 @@ def stream_chat(request):
     return response
 
 
-def _stream_chat(request, account):
-    if account is None:
-        return JsonResponse({'error': 'Authentication required.'}, status=401)
-
+def _question(request):
+    """(question, None) or (None, error response)."""
     try:
         payload = json.loads(request.body)
     except (UnicodeDecodeError, json.JSONDecodeError):
-        return JsonResponse({'error': 'Request body must be valid JSON.'}, status=400)
+        return None, JsonResponse({'error': 'Request body must be valid JSON.'}, status=400)
 
     question = payload.get('message') if isinstance(payload, dict) else None
     if not isinstance(question, str) or not question.strip():
-        return JsonResponse({'error': 'A message is required.'}, status=400)
+        return None, JsonResponse({'error': 'A message is required.'}, status=400)
     question = question.strip()
     if len(question) > MAX_QUESTION_LENGTH:
-        return JsonResponse({'error': 'Message is too long.'}, status=400)
+        return None, JsonResponse({'error': 'Message is too long.'}, status=400)
+    return question, None
+
+
+def _guest_chat(request):
+    """Guests (2026-12-09): the cited policy sections only. No model call, so no consent and no
+    share of the daily model cap; shared/ and customer/ documents only; no order records.
+    Limited per IP (scope 'chat', and the guest daily cap the assistant uses)."""
+    question, error = _question(request)
+    if error:
+        return error
+    if is_limited(request, 'chat') or is_limited(request, 'assistant_guest_daily'):
+        return _too_many(MSG_RATE_LIMITED)
+    try:
+        retrieval = retrieve(question, None)
+    except (ProviderUnavailable, DatabaseError) as exc:
+        logger.warning('guest chat retrieval failed: %s',
+                       type(exc).__name__ if isinstance(exc, DatabaseError) else exc)
+        return JsonResponse({'error': 'The assistant is unavailable. Please try again later.'}, status=503)
+    rate_limit_hit(request, 'chat')
+    if retrieval.sources:
+        stream = _stream_excerpts(NOTE_GUEST, retrieval.sources)
+    else:
+        stream = _stream_refusal(retrieval.suggestions)
+    response = StreamingHttpResponse(stream, content_type='text/event-stream')
+    response['Cache-Control'] = 'no-cache'
+    response['X-Accel-Buffering'] = 'no'
+    return response
+
+
+def _stream_chat(request, account):
+    if account is None and getattr(request, 'aria_session_expired', False):
+        # a back-office session that just timed out: tell the page, don't answer as a guest
+        return JsonResponse({'error': 'Your session has ended. Please sign in again.'}, status=401)
+    if account is None:
+        return _guest_chat(request)
+
+    question, error = _question(request)
+    if error:
+        return error
 
     identity = [('a', account.pk)]
     if is_limited(request, 'chat', identity):
