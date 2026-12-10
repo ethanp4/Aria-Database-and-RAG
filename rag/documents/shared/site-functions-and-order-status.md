@@ -11,6 +11,16 @@
 
 The cart does not reserve stock. Final price, shipping, tax, and availability are confirmed during checkout. Do not claim a site capability (such as order editing or self-service cancellation) unless it is visible in the current site interface.
 
+## What Aria does not offer
+
+Aria sells new dive and watersports gear online. It does not offer:
+
+- **Gear rental:** Aria does not rent wetsuits, BCDs, regulators, tanks or any other gear.
+- **Used gear and trade-ins:** Aria does not buy used gear, take trade-ins or sell second-hand items.
+- **Dive trips and courses:** Aria does not book dive trips, charters, travel or dive courses.
+
+For any of these, a local dive centre is the place to ask; Aria's staff can answer questions about the gear Aria sells.
+
 ## Order statuses in the system
 
 - `PENDING_PAYMENT` (shown to customers as **Processing**): checkout has started; payment is not confirmed.

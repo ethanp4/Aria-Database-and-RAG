@@ -89,3 +89,41 @@ class NormaliseTests(SimpleTestCase):
     def test_search_terms_skip_stop_words(self):
         self.assertEqual(Vocabulary.search_terms('where is the order ar-000012 7 mm wetsuit'),
                          ['7', 'mm', 'order', 'wetsuit'])
+
+
+RELATED_TEXT = DOC_TEXT + """
+Care for your wetsuit. Contact our staff. A defective or damaged item. Service your regulator once a year.
+Payment methods. Neoprene keeps you warm.
+"""
+
+
+def related_vocab():
+    return Vocabulary.from_texts([RELATED_TEXT])
+
+
+class RelatedTermTests(SimpleTestCase):
+    """Everyday wording mapped onto the documents' words (rag/eval/related-terms.yaml, 2026-12-08)."""
+
+    def test_related_terms(self):
+        for question, expected in (
+                ('how do I get my cash back', 'how do i get my refund'),
+                ('can I pay with paypal', 'can i pay with payment methods'),
+                ('the box showed up all smashed', 'the box showed up all damaged'),
+                ('my regulator stopped working', 'my regulator defective warranty'),
+                ('can I speak to a real person', 'can i speak to a contact staff'),
+                ('when does my reg need a tune up', 'when does my regulator need a service')):
+            with self.subTest(question=question):
+                self.assertEqual(normalise(question, related_vocab()), expected)
+
+    def test_bc_is_a_province_after_a_place_word_and_a_bcd_otherwise(self):
+        self.assertEqual(normalise('is there sales tax in BC', related_vocab()), 'is there sales tax in bc')
+        self.assertEqual(normalise('my BC leaks', related_vocab()), 'my bcd leaks')
+
+    def test_an_expansion_is_not_repeated_on_the_second_pass(self):
+        self.assertEqual(normalise('how do I look after my neoprene', related_vocab()),
+                         'how do i care for my neoprene wetsuit')
+
+    def test_common_words_are_not_corrected_into_document_words(self):
+        for word in ('stuck', 'stuff', 'cash', 'till', 'worth', 'spot', 'apple'):
+            with self.subTest(word=word):
+                self.assertFalse(related_vocab().correctable(word))

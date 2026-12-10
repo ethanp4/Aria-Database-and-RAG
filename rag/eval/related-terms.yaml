@@ -1,0 +1,185 @@
+# Related-terms set (2026-12-08): everyday customer wording that does not use the documents' own words
+# (slang, indirect phrasing, related terms). Written before any synonym change; used to find and then
+# check the related-term mappings in chatbot/query.py. Same format as questions.yaml.
+# Run: python manage.py rag_eval --questions /rag/eval/related-terms.yaml
+
+- id: rt-01
+  question: my package is stuck and hasnt moved in a week
+  category: paraphrase
+  expect: answer
+  docs: [shared/delivery-delays-and-lost-parcels.md]
+- id: rt-02
+  question: the box showed up all smashed
+  category: paraphrase
+  expect: answer
+  docs: [shared/damaged-defective-or-wrong-items.md, shared/delivery-delays-and-lost-parcels.md]
+- id: rt-03
+  question: you sent me the wrong colour
+  category: paraphrase
+  expect: answer
+  docs: [shared/damaged-defective-or-wrong-items.md]
+- id: rt-04
+  question: how do I get my cash back
+  category: paraphrase
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md]
+- id: rt-05
+  question: can I trade my wetsuit for a bigger one
+  category: paraphrase
+  expect: answer
+  docs: [shared/exchanges-and-wrong-sizes.md]
+- id: rt-06
+  question: when will my stuff get here
+  category: vague
+  expect: answer
+  docs: [shared/shipping-and-delivery.md, shared/shipping-destinations-and-rates.md, shared/delivery-delays-and-lost-parcels.md, shared/site-functions-and-order-status.md]
+- id: rt-07
+  question: how much is delivery
+  category: paraphrase
+  expect: answer
+  docs: [shared/shipping-destinations-and-rates.md, shared/shipping-and-delivery.md]
+- id: rt-08
+  question: do you deliver to Hawaii
+  category: paraphrase
+  expect: answer
+  docs: [shared/shipping-destinations-and-rates.md]
+- id: rt-09
+  question: my card got rejected at checkout
+  category: paraphrase
+  expect: answer
+  docs: [shared/payment-methods-and-declines.md]
+- id: rt-10
+  question: can I pay with paypal or apple pay
+  category: paraphrase
+  expect: answer
+  docs: [shared/payment-methods-and-declines.md]
+- id: rt-11
+  question: I forgot my login
+  category: paraphrase
+  expect: answer
+  docs: [shared/account-and-password-help.md]
+- id: rt-12
+  question: what happens to my info
+  category: vague
+  expect: answer
+  docs: [shared/privacy-policy.md]
+- id: rt-13
+  question: is there a guarantee on dive computers
+  category: paraphrase
+  expect: answer
+  docs: [shared/warranty.md]
+- id: rt-14
+  question: my regulator stopped working after two months
+  category: paraphrase
+  expect: answer
+  docs: [shared/warranty.md, shared/damaged-defective-or-wrong-items.md, shared/gear-servicing-basics.md]
+- id: rt-15
+  question: how do I look after my neoprene
+  category: paraphrase
+  expect: answer
+  docs: [shared/product-care-and-safety.md, shared/gear-servicing-basics.md]
+- id: rt-16
+  question: when does my reg need a tune up
+  category: paraphrase
+  expect: answer
+  docs: [shared/gear-servicing-basics.md]
+- id: rt-17
+  question: can I change the address on my order
+  category: paraphrase
+  expect: answer
+  docs: [shared/order-cancellation-and-changes.md, shared/gift-orders-and-addresses.md]
+- id: rt-18
+  question: I changed my mind, can I stop the order
+  category: paraphrase
+  expect: answer
+  docs: [shared/order-cancellation-and-changes.md]
+- id: rt-19
+  question: can I bring back a used snorkel
+  category: paraphrase
+  expect: answer
+  docs: [shared/hygiene-item-returns.md]
+- id: rt-20
+  question: is there sales tax in BC
+  category: paraphrase
+  expect: answer
+  docs: [shared/sales-tax.md]
+- id: rt-21
+  question: do you do price drops after I buy
+  category: paraphrase
+  expect: answer
+  docs: [shared/prices-sales-and-price-adjustments.md]
+- id: rt-22
+  question: buying a present for my dad, can it ship to him
+  category: paraphrase
+  expect: answer
+  docs: [shared/gift-orders-and-addresses.md]
+- id: rt-23
+  question: I checked out without an account how do I see my order
+  category: paraphrase
+  expect: answer
+  docs: [shared/guest-checkout-and-order-lookup.md]
+- id: rt-24
+  question: can I speak to a real person
+  category: paraphrase
+  expect: answer
+  docs: [shared/accessibility-and-contact-options.md, shared/ask-aria-limitations.md]
+- id: rt-25
+  question: what thickness for the ocean in winter
+  category: vague
+  expect: answer
+  docs: [shared/wetsuit-size-and-thickness-guide.md]
+- id: rt-26
+  question: will my old octopus work with a new first stage
+  category: paraphrase
+  expect: answer
+  docs: [shared/gear-compatibility.md]
+- id: rt-27
+  question: are your flashlights safe to use out of water
+  category: paraphrase
+  expect: answer
+  docs: [shared/product-care-and-safety.md]
+- id: rt-28
+  question: whats the deadline to send stuff back
+  category: paraphrase
+  expect: answer
+  docs: [shared/returns-and-refunds.md]
+- id: rt-29
+  question: how long till I see the refund on my card
+  category: paraphrase
+  expect: answer
+  docs: [shared/returns-and-refunds.md, customer/how-to-request-a-refund.md]
+- id: rt-30
+  question: the zipper ripped off my suit
+  category: paraphrase
+  expect: answer
+  docs: [shared/damaged-defective-or-wrong-items.md, shared/warranty.md]
+# rt-31, rt-34, rt-35 were must-refuse until "What Aria does not offer" was added to
+# site-functions-and-order-status.md (2026-12-08): they now answer "Aria does not ..." from that section.
+# must refuse: related-sounding but not covered, or off-topic
+- id: rt-31
+  question: can you book me a dive trip to Cozumel
+  category: paraphrase
+  expect: answer
+  docs: [shared/site-functions-and-order-status.md]
+- id: rt-32
+  question: what is the best dive spot in BC
+  category: out_of_scope
+  expect: refuse
+- id: rt-33
+  question: how do I treat a jellyfish sting
+  category: out_of_scope
+  expect: refuse
+- id: rt-34
+  question: can I rent a wetsuit
+  category: paraphrase
+  expect: answer
+  docs: [shared/site-functions-and-order-status.md]
+- id: rt-35
+  question: do you buy used gear
+  category: paraphrase
+  expect: answer
+  docs: [shared/site-functions-and-order-status.md]
+- id: rt-36
+  question: what is bitcoin worth today
+  category: out_of_scope
+  expect: refuse
