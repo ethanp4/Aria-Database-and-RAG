@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static product_photos %}
 
 {% block title %}Checkout{% endblock %}
 
@@ -153,7 +153,7 @@
                 <ul class="checkout-lines">
                     {% for line in lines %}
                     <li class="checkout-line">
-                        {% if line.product.image %}<img class="checkout-line__thumb" src="{% static line.product.image %}" alt="" width="80" height="80">{% else %}<div class="checkout-line__thumb" aria-hidden="true">No photo</div>{% endif %}
+                        <img class="checkout-line__thumb" src="{% static line.product|product_photo %}" alt="" width="80" height="80">
                         <div class="checkout-line__text">
                             <p class="checkout-line__name">{{ line.product.name }}</p>
                             <p class="checkout-line__meta">Qty {{ line.quantity }} · ${{ line.line_total }}</p>

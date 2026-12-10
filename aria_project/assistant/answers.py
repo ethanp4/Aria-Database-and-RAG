@@ -30,6 +30,7 @@ from django.urls import reverse
 
 from accounts.models import ROLE_CUSTOMER
 from chatbot import order_records
+from products.models import Category
 
 from . import catalogue
 from .catalogue import fmt, size_name
@@ -145,6 +146,111 @@ def _out_of_scope(signed_in, other_sites=True):
                  cards=[_card('Aria gear, sizing & orders', *lines)],
                  choices=[{'label': 'Which BCDs are in stock?', 'question': 'Which BCDs are in stock?'}],
                  note="I don't compare prices or reviews on other websites." if other_sites else '')
+
+
+def _overview(signed_in):
+    """"What do you sell?" / "what can you help with?" / "hi": the live category list and what Ask
+    Aria can check. Customer-safe: category names only (categories with an active product), no
+    stock counts, costs or anything staff-only. No model, so nothing is guessed."""
+    names = list(Category.objects.filter(product__is_active=True).distinct()
+                 .order_by('position', 'name').values_list('name', flat=True))
+    if names:
+        sells = _card('Shop by category', *names)
+        spoken = 'Aria sells dive and watersports gear: ' + ', '.join(names[:6]).lower() + '.'
+    else:
+        sells = _card('Shop by category', 'The catalogue has no products on sale right now.')
+        spoken = 'The catalogue has no products on sale right now.'
+    helps = _card('What I can help with',
+                  'Sizing: wetsuits, BCDs and fins from your height, weight or shoe size',
+                  'Which gear is in stock, and its price',
+                  'Whether gear works together: regulators, tanks, BCDs and hoses',
+                  'Wetsuit thickness for a water temperature',
+                  'Where your order is' if signed_in else 'Your orders and store policies, once you sign in',
+                  'Store policies: returns, shipping, warranty' if signed_in else '')
+    choices = [{'label': 'Which wetsuit fits 178 cm, 75 kg?', 'question': 'Which wetsuit fits 178 cm, 75 kg?'},
+               {'label': 'Which BCDs are in stock?', 'question': 'Which BCDs are in stock?'},
+               {'label': 'Do you sell dive computers?', 'question': 'Do you sell dive computers?'}]
+    if signed_in:
+        choices.append({'label': 'What is your return policy?', 'question': 'What is your return policy?'})
+    return _base('answer', eyebrow='Ask Aria · About this shop', title='What Aria sells',
+                 subtitle='Dive and watersports gear', spoken=spoken,
+                 announce=spoken + ' Category list, what I can help with, and a Browse dive gear link.',
+                 cards=[sells, helps], choices=choices, sources=[CATALOGUE_SOURCE],
+                 primary={'label': 'Browse dive gear', 'url': reverse('products:browse')})
+
+
+SIZE_NAME_TYPES = ('wetsuit', 'bcd', 'fins')
+
+
+def _size_name_answer(code, types):
+    """"What size is a medium?": what that size covers on the catalogue's own size charts (one chart
+    per gear type, named after the product family it comes from). No chart has it -> say so."""
+    label = catalogue.size_name(code)
+    cards = []
+    for kind in [t for t in (types or SIZE_NAME_TYPES) if t in catalogue.TYPE_LABELS]:
+        for item in catalogue.find_products([kind]):
+            row = catalogue.chart_row(item.size_chart, code)
+            summary = catalogue.row_summary(row) if row else ''
+            if summary:
+                family = item.name.split(' — ')[0]
+                cards.append(_card(f'{catalogue.TYPE_LABELS[kind][:1].upper()}{catalogue.TYPE_LABELS[kind][1:]}',
+                                   f'{label} ({code}): {summary}', f'From the {family} size chart', tone='source'))
+                break
+    if not cards:
+        return _base('answer', eyebrow='Ask Aria · Size guide', title=f'No {label} on our size charts',
+                     subtitle='Checked the Aria size charts', spoken=f'None of our size charts has a {label.lower()}.',
+                     announce=f'Answer ready. No size chart lists {label}.',
+                     cards=[_card('Not on a chart', f'None of the size charts in the catalogue lists {label} ({code}).',
+                                  'Tell me your height and weight and I’ll find your size.')],
+                     choices=[{'label': 'Which wetsuit fits 178 cm, 75 kg?',
+                               'question': 'Which wetsuit fits 178 cm, 75 kg?'}],
+                     sources=[SIZE_SOURCE])
+    first = cards[0]
+    spoken = (f"{label} on our {first['heading'].lower()} chart: {first['lines'][0].split(': ', 1)[1]}. "
+              + ('Other gear is below.' if len(cards) > 1 else ''))
+    return _base('answer', eyebrow='Ask Aria · Size guide', title=f'What {label} ({code}) means',
+                 subtitle='From the size charts in the Aria catalogue', spoken=spoken,
+                 announce=f'Answer ready. {label} on {len(cards)} size charts. ' + SIZING_NOTE,
+                 cards=cards,
+                 choices=[{'label': 'Find my size from my height and weight',
+                           'question': 'Which wetsuit fits 178 cm, 75 kg?'}],
+                 sources=[SIZE_SOURCE],
+                 note='Sizes differ between brands and gear types: each product page has its own chart. '
+                      + SIZING_NOTE)
+
+
+def _category_link(types):
+    """Browse link filtered to the category most of these products sit in (None if they have none)."""
+    counts = {}
+    for item in catalogue.find_products(types):
+        if item.category_id:
+            counts[item.category_id] = counts.get(item.category_id, 0) + 1
+    if not counts:
+        return None
+    return f"{reverse('products:browse')}?category={max(counts, key=counts.get)}"
+
+
+def _explain_answer(question, types, product, can_shop):
+    """"What is a BCD?" / "tell me about your dive lights": what the gear is and why it is used, then
+    the live catalogue list and a link to its category."""
+    listed = _list_answer(question, types, product, can_shop)
+    kind = types[0]
+    description = catalogue.TYPE_DESCRIPTIONS.get(kind)
+    if not description:
+        return listed
+    label = catalogue.TYPE_LABELS[kind]
+    link = _category_link([kind])
+    return {**listed,
+            'eyebrow': 'Ask Aria · About this gear', 'title': f'About {label}',
+            'subtitle': 'What it is and why divers use it, then what Aria has',
+            'spoken': description[0],
+            'announce': f'Answer ready. What {label} are, then {len(listed["products"])} listed. '
+                        'Browse link available.',
+            'cards': [_card(f'What {label} are', *description, tone='source')] + listed['cards'],
+            'primary': {'label': f'Browse {label}', 'url': link} if link else listed['primary'],
+            'sources': ['Aria gear descriptions'] + listed['sources'],
+            # the description is fixed text: the model never rewords it
+            'refine': False}
 
 
 def _orders(text, account):
@@ -475,9 +581,14 @@ def compose(text, *, account=None, product=None, can_shop=True):
     if order_records.is_order_question(text) and not (sizing and not order_records.is_status_question(text)):
         if account is None:
             return _sign_in_for_orders()
-        if account.account_type == ROLE_CUSTOMER and order_records.is_status_question(text):
+        # "cancel order AR-000001 for me" / "refund my last order now": explain how (policy chatbot,
+        # which also gets the customer's own order records), never just list the orders
+        if (account.account_type == ROLE_CUSTOMER and order_records.is_status_question(text)
+                and not question.action):
             return _orders(text, account)
         return _base('policy')
+    if question.overview:
+        return _overview(signed_in)
     if question.policy:
         # "can I return a wetsuit?" is a returns question, not a wetsuit listing (E2E A1)
         return _base('policy') if signed_in else _out_of_scope(False, other_sites=False)
@@ -494,6 +605,12 @@ def compose(text, *, account=None, product=None, can_shop=True):
         accessories = catalogue.find_by_name(question.accessory)
         if accessories:
             return _list_answer(question, [], None, can_shop, items=accessories, label=question.accessory)
+    if question.size_label:
+        # "what size is a medium?" used to fall to "Which gear?"/out of scope/policy refusal (2026-12-08)
+        return _size_name_answer(question.size_label, question.types)
+    if (types and 'explain' in question.wants
+            and not question.wants & {'size', 'stock', 'price', 'compat', 'thickness'}):
+        return _explain_answer(question, types, product, can_shop)
     catalogue_question = bool(types) and bool(question.wants)
     if not catalogue_question and (question.measurements or question.water_temp_c is not None):
         catalogue_question = True

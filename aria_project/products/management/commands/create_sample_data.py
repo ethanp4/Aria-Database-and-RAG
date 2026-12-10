@@ -12,6 +12,7 @@ from accounts.models import Account, Profile
 from orders.models import Carrier
 from products.categories import storefront_defaults
 from products.models import Category, Product
+from products.photos import photo_for
 
 
 CATEGORIES = {
@@ -91,15 +92,6 @@ PRODUCT_VARIANTS = (
 
 CARRIERS = ('Canada Post', 'Purolator', 'UPS', 'FedEx')
 
-# product photos (static paths, downloaded from the Figma file) by SKU prefix
-PHOTOS = (
-    (('MASK-', 'SNORK-', 'GEN-MASK-', 'GEN-SNORK-'), 'img/photos/mask-snorkel.png'),
-    (('FIN-', 'GEN-FIN-'), 'img/photos/fins.png'),
-    (('COMP-001', 'COMP-002', 'COMP-003', 'GEN-COMP-', 'GEN-AICOMP-'), 'img/photos/dive-computer.png'),
-    (('SUIT-', 'GEN-WET-', 'WET7-', 'WET5-'), 'img/photos/wetsuit.jpg'),
-    (('LIGHT-', 'GEN-LIGHT-'), 'img/photos/dive-light.jpg'),
-)
-
 FIN_SIZES = [
     {'size': 'S', 'eu': '36-38', 'us': '4-6'},
     {'size': 'M', 'eu': '39-41', 'us': '6.5-8.5'},
@@ -170,16 +162,10 @@ def sized_products():
     return rows
 
 
-def photo_for(sku):
-    for prefixes, image in PHOTOS:
-        if sku.startswith(prefixes):
-            return image
-    return ''
-
-
-# catalogue extras for the storefront: photo, size chart, a few attributes
+# catalogue extras for the storefront: size chart and a few attributes (the photo is set from
+# products/photos.py once the category, name and attributes are known)
 def catalogue_extras(sku):
-    extras = {'image': photo_for(sku)}
+    extras = {}
     if sku.startswith(('FIN-', 'GEN-FIN-')):
         extras['size_chart'] = FIN_SIZES
         extras['attributes'] = {'fitting': 'open heel', 'blade': 'paddle'}
@@ -315,6 +301,7 @@ class Command(BaseCommand):
         created_products = 0
         for sku, name, category_name, description, price, stock, sized in product_data:
             extras = {**catalogue_extras(sku), **sized}
+            extras['image'] = photo_for(category_name, name, extras.get('attributes'))
             product, was_created = Product.objects.get_or_create(
                 sku=sku,
                 defaults={

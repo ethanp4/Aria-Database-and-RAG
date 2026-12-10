@@ -1,9 +1,9 @@
-{% load static %}{# order lines on the refund screens: product photo (or a neutral tile), name, qty. show_chosen: the quantity being returned #}
+{% load static product_photos %}{# order lines on the refund screens: product photo (own, else mapped by type), name, qty. show_chosen: the quantity being returned #}
 <ul class="checkout-lines">
     {% for line in lines %}
     {% with item=line.item %}
     <li class="checkout-line">
-        {% if item.product.image %}<img class="checkout-line__thumb" src="{% static item.product.image %}" alt="" width="80" height="80">{% else %}<div class="checkout-line__thumb" aria-hidden="true">No photo</div>{% endif %}
+        <img class="checkout-line__thumb" src="{% static item.product|product_photo %}" alt="" width="80" height="80">
         <div class="checkout-line__text">
             <p class="checkout-line__name fw-semibold">{{ item.product.name }}</p>
             {% if show_chosen %}

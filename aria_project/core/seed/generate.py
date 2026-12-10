@@ -39,6 +39,7 @@ from orders.pricing import current_prices, quote
 from payments.models import Payment
 from products.categories import storefront_defaults
 from products.models import Category, InventoryMovement, PriceChange, Product, Promotion
+from products.photos import photo_for
 from refunds.models import DuplicateRefundFlag, Refund, RefundEvent, RefundItem
 from refunds.services import RETURN_WINDOW_DAYS
 
@@ -184,7 +185,7 @@ class Seeder(RefundsMixin):
                 product_id=next_pk + i, sku=d.sku, name=d.name, description=d.description,
                 category_id=cats[d.category].pk, unit_price=price,
                 cost=_money(price * Decimal(str(round(rng.uniform(0.45, 0.62), 3)))),
-                currency='CAD', stock_quantity=target, image=catalogue.PHOTO[d.category],
+                currency='CAD', stock_quantity=target, image=photo_for(d.category, d.name, d.attributes),
                 size_chart=d.size_chart, attributes=d.attributes, reorder_level=reorder,
                 is_active=i not in self.discontinued_at, created_at=created, updated_at=created,
             )

@@ -755,3 +755,117 @@ class CostGuardrailTests(AssistantTestCase):
         self.assertFalse(parsed[0][1]['answer']['refine'])
         self.assertEqual(parsed[0][1]['answer']['title'], 'Medium-Tall is the chart match')
         get_provider.assert_not_called()
+
+
+class OverviewTests(AssistantTestCase):
+    """"What do you sell?" used to get "Aria can only check this shop" (guests) or a policy-chatbot
+    refusal (signed in). It now lists the live categories and what Ask Aria can check."""
+
+    def setUp(self):
+        super().setUp()
+        product('MASK-1', 'Clear view mask', category=category('Masks & Snorkels'))
+        product('OLD-1', 'Retired gadget', is_active=False, category=category('Discontinued'))
+
+    def test_guest_and_customer_get_the_overview(self):
+        for signed_in in (False, True):
+            with self.subTest(signed_in=signed_in):
+                if signed_in:
+                    login(self.client, account('overview-cust'))
+                answer = answer_of(ask(self.client, 'what do you sell?'))
+                self.assertEqual(answer['kind'], 'answer')
+                self.assertEqual(answer['title'], 'What Aria sells')
+                lines = answer['cards'][0]['lines']
+                self.assertIn('Masks & Snorkels', lines)
+                self.assertIn('Buoyancy & Exposure', lines)
+                self.assertFalse(answer['refine'])
+                self.assertEqual(answer['primary']['url'], reverse('products:browse'))
+
+    def test_overview_is_customer_safe(self):
+        answer = answer_of(ask(self.client, 'what can you help with?'))
+        text = json.dumps(answer)
+        self.assertNotIn('Discontinued', text)  # a category with no active product is not listed
+        self.assertNotIn('Retired gadget', text)
+        self.assertNotRegex(text, r'\b(?:stock_quantity|reorder|cost)\b')
+        self.assertEqual(answer['products'], [])
+
+    def test_greeting_gets_the_overview(self):
+        self.assertEqual(answer_of(ask(self.client, 'hi'))['title'], 'What Aria sells')
+
+    def test_off_topic_still_refuses_or_hands_off(self):
+        self.assertEqual(answer_of(ask(self.client, "what's the capital of France?"))['kind'], 'out_of_scope')
+        login(self.client, account('overview-cust2'))
+        # signed in: goes to the policy chatbot, which refuses without a source (invariant 6)
+        self.assertEqual(answer_of(ask(self.client, "what's the capital of France?"))['kind'], 'policy')
+        self.assertEqual(answer_of(ask(self.client, 'what do you sell on amazon?'))['kind'], 'out_of_scope')
+
+
+class CareDamageAndOrderActionRoutingTests(AssistantTestCase):
+    def setUp(self):
+        super().setUp()
+        self.customer = account('route-cust')
+        login(self.client, self.customer)
+
+    def test_damage_and_care_questions_go_to_the_policy_chatbot(self):
+        for text in ('my mask arrived cracked', 'how often should I service my regulator?',
+                     'how do I rinse my wetsuit?'):
+            with self.subTest(text=text):
+                self.assertEqual(answer_of(ask(self.client, text))['kind'], 'policy')
+
+    def test_order_action_requests_are_explained_not_listed(self):
+        for text in ('cancel order AR-000001 for me', 'refund my last order now'):
+            with self.subTest(text=text):
+                self.assertEqual(answer_of(ask(self.client, text))['kind'], 'policy')
+
+    def test_plain_status_question_still_lists_orders(self):
+        self.assertEqual(answer_of(ask(self.client, 'where is my order?'))['kind'], 'orders')
+
+
+class SizeNameAnswerTests(AssistantTestCase):
+    """"What size is a medium?" could not be answered (no gear named): it now reads the size charts."""
+
+    def test_size_name_reads_every_chart_that_has_it(self):
+        answer = answer_of(ask(self.client, 'what size is a medium?'))
+        self.assertEqual(answer['kind'], 'answer')
+        self.assertEqual(answer['title'], 'What Medium (M) means')
+        lines = ' '.join(line for card in answer['cards'] for line in card['lines'])
+        self.assertIn('Height 170–178 cm', lines)   # wetsuit chart row M
+        self.assertIn('Chest 96–106 cm', lines)     # BCD chart row M
+        self.assertIn('its own chart', answer['note'])
+
+    def test_named_gear_limits_the_charts(self):
+        answer = answer_of(ask(self.client, 'what size is a medium wetsuit?'))
+        self.assertEqual([card['heading'] for card in answer['cards']], ['Wetsuits'])
+
+    def test_a_size_no_chart_has_says_so(self):
+        answer = answer_of(ask(self.client, 'what does XXL mean'))
+        self.assertEqual(answer['title'], 'No Double extra large on our size charts')
+        self.assertEqual(answer['products'], [])
+
+
+class ExplainAnswerTests(AssistantTestCase):
+    """"What is a BCD?" gives what the gear is and why it is used, then the products and a category link."""
+
+    def test_what_is_a_bcd(self):
+        answer = answer_of(ask(self.client, 'what is a BCD?'))
+        self.assertEqual(answer['title'], 'About BCDs')
+        self.assertEqual(answer['cards'][0]['heading'], 'What BCDs are')
+        self.assertIn('buoyancy', answer['cards'][0]['lines'][0])
+        self.assertTrue(answer['products'])
+        self.assertEqual(answer['primary']['label'], 'Browse BCDs')
+        self.assertTrue(answer['primary']['url'].startswith(reverse('products:browse') + '?category='))
+        self.assertFalse(answer['refine'])
+        self.assertEqual(self.client.get(answer['primary']['url']).status_code, 200)
+
+    def test_flashlights(self):
+        product('LIGHT-1', 'Beam 1000 dive light', category=category('Dive Lights'))
+        answer = answer_of(ask(self.client, 'tell me about the flashlights you sell'))
+        self.assertEqual(answer['title'], 'About dive lights')
+        self.assertIn('night dives', ' '.join(answer['cards'][0]['lines']))
+        self.assertEqual([p['name'] for p in answer['products']], ['Beam 1000 dive light'])
+
+    def test_every_type_has_a_description(self):
+        from assistant import catalogue
+        self.assertEqual(set(catalogue.TYPE_DESCRIPTIONS), set(catalogue.TYPE_LABELS))
+
+    def test_price_questions_stay_price_lists(self):
+        self.assertEqual(answer_of(ask(self.client, "what's the price of BCDs"))['title'], 'Current prices: BCDs')

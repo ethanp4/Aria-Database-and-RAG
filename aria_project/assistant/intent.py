@@ -21,6 +21,13 @@ parse(text) -> Question:
                   water temperature make it a sizing question
     limit         a topic Aria can't check (Figma feature card 2104:26), or None:
                   'certification' | 'medical' | 'dive_plan' | 'service_history' | 'other_sites'
+    overview      a broad question about the shop or the assistant itself ("what do you sell?",
+                  "what can you help with?", "hi"), naming no gear, measurement, policy topic or
+                  limit: answered with the live category list and what Ask Aria can check
+    size_label    a size code the shopper asks the meaning of ("what size is a medium?" -> 'M'), or None
+    action        the question asks for a service action (cancel, refund, exchange, return, damaged
+                  item): an order question with one goes to the policy chatbot, which explains how
+                  and that a person does it, instead of only listing the orders
 """
 import re
 from dataclasses import dataclass, field
@@ -37,7 +44,7 @@ TYPES = {
     'boots': r'\bboots?\b|\bbooties\b',
     'gloves': r'\bgloves?\b',
     'hood': r'\bhoods?\b',
-    'light': r'\btorch(?:es)?\b|\blights?\b',
+    'light': r'\btorch(?:es)?\b|\b(?:flash ?)?lights?\b',
     'gauge': r'\bgauges?\b|\bspg\b',
     'compass': r'\bcompass(?:es)?\b',
     'smb': r'\bsmbs?\b|marker buoys?|\bdsmb\b',
@@ -80,17 +87,73 @@ _WANTS = {
                          r'|\bfits? (?:on |onto |to )?(?:my|a|an|the) (?:tank|cylinder|valve|bcd|reg\w*)', re.I),
     'thickness': re.compile(r'\b(?:thick|thickness|how warm|warm enough|cold water|warm water|what mm|which mm)\b',
                             re.I),
+    # "what is a BCD?", "what does a regulator do", "why do I need a dive computer", "tell me about your lights"
+    'explain': re.compile(r"\bwhat(?: is|'s|’s| are) (?!(?:the )?(?:price|cost|size)s?\b)"
+                          r"|\bwhat (?:does|do) (?:an? |the |your )?[\w ]{1,30}? do\b"
+                          r'|\bwhy (?:do|would|should|does|is|are) (?:i|you|we|a diver|divers?|someone|people|it|they)'
+                          r'\b.{0,20}\b(?:need|use|want|wear|carry|bring|useful|important)\w*'
+                          r'|\bused for\b|\bwhat\b.{0,30}\bfor\W*$|\btell me (?:more )?about\b|\bexplain\b'
+                          r'|\bwhy (?:use|wear|carry|get|buy)\b|\bdescribe\b', re.I),
 }
+
+# a size name the shopper asks about ("what size is a medium?", "how big is an XL", "what does MT mean"):
+# checked in this order, so "medium-tall" wins over "medium" and "extra large" over "large"
+SIZE_WORDS = (('XXL', r'xxl|2xl|double extra[- ]large'), ('XL', r'xl|extra[- ]large'),
+              ('XS', r'xs|extra[- ]small'), ('MT', r'mt|medium[- ]tall'), ('LT', r'lt|large[- ]tall'),
+              ('M', r'medium|med'), ('L', r'large'), ('S', r'small'))
+_SIZE_ALT = '|'.join(pattern for _, pattern in SIZE_WORDS)
+_SIZE_ASK = re.compile(
+    r'\bwhat (?:size|measurements?|height|chest) (?:is|are|does|fits) (?:an? |the )?(?:size )?(?P<a>' + _SIZE_ALT + r')\b'
+    r'|\bhow (?:big|large|small|tall|long) (?:is|are) (?:an? |the )?(?:size )?(?P<b>' + _SIZE_ALT + r')\b'
+    r"|\bwhat(?: is|'s|’s| does) (?:an? |the )?(?:size )?(?P<c>" + _SIZE_ALT + r')\b'
+    r'|\b(?:size )?(?P<d>' + _SIZE_ALT + r')(?: size)? (?:means?|fits?|covers?|equals?)\b', re.I)
+_SIZE_CODES = [(code, re.compile(r'^(?:' + pattern + r')$', re.I)) for code, pattern in SIZE_WORDS]
+
+
+def size_label(text):
+    """'M' for "what size is a medium?", None when no size name is asked about."""
+    match = _SIZE_ASK.search(text or '')
+    if not match:
+        return None
+    word = next(group for group in match.groups() if group)
+    return next(code for code, pattern in _SIZE_CODES if pattern.match(word))
 
 # store-policy and service words: these questions belong to the policy documents, not the catalogue
 _POLICY = re.compile(
     r'\b(?:return(?:s|ed|ing)?|refund\w*|exchang\w*|warrant\w*|guarantee\w*|ship(?:s|ped|ping)?'
     r'|deliver\w*|postage|cancel\w*|tax(?:es)?|gst|hst|pst|privacy|personal (?:data|information)'
-    r'|accounts?|passwords?|order status|tracking|money back|send (?:it |them )?back)\b', re.I)
+    r'|accounts?|passwords?|order status|tracking|money back|send (?:it |them )?back'
+    # damaged items and gear care / servicing: the policy and care guides answer these, not a product
+    # listing ("my mask arrived cracked" listed masks; "how often should I service my regulator?" listed regulators)
+    r'|damaged|defective|faulty|broken|crack(?:ed|s)?|torn|ripped|leak(?:s|ing|y)?'
+    # 2026-12-09: "my regulator stopped working" listed regulators; renting / used gear listed wetsuits
+    r"|(?:stopped|quit|not|isn'?t|doesn'?t|won'?t|never) work(?:s|ing)?|rent(?:al|als|ing|ed)?|hire"
+    r'|(?:buy|sell)(?:ing)? (?:back )?(?:used|second[- ]hand|old)|second[- ]hand|trade[- ]?ins?'
+    r'|servic(?:e|ed|ing)|maintenance|maintain\w*|rins\w*|clean(?:ing|ed)?|care for|look after|storing|storage|store (?:my|your|it|them))\b',
+    re.I)
+
+# broad questions about the shop or the assistant (no gear named): "what do you sell?" used to get
+# "Aria can only check this shop" (guests) or a policy-chatbot refusal (signed in, best score 0.32)
+_SUBJECT = r'(?:you|you guys|aria|the (?:shop|store)|this (?:shop|store|site))'
+_GOODS = (r'(?:products?|gear|equipment|items?|things|stuff|categories|range'
+          r'|(?:kinds?|types?|sorts?) of (?:gear|products?|equipment|things|stuff|items?))')
+_OVERVIEW = re.compile(
+    r'\bwhat (?:else )?(?:do|does) ' + _SUBJECT + r' (?:sell|stock|carry|have|offer|do)\b'
+    r'|\bwhat ' + _GOODS + r' (?:do|does|can) ' + _SUBJECT + r' (?:sell|stock|carry|have|offer)\b'
+    r'|\bwhat ' + _GOODS + r' (?:are|is) (?:there|available|on offer|for sale)\b'
+    r'|\bwhat (?:can|could) (?:you|aria) (?:help(?: me)? with|do|check)\b|\bhow (?:can|could) you help\b'
+    r'|\bwhat can i ask\b|\bwhat (?:are|is) you\b'
+    r"|\bwhat(?: is|'s|’s) (?:aria|ask aria|this (?:shop|store|site))\b"
+    r'|\btell me about (?:aria|your (?:shop|store|products|gear|catalogue|range)|the (?:shop|store)'
+    r'|this (?:shop|store|site))\b'
+    r'|\b(?:show|list)(?: me)? (?:your|the|all(?: of)?(?: your| the)?) (?:products|categories|gear|catalogue|range)\b'
+    r'|\b(?:stuff|gear|equipment|kit|things|anything) for (?:a )?(?:beginners?|new divers?|starters?'
+    r'|first[- ]timers?|learning to dive)\b'
+    r'|^\W*(?:hi|hello|hey|hiya|howdy|help|good (?:morning|afternoon|evening))(?: there)?(?: aria)?\W*$', re.I)
 
 # words that make a sizing-looking question a service request ("wrong size, I'm 178 cm, can I exchange it?")
 _POLICY_ACTION = re.compile(
-    r'\b(?:cancel\w*|refund\w*|exchang\w*|return(?:s|ed|ing)?|damaged|defective|faulty|broken)\b', re.I)
+    r'\b(?:cancel\w*|refund\w*|exchang\w*|return(?:s|ed|ing)?|damaged|defective|faulty|broken|crack(?:ed|s)?)\b', re.I)
 
 _NUM = r'(\d{1,3}(?:\.\d{1,2})?)'
 _CM = re.compile(_NUM + r'\s*cm\b', re.I)
@@ -135,6 +198,9 @@ class Question:
     accessory: str | None = None
     policy: bool = False
     limit: str | None = None
+    overview: bool = False
+    action: bool = False
+    size_label: str | None = None
 
 
 def _round(value):
@@ -231,8 +297,12 @@ def parse(text):
     if 'compat' in wants and not question.measurements and not re.search(r'\bsiz', text, re.I):
         wants.discard('size')
     sizing_facts = bool(question.measurements) or question.water_temp_c is not None
+    question.size_label = None if question.measurements else size_label(text)
+    question.action = bool(_POLICY_ACTION.search(text))
     question.policy = bool(_POLICY.search(text)) and (not sizing_facts or bool(_POLICY_ACTION.search(text)))
     if question.types and not wants and not question.policy:
         wants.add('search')
     question.wants = wants
+    question.overview = (bool(_OVERVIEW.search(text)) and not question.types and not sizing_facts
+                         and not question.policy and question.limit is None)
     return question

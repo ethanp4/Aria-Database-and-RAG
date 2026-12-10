@@ -173,3 +173,76 @@ class BrowseIntentTests(SimpleTestCase):
         for text in ('what type of oxygen tanks do you sell here', 'any tanks for sale', 'Which BCD works with twin tanks?'):
             with self.subTest(text=text):
                 self.assertIsNone(parse(text).accessory)
+
+
+class OverviewIntentTests(SimpleTestCase):
+    """Broad questions about the shop or the assistant get the store overview (2026-12-08)."""
+
+    def test_broad_questions_are_overview(self):
+        for text in ('what do you sell?', 'What kind of gear do you carry?', 'what products do you have?',
+                     'what can you help me with?', 'hi', 'Hello!', 'help', 'what is Aria?',
+                     'tell me about your store', 'show me your products', 'Do you have stuff for beginners?'):
+            with self.subTest(text=text):
+                self.assertTrue(parse(text).overview)
+
+    def test_named_gear_policy_or_limit_is_not_overview(self):
+        for text in ('do you sell snorkels?', 'what fins do you sell?', 'what do you sell, and can I return it?',
+                     'what do you sell on amazon?', 'hi, which wetsuit fits 178 cm 75 kg?',
+                     "what's the capital of France?", 'hippos'):
+            with self.subTest(text=text):
+                self.assertFalse(parse(text).overview)
+
+
+class CareAndDamageTopicTests(SimpleTestCase):
+    def test_damage_and_care_words_are_policy_topics(self):
+        for text in ('my mask arrived cracked', 'how often should I service my regulator?',
+                     'how do I rinse my wetsuit?', 'my BCD is leaking', 'how should I store my fins'):
+            with self.subTest(text=text):
+                self.assertTrue(parse(text).policy)
+
+    def test_order_action_requests_are_flagged(self):
+        self.assertTrue(parse('cancel order AR-000001 for me').action)
+        self.assertTrue(parse('refund my last order now').action)
+        self.assertFalse(parse('where is my order?').action)
+
+
+class SizeNameAndExplainIntentTests(SimpleTestCase):
+    def test_size_names_are_read(self):
+        for text, code in (('what size is a medium', 'M'), ('what size is a medium?', 'M'),
+                           ('what does XL mean', 'XL'), ('how big is an extra small', 'XS'),
+                           ("what's a medium-tall", 'MT'), ('how big is a large', 'L'),
+                           ('what size is a medium wetsuit?', 'M')):
+            with self.subTest(text=text):
+                self.assertEqual(parse(text).size_label, code)
+
+    def test_no_size_name_without_one_or_with_measurements(self):
+        for text in ('do you have small masks in stock', 'what is a BCD?', 'which wetsuit fits 178 cm, 75 kg?',
+                     'what size is a medium BCD for a 100cm chest'):
+            with self.subTest(text=text):
+                self.assertIsNone(parse(text).size_label)
+
+    def test_flashlights_are_dive_lights(self):
+        self.assertEqual(parse('tell me about the flashlights you sell').types, ['light'])
+
+    def test_what_is_questions_want_an_explanation(self):
+        for text in ('what is a BCD?', 'what are regulators', 'what does a snorkel do',
+                     'why do I need a dive computer?', 'tell me about your dive lights', 'what is an SMB used for'):
+            with self.subTest(text=text):
+                self.assertIn('explain', parse(text).wants)
+        self.assertNotIn('explain', parse("what's the price of BCDs").wants)
+
+
+class FaultRentalAndUsedGearTopicTests(SimpleTestCase):
+    """Gear named with a fault, a rental or used-gear question is a policy question, not a product list."""
+
+    def test_policy_topics(self):
+        for text in ('my regulator stopped working after two months', "my dive computer won't work",
+                     'can I rent a wetsuit', 'do you have wetsuit rentals', 'do you buy used gear',
+                     'can I trade in my old BCD', 'do you sell second-hand regulators'):
+            with self.subTest(text=text):
+                self.assertTrue(parse(text).policy)
+
+    def test_ordinary_gear_questions_are_not(self):
+        for text in ('what fins are in stock', 'which wetsuit works for cold water', 'what is a BCD?'):
+            with self.subTest(text=text):
+                self.assertFalse(parse(text).policy)

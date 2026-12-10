@@ -26,6 +26,23 @@ PHRASES = {
     ('log', 'in'): ['sign', 'in'],
     ('sign', 'on'): ['sign', 'in'],
     ('swap', 'for'): ['exchange', 'for'],
+    # related terms found by rag/eval/related-terms.yaml (2026-12-08)
+    ('cash', 'back'): ['refund'],
+    ('wrong', 'colour'): ['wrong', 'item'],
+    ('wrong', 'color'): ['wrong', 'item'],
+    ('look', 'after'): ['care', 'for'],
+    ('real', 'person'): ['contact', 'staff'],
+    ('speak', 'to', 'someone'): ['contact', 'staff'],
+    ('talk', 'to', 'someone'): ['contact', 'staff'],
+    ('apple', 'pay'): ['payment', 'methods'],
+    ('google', 'pay'): ['payment', 'methods'],
+    ('tune', 'up'): ['service'],
+    ('stopped', 'working'): ['defective', 'warranty'],
+    ('not', 'working'): ['defective'],
+    ('quit', 'working'): ['defective', 'warranty'],
+    ('doesnt', 'work'): ['defective'],
+    ('get', 'here'): ['arrive', 'delivery'],
+    ('gets', 'here'): ['arrive', 'delivery'],
 }
 WORDS = {
     'wetty': 'wetsuit', 'wetties': 'wetsuit', 'wettie': 'wetsuit', 'steamer': 'wetsuit',
@@ -37,7 +54,16 @@ WORDS = {
     'reimburse': 'refund', 'reimbursement': 'refund', 'chargeback': 'refund', 'cancellation': 'cancel',
     'busted': 'damaged', 'broken': 'damaged', 'faulty': 'defective', 'gst': 'tax', 'hst': 'tax',
     'pst': 'tax', 'qst': 'tax', 'vat': 'tax',
+    # related terms found by rag/eval/related-terms.yaml (2026-12-08)
+    'paypal': 'payment methods', 'venmo': 'payment methods', 'interac': 'payment methods',
+    'smashed': 'damaged', 'crushed': 'damaged', 'cracked': 'damaged', 'ripped': 'damaged', 'torn': 'damaged',
+    'dented': 'damaged', 'stuck': 'delayed', 'human': 'staff', 'agent': 'staff', 'trade': 'exchange',
+    'octopus': 'octopus second stage', 'neoprene': 'neoprene wetsuit',
+    'zipper': 'zipper defective', 'seam': 'seam defective',
 }
+# a WORDS entry that is also a place: "tax in BC" is British Columbia, "my BC inflator" is a BCD
+PLACE_WORDS = frozenset({'bc'})
+PLACE_BEFORE = frozenset({'in', 'to', 'from', 'of', 'across', 'within', 'into'})
 
 # never corrected, never used as search terms (English stop words plus frequent question words)
 STOP_WORDS = frozenset("""
@@ -62,7 +88,10 @@ put question quite read ready real reason right said same saw say school second 
 side since sister small son sorry start started still stop story sure talk team than thought time today
 told tomorrow took tried try trying turn understand use used using wait week weekend well went whole
 wife work world write wrong year years yesterday young
-""".split())
+stuck cash stuff stopped apple spot spots till worth colour color zipper zip broke months weeks hours
+dad mom mum kids kid boyfriend girlfriend husband partner present gift trip travel holiday vacation
+beach ocean lake river winter summer spring autumn fall cold warm hot rent rental rented borrow
+sell selling sold seller cheap cheaper week tune""".split())
 
 
 @dataclass
@@ -173,7 +202,15 @@ def _apply_synonyms(tokens):
                 i += size
                 break
         else:
-            out.extend(WORDS.get(tokens[i], tokens[i]).split())
+            token = tokens[i]
+            parts = WORDS.get(token, token).split()
+            if token in PLACE_WORDS and out and out[-1] in PLACE_BEFORE:
+                out.append(token)
+            elif parts[0] == token and tokens[i + 1:i + len(parts)] == parts[1:]:
+                # already expanded ("neoprene wetsuit" on normalise's second pass): don't add it twice
+                out.append(token)
+            else:
+                out.extend(parts)
             i += 1
     return out
 

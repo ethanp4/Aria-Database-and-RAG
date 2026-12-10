@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% load static %}
+{% load static product_photos %}
 
 {% block title %}Your cart{% endblock %}
 
@@ -46,7 +46,7 @@
             {% for line in lines %}
             {% with pid=line.product.product_id %}
             <div class="sf-cart-line">
-                {% if line.product.image %}<img class="sf-thumb sf-thumb--photo" src="{% static line.product.image %}" alt="" width="80" height="80">{% else %}<div class="sf-thumb" aria-hidden="true">{{ line.product.name|slice:':1' }}</div>{% endif %}
+                <img class="sf-thumb sf-thumb--photo" src="{% static line.product|product_photo %}" alt="" width="80" height="80">
                 <div class="sf-cart-line__body">
                     <div class="sf-cart-line__text">
                         <p><a class="sf-cart-line__name" href="{% url 'products:detail' pid %}">{{ line.product.name }}</a></p>

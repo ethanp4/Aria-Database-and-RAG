@@ -64,6 +64,48 @@ TYPE_LABELS = {
     'smb': 'surface marker buoys', 'cutter': 'knives and cutters', 'hose': 'hoses',
     'tank': 'scuba cylinders (tanks)',
 }
+# "what is a BCD?" / "tell me about your dive lights": what the gear is and why divers use it, then the
+# catalogue list. General product descriptions only: no dive-safety, medical or training advice.
+TYPE_DESCRIPTIONS = {
+    'wetsuit': ('A wetsuit is a neoprene suit that keeps you warm in the water: a thin layer of water '
+                'trapped inside warms up against your body.',
+                'Thicker neoprene (5–7 mm) is for colder water, thinner (3 mm or a shorty) for warm water.'),
+    'bcd': ('A BCD (buoyancy compensator device) is the jacket or wing that holds your tank and has an air '
+            'bladder you inflate or vent.',
+            'Divers use it to float at the surface and to stay neutrally buoyant underwater.'),
+    'regulator': ('A regulator turns the high-pressure air in your tank into air you can breathe.',
+                  'The first stage attaches to the tank valve (DIN or yoke); the second stage is the mouthpiece. '
+                  'An octopus is a spare second stage for a buddy.'),
+    'fins': ('Fins turn your leg kicks into thrust so you can move through the water with less effort.',
+             'Full-foot fins are worn barefoot; open-heel fins strap over dive boots.'),
+    'mask': ('A dive mask puts an air space in front of your eyes so you can see clearly underwater.',
+             'It covers your nose too, so you can equalise the pressure inside it.'),
+    'snorkel': ('A snorkel is a breathing tube that lets you breathe at the surface with your face in the water.',
+                'Divers use it on the surface to save tank air; snorkellers use it on its own.'),
+    'computer': ('A dive computer tracks your depth and dive time and shows how long you can stay at your depth.',
+                 'It is worn on the wrist or on a console and keeps a log of each dive.'),
+    'boots': ('Dive boots are neoprene boots that keep your feet warm and protect them on rocks, boat decks '
+              'and beaches.', 'They are worn with open-heel fins.'),
+    'gloves': ('Dive gloves keep your hands warm and protect them from cuts and scrapes.',
+               'Thicker gloves are for colder water.'),
+    'hood': ('A neoprene hood keeps your head and neck warm, where a lot of body heat is lost in cold water.',
+             'It is usually worn with a 5–7 mm wetsuit.'),
+    'light': ('A dive light (torch) is a waterproof flashlight made for diving.',
+              'Water absorbs colour and light quickly, so divers use one to see true colours, look into cracks '
+              'and wrecks, signal a buddy, and on night dives.'),
+    'gauge': ('A gauge shows the air pressure left in your tank (an SPG), and sometimes your depth.',
+              'It connects to the regulator’s first stage by a high-pressure hose.'),
+    'compass': ('A dive compass helps you navigate underwater, where landmarks are hard to see.',
+                'It is worn on the wrist or mounted on a console.'),
+    'smb': ('A surface marker buoy (SMB) is an inflatable tube you send up or hold at the surface.',
+            'It shows boats and your dive boat where you are when you come up.'),
+    'cutter': ('A dive knife or line cutter lets you cut yourself free of fishing line, rope or kelp.',
+               'Most divers carry one on the BCD or a hose where it is easy to reach.'),
+    'hose': ('Hoses connect the regulator’s first stage to the second stages, the gauge and the BCD inflator.',
+             'Low-pressure hoses carry breathing air; high-pressure hoses go to the gauge.'),
+    'tank': ('A scuba cylinder (tank) holds the compressed air or nitrox you breathe underwater.',
+             'Cylinders come in different sizes and in aluminium or steel, with a DIN or yoke valve.'),
+}
 MAX_PRODUCTS = 60
 
 MEASURES = ('height_cm', 'weight_kg', 'chest_cm', 'waist_cm', 'torso_cm', 'eu', 'us')

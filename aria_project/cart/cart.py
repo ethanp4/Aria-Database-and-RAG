@@ -78,7 +78,7 @@ class Cart:
         ids = [int(k) for k in data]
         found = {
             p.pk: p
-            for p in Product.objects.filter(pk__in=ids)
+            for p in Product.objects.filter(pk__in=ids).select_related('category')  # category: photo fallback
         }
         prices = current_prices(p for p in found.values() if p.is_active)
         lines = []
