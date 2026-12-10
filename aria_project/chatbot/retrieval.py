@@ -52,9 +52,12 @@ class Retrieval:
 
 
 def allowed_source_prefixes(account):
-    """Document folders this account may retrieve from (role scoping is enforced here, server-side)."""
+    """Document folders this account may retrieve from (role scoping is enforced here, server-side).
+
+    account None is a guest: the same public folders as a customer, never support/.
+    """
     prefixes = ['rag/documents/shared/', 'rag/documents/customer/']
-    if account.account_type in (ROLE_STAFF, ROLE_ADMIN):
+    if account is not None and account.account_type in (ROLE_STAFF, ROLE_ADMIN):
         prefixes.append('rag/documents/support/')
     return prefixes
 

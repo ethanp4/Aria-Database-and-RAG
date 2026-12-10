@@ -741,12 +741,12 @@
     announce(message);
   }
 
-  // --- policy chatbot (signed in): chatbot:stream ------------------------------------------
+  // --- policy chatbot: chatbot:stream (guests get the cited sections, no model) ------------------------------------------
 
   function runPolicy(li, question) {
     // aiMode 'off' / 'paused' (task 20): no model will be called, so there is nothing to consent
     // to; the server answers with the cited policy sections instead
-    if (!state.consent && data.aiMode === 'on') {
+    if (state.signedIn && !state.consent && data.aiMode === 'on') {
       resetBubble(li, 'assistant');
       li.appendChild(el('p', 'sf-bubble__text', 'This is a policy question. Aria’s AI model writes policy answers from Aria’s documents.'));
       consentPanel(li, 'policy', function () { ask(question, { reuse: li, policy: true }); }, function () {
@@ -790,8 +790,9 @@
         if (payload.refused) {
           fail(text.textContent, true);
         } else if (payload.paused) {
-          // no model today: the note, then the policy sections themselves, then their sources
-          aiPaused();
+          // no model (today's cap, switched off, or a guest): the note, then the policy sections
+          // themselves, then their sources. Only a signed-in page's consent line changes.
+          if (state.signedIn) { aiPaused(); }
           excerpts.forEach(function (x) {
             var title = x.heading && x.heading !== x.title ? x.title + ' · ' + x.heading : x.title;
             li.appendChild(card(title, String(x.text || '').split('\n').filter(Boolean), 'source'));
@@ -950,7 +951,7 @@
         return readEvents(response, onEvent).then(function () {
           if (!answer) { modelDown(li, question); return; }
           if (policy) {
-            if (!state.signedIn) { modelDown(li, question); return; }
+            // guests get the cited policy sections (no AI model, so no consent step)
             return runPolicy(li, question);
           }
           if (refine && answer.refine) {
@@ -962,7 +963,7 @@
     }
 
     // "Did you mean" titles and policy consent retries go straight to the policy chatbot
-    (opts.policy && state.signedIn ? runPolicy(li, question) : viaAssistant()).catch(function (error) {
+    (opts.policy ? runPolicy(li, question) : viaAssistant()).catch(function (error) {
       if (error && error.name === 'AbortError') { stopped(li, question); } else { modelDown(li, question); }
     }).then(function () {
       conversation.removeAttribute('aria-busy');

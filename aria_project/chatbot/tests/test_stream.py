@@ -123,8 +123,10 @@ class ChatStreamRequestTests(IndexedTestCase):
         super().setUp()
         self.customer = make_account('cust1')
 
-    def test_anonymous_gets_401(self, _embed):
-        self.assertEqual(post(self.client).status_code, 401)
+    def test_anonymous_gets_the_cited_sections_not_a_401(self, _embed):
+        # 2026-12-09: guests get the policy sections (GuestPolicyTests), not "Authentication required"
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk()]):
+            self.assertEqual(post(self.client).status_code, 200)
 
     def test_get_not_allowed(self, _embed):
         login(self.client, self.customer)
@@ -419,9 +421,8 @@ class IdentityHeaderTests(IndexedTestCase):
         login(self.client, account)
         self.assertEqual(post(self.client)[views.IDENTITY_HEADER], f'{account.pk}|admin|boss')
 
-    def test_signed_out_is_guest_even_on_401(self, _search, _embed):
+    def test_signed_out_is_guest(self, _search, _embed):
         response = post(self.client)
-        self.assertEqual(response.status_code, 401)
         self.assertEqual(response[views.IDENTITY_HEADER], 'guest')
 
     def test_error_responses_carry_it_too(self, _search, _embed):
@@ -774,3 +775,54 @@ class ChatLimitTests(IndexedTestCase):
         search.side_effect = None
         with self.answer():
             self.assertEqual(post(self.client).status_code, 200)
+
+
+@mock.patch.object(retrieval, '_embed_question', return_value=[0.0] * 384)
+@override_settings(ARIA_LLM_PROVIDER='ollama')
+class GuestPolicyTests(IndexedTestCase):
+    """Guests (2026-12-09): the cited policy sections only. Never the model, no consent, no orders,
+    no support documents, limited per IP."""
+
+    def test_guest_gets_the_sections_and_the_model_is_never_called(self, _embed):
+        provider = FakeChatProvider(['should not be used'])
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk()]),                 mock.patch.object(views, 'get_chat_provider', return_value=provider):
+            parsed = events(post(self.client, 'what is your refund policy'))
+        self.assertEqual(provider.calls, [])
+        names = [name for name, _ in parsed]
+        self.assertEqual(names, ['sources', 'token', 'excerpts', 'done'])
+        self.assertEqual(parsed[1][1]['text'], views.NOTE_GUEST)
+        self.assertEqual(parsed[2][1]['excerpts'][0]['text'], 'Items can be returned within 30 days.')
+        self.assertEqual(parsed[0][1]['sources'][0]['title'], 'Returns and refunds')
+        self.assertTrue(parsed[3][1]['paused'])
+
+    def test_guest_needs_no_consent(self, _embed):
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk()]):
+            response = post(self.client)
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn('consent_required', b''.join(response.streaming_content).decode())
+
+    def test_guest_cannot_retrieve_support_documents(self, _embed):
+        self.assertNotIn(SUPPORT, retrieval.allowed_source_prefixes(None))
+        leaked = chunk(path=SUPPORT + 'refund-decision-guide.md', title='Refund decision guide')
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk(), leaked]) as search:
+            parsed = events(post(self.client))
+        self.assertNotIn(SUPPORT, search.call_args.args[2])
+        self.assertNotIn('Refund decision guide', json.dumps(parsed))
+
+    def test_guest_without_a_source_is_refused(self, _embed):
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[]):
+            parsed = events(post(self.client, 'what is the capital of France'))
+        self.assertEqual(parsed[-1], ('done', {'refused': True}))
+        self.assertEqual(parsed[1][1]['text'], views.REFUSAL)
+
+    def test_guest_never_sees_order_records(self, _embed):
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk()]),                 mock.patch.object(views.order_records, 'lookup') as lookup:
+            events(post(self.client, 'where is order AR-000001'))
+        lookup.assert_not_called()
+
+    def test_guest_is_rate_limited_per_ip(self, _embed):
+        allowed, _window = ratelimit._limit('chat')
+        with mock.patch.object(retrieval, '_search_chunks', return_value=[chunk()]):
+            for _ in range(allowed):
+                self.assertEqual(post(self.client).status_code, 200)
+            self.assertEqual(post(self.client).status_code, 429)

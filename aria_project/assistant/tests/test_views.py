@@ -230,8 +230,9 @@ class ScopeTests(AssistantTestCase):
         answer = answer_of(ask(self.client, 'What is the stock status of the BCDs?'))
         self.assertEqual(answer['title'], 'In stock: BCDs')
 
-    def test_policy_questions_go_to_the_policy_chatbot_only_when_signed_in(self):
-        self.assertEqual(answer_of(ask(self.client, 'What is your returns policy?'))['kind'], 'out_of_scope')
+    def test_policy_questions_go_to_the_policy_chatbot_for_guests_and_customers(self):
+        # 2026-12-09: guests too (they get the cited sections; see chatbot GuestPolicyTests)
+        self.assertEqual(answer_of(ask(self.client, 'What is your returns policy?'))['kind'], 'policy')
         login(self.client, account('cust-pol'))
         self.assertEqual(answer_of(ask(self.client, 'What is your returns policy?'))['kind'], 'policy')
 
@@ -792,9 +793,9 @@ class OverviewTests(AssistantTestCase):
         self.assertEqual(answer_of(ask(self.client, 'hi'))['title'], 'What Aria sells')
 
     def test_off_topic_still_refuses_or_hands_off(self):
-        self.assertEqual(answer_of(ask(self.client, "what's the capital of France?"))['kind'], 'out_of_scope')
+        # guest or signed in: goes to the policy chatbot, which refuses without a source (invariant 6)
+        self.assertEqual(answer_of(ask(self.client, "what's the capital of France?"))['kind'], 'policy')
         login(self.client, account('overview-cust2'))
-        # signed in: goes to the policy chatbot, which refuses without a source (invariant 6)
         self.assertEqual(answer_of(ask(self.client, "what's the capital of France?"))['kind'], 'policy')
         self.assertEqual(answer_of(ask(self.client, 'what do you sell on amazon?'))['kind'], 'out_of_scope')
 

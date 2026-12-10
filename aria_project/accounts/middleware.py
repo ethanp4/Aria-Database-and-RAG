@@ -56,6 +56,7 @@ class BackOfficeIdleTimeoutMiddleware:
         if isinstance(seen, int) and now - seen > limit:
             request.session.flush()
             request._aria_account = None  # this request continues signed out
+            request.aria_session_expired = True  # APIs that serve guests too still answer 401 (chatbot)
             minutes = settings.ARIA_BACKOFFICE_IDLE_MINUTES
             messages.info(request, f'You were signed out after {minutes} minutes without activity. '
                                    'Please sign in again.')

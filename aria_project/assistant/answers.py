@@ -135,9 +135,8 @@ def _cant_check(limit, product):
 
 
 def _out_of_scope(signed_in, other_sites=True):
-    lines = ['I answer questions about Aria gear, sizing and orders. Try: “Which BCDs are in stock?”']
-    if not signed_in:
-        lines.append('Sign in to ask about store policies such as returns, shipping and warranty.')
+    lines = ['I answer questions about Aria gear, sizing, orders and store policies. '
+             'Try: “Which BCDs are in stock?”']
     return _base('out_of_scope', eyebrow='Ask Aria · Aria products only', title='Aria can only check this shop',
                  subtitle='I can help with this shop, not other sites' if other_sites
                  else 'I can help with Aria gear, sizing and orders',
@@ -165,8 +164,8 @@ def _overview(signed_in):
                   'Which gear is in stock, and its price',
                   'Whether gear works together: regulators, tanks, BCDs and hoses',
                   'Wetsuit thickness for a water temperature',
-                  'Where your order is' if signed_in else 'Your orders and store policies, once you sign in',
-                  'Store policies: returns, shipping, warranty' if signed_in else '')
+                  'Store policies: returns, shipping, warranty',
+                  'Where your order is' if signed_in else 'Your orders, once you sign in')
     choices = [{'label': 'Which wetsuit fits 178 cm, 75 kg?', 'question': 'Which wetsuit fits 178 cm, 75 kg?'},
                {'label': 'Which BCDs are in stock?', 'question': 'Which BCDs are in stock?'},
                {'label': 'Do you sell dive computers?', 'question': 'Do you sell dive computers?'}]
@@ -591,7 +590,7 @@ def compose(text, *, account=None, product=None, can_shop=True):
         return _overview(signed_in)
     if question.policy:
         # "can I return a wetsuit?" is a returns question, not a wetsuit listing (E2E A1)
-        return _base('policy') if signed_in else _out_of_scope(False, other_sites=False)
+        return _base('policy')
 
     types = question.types or ([_type_of(product)] if product is not None and _type_of(product) else [])
     if 'tank' in types and len(types) > 1:
@@ -615,7 +614,7 @@ def compose(text, *, account=None, product=None, can_shop=True):
     if not catalogue_question and (question.measurements or question.water_temp_c is not None):
         catalogue_question = True
     if not catalogue_question:
-        return _base('policy') if signed_in else _out_of_scope(False, other_sites=False)
+        return _base('policy')
 
     if 'size' in question.wants and not (question.water_temp_c is not None and not question.measurements):
         if not types:
